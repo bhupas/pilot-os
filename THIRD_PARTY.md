@@ -30,7 +30,9 @@ agent in the launcher, which is not affiliated with or endorsed by any of them.
 
 `app/src/main/res/font/google_sans_flex.ttf`: Google's
 [Google Sans Flex](https://github.com/googlefonts/googlesans-flex), the variable font from
-[Google Fonts](https://github.com/google/fonts/tree/main/ofl/googlesansflex), SIL OFL 1.1.
+[Google Fonts](https://github.com/google/fonts/tree/main/ofl/googlesansflex), SIL OFL 1.1. Cut down with
+fontTools to the two axes Pilot OS uses, weight and roundness (optical size, width and slant fixed at
+their defaults), which takes it from 3.9 MB to 0.3 MB.
 
 `app/src/main/assets/webapp-template/`: the components of [shadcn/ui](https://ui.shadcn.com)
 (Copyright (c) 2023 shadcn, MIT), as its CLI writes them for a Vite project, restyled for phones.
@@ -39,7 +41,8 @@ not shipped.
 
 `app/src/main/res/font/adwaita_mono.ttf`: GNOME's
 [Adwaita Fonts](https://gitlab.gnome.org/GNOME/adwaita-fonts) 51.0, Adwaita Mono (Iosevka),
-SIL OFL 1.1.
+SIL OFL 1.1. Subset with fontTools to Latin, Greek, Cyrillic, punctuation, arrows, math, box drawing and
+block elements (1.4 MB to 0.3 MB); other characters fall back to Android's fonts.
 
 `app/src/main/res/font/nerd_symbols.ttf`: symbols from
 [Nerd Fonts](https://www.nerdfonts.com) (MIT), [Weather Icons](https://erikflowers.github.io/weather-icons/)

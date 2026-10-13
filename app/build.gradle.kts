@@ -35,6 +35,8 @@ android {
             useLegacyPackaging = true
             keepDebugSymbols += listOf("**/libproot.so", "**/libproot-loader.so")
         }
+        // Compressed, for a smaller APK to download and install; Android extracts the code once, at install.
+        dex { useLegacyPackaging = true }
     }
 
     // android.util.Log and friends are no-ops in JVM tests instead of throwing.
@@ -62,6 +64,8 @@ android {
         release {
             // Shrinks the APK and drops what the app doesn't use, like the owl module's unused parts.
             isMinifyEnabled = true
+            // And drops resources nothing uses.
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName(if (uploadKey != null) "release" else "debug")
             // Play's policy forbids the Accessibility API for agents: the Play build can't use the screen for them.
