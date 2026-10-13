@@ -169,7 +169,7 @@ internal sealed interface AppHit {
 }
 
 /**
- * What something in Pilot OS is, so search, the app list and menus name it the same way (docs/MINI_APPS.md): an
+ * What something in Pilot OS is, so search, the app list and menus name it the same way (../docs/MINI_APPS.md): an
  * app (a full application: Android's, Linux's or Pilot OS's own), a mini app (a small OWL app that opens full screen),
  * a web app (an app an agent built with web tech), a widget (a tile that lives on home) or a tool (a quick answer
  * or switch: a sum, a setting, a toggle, a "/" command). [keywords] find them by type in search.
@@ -1156,6 +1156,7 @@ private fun AppList(
         // The list starts a fifth of the way down, under a large title, so its first rows are in a thumb's reach,
         // as One UI's lists start; scrolling takes the title away.
         val reach = maxHeight * 0.2f
+        val listHeight = maxHeight
         val androidRows = remember(sorted, columns) { sorted.chunked(columns) }
         Row(Modifier.fillMaxSize()) {
             LazyColumn(
@@ -1211,7 +1212,8 @@ private fun AppList(
             // The title, then the row of mini apps.
             val head = 1 + if (tools.isNotEmpty()) 1 else 0
             if (indexed) {
-                AlphabetIndex(letters) { letter ->
+                // Compact, at the bottom, where a thumb reaches it, as tall as its letters need (at most the list's height).
+                AlphabetIndex(letters, minOf(LetterRow * letters.size, listHeight - 16.dp), Modifier.align(Alignment.Bottom).padding(bottom = 8.dp)) { letter ->
                     // The top, Linux's label after the tools and the launcher's apps, or Android's: their items end
                     // the list, so a letter's item counts back from the end (its label as names, its row as icons).
                     val item =
@@ -1240,6 +1242,9 @@ private const val LINUX = '›'
 
 /** The A–Z strip's width: wider than the letters, so a thumb finds it. */
 private val IndexWidth = 40.dp
+
+/** Each letter's share of the strip's height. */
+private val LetterRow = 22.dp
 
 /** The work tab's label, and the switch stock drawers have there to pause work apps or turn them back on. */
 @Composable
@@ -1362,7 +1367,7 @@ private fun TextAppRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BasicText(letter?.toString().orEmpty(), Modifier.width(LetterGutter), style = Mono.copy(color = Palette.accent, fontSize = TextSize.Small, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center))
-        BasicText(hit.label, Modifier.weight(1f, fill = false), style = Mono.copy(fontSize = TextSize.Large), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        BasicText(hit.label, Modifier.weight(1f, fill = false), style = Mono.copy(fontSize = TextSize.Title), maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (menuOpen) AppSheet(runtime, hit, handlers, onDismiss = { menuOpen = false })
     }
 }
@@ -1452,6 +1457,9 @@ private fun ToolsRow(
 @Composable
 private fun AlphabetIndex(
     letters: List<Char>,
+    /** How tall the strip is: [LetterRow] a letter, or less if they don't fit. */
+    stripHeight: Dp,
+    modifier: Modifier = Modifier,
     onPick: (Char) -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -1470,8 +1478,8 @@ private fun AlphabetIndex(
     }
     // Wider than the letters, so a thumb finds it; a drag along it scrubs through the list.
     Box(
-        Modifier
-            .fillMaxHeight()
+        modifier
+            .height(stripHeight)
             .width(IndexWidth)
             .onSizeChanged { height = it.height.coerceAtLeast(1) }
             .pointerInput(letters) {
