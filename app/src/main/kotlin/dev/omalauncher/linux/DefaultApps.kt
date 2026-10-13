@@ -5,7 +5,7 @@ import dev.omalauncher.upgrade.Policy
 import java.io.File
 
 /** Exec of the Files entry; the launcher opens its own Files app for it (see OpenBridge's shim). */
-const val FILES_COMMAND = "omarchy-files"
+const val FILES_COMMAND = "pilot-files"
 
 private fun entry(
     name: String,
@@ -26,7 +26,7 @@ private val CURATED =
     mapOf(
         "foot" to entry("Terminal", "foot", terminal = false, icon = "foot"),
         "btop" to entry("btop", "btop", icon = "btop"),
-        "omarchy-files" to entry("Files", FILES_COMMAND, terminal = false),
+        "pilot-files" to entry("Files", FILES_COMMAND, terminal = false),
         "micro" to entry("Editor", "micro", icon = "micro"),
         "lazygit" to entry("Lazygit", "lazygit"),
         "cliamp" to entry("Cliamp", "cliamp", icon = bundledIcon("cliamp")),

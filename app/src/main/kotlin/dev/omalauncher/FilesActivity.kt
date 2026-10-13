@@ -12,7 +12,7 @@ import dev.omalauncher.ui.FilesScreen
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.applySystemBars
 
-/** The Files app for the Linux file system: its own task and Recents card, opened from the drawer or `omarchy-files` in a terminal. */
+/** The Files app for the Linux file system: its own task and Recents card, opened from the drawer or `pilot-files` in a terminal. */
 class FilesActivity : ComponentActivity() {
     private val runtime get() = (application as App).runtime
     private var startPath by mutableStateOf(DEFAULT_PATH)
@@ -32,7 +32,7 @@ class FilesActivity : ComponentActivity() {
         }
     }
 
-    /** Opened again with a path (e.g. `omarchy-files ~/Downloads`): jump there. */
+    /** Opened again with a path (e.g. `pilot-files ~/Downloads`): jump there. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         intent.getStringExtra(EXTRA_PATH)?.let { startPath = it }

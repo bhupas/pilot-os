@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.runtime.Composable
@@ -137,25 +138,34 @@ class LauncherState {
         SideEffect { composeScope = s }
     }
 
-    /** Animates when composed; before that (e.g. Home pressed during startup) just jumps. */
+    /** The screen's height in px, so a fling's speed carries into the panel's spring; set by the launcher's layout. */
+    var heightPx = 1f
+
+    /**
+     * Animates when composed; before that (e.g. Home pressed during startup) just jumps. [velocity], in panels per
+     * second, carries a fling on, so the panel doesn't stop and start again as the finger lets go.
+     */
     private fun animate(
         target: Float,
-        stiffness: Float,
-    ) = composeScope?.launch { drawer.animateTo(target, spring(stiffness = stiffness)) }
+        spec: androidx.compose.animation.core.SpringSpec<Float>,
+        velocity: Float = 0f,
+    ) = composeScope?.launch { drawer.animateTo(target, spec, initialVelocity = velocity) }
         ?: scope.launch { drawer.snapTo(target) }
 
-    fun open() = animate(1f, Spring.StiffnessMediumLow)
+    /** Opens with the slightest settle; closes without one, a little quicker. */
+    fun open(velocity: Float = 0f) = animate(1f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow), velocity)
 
     /** Home settling back into place on the way back from an app: 0 just back, 1 settled. */
     val arrival = Animatable(1f)
 
     /** Back on home from an app (or the screen turned on): home grows back into place, as stock launchers' closing animation ends. */
-    fun arrived() = composeScope?.launch {
+    fun arrived() = composeScope?.launch(start = CoroutineStart.UNDISPATCHED) {
+        // At once, before the first frame back, so home never shows settled and then jumps.
         arrival.snapTo(0f)
         arrival.animateTo(1f, Motion.enter())
     }
 
-    fun close() = animate(0f, Spring.StiffnessMedium)
+    fun close(velocity: Float = 0f) = animate(0f, spring(stiffness = 700f), velocity)
 
     /**
      * Closes without animating. Used when leaving the launcher: animations pause
@@ -196,13 +206,15 @@ class LauncherState {
 
     /** Settles after a drag; [velocity] is in px/s, negative = upwards. */
     fun settle(velocity: Float) {
+        // Upwards opens: as a share of the panel per second.
+        val speed = -velocity / heightPx
         when {
-            velocity < -800f -> open()
-            velocity > 800f -> close()
+            velocity < -800f -> open(speed)
+            velocity > 800f -> close(speed)
             // Compose sometimes reports 0 velocity for the first gesture after resuming.
             velocity == 0f && drawer.value > 0.05f -> if (lastDragUp) open() else close()
-            drawer.value > 0.2f -> open()
-            else -> close()
+            drawer.value > 0.2f -> open(speed)
+            else -> close(speed)
         }
     }
 }

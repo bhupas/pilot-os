@@ -214,8 +214,10 @@ private fun DesktopScreen(
                 .fillMaxSize()
                 .graphicsLayer {
                     val back = state.arrival.value
-                    alpha = (1f - state.drawer.value.coerceIn(0f, 1f)) * (0.5f + back * 0.5f)
-                    scaleX = 0.95f + back * 0.05f
+                    val open = state.drawer.value.coerceIn(0f, 1f)
+                    alpha = (1f - open) * (0.5f + back * 0.5f)
+                    // Sinks a little as the app list comes over it, for depth, and rises back as it goes.
+                    scaleX = (0.95f + back * 0.05f) * (1f - open * 0.06f)
                     scaleY = scaleX
                 }.safePadding(),
         ) {
@@ -321,6 +323,7 @@ private fun DesktopScreen(
     }
 
     val screenHeight = with(LocalDensity.current) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
+    SideEffect { state.heightPx = screenHeight }
     if (panelShown) {
         // GNOME's overview: the blurred wallpaper under the apps, as clear and blurred as settings › app list says.
         Box(
@@ -354,7 +357,27 @@ private fun DesktopScreen(
                 .imePadding()
                 .then(if (side != null) Modifier.wrapContentWidth().widthIn(max = ReadingWidth) else Modifier),
         ) {
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            // As Searcho's home: a card of glanceable pages right on the bar; the pages keep room for it, also while the
+            // panel covers it, so home's widgets stay put as the panel opens and closes.
+            val cardOn = LauncherStyle.glanceCard && LauncherStyle.glancePages.isNotEmpty() && side == null
+            val cardShown by remember(state) { derivedStateOf { state.drawer.value < 0.99f } }
+            if (!cardOn) SideEffect { state.cardHeight = 0 }
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+                // Under the panel: it fades and sinks as the panel rises, and comes back as the panel goes, rather than
+                // popping in at the end. Hidden while a terminal tile types: it would sit on the keyboard, over the tile.
+                if (cardOn && cardShown && runtime.terminals.active == null) {
+                    SearchCard(
+                        runtime,
+                        Modifier
+                            .onSizeChanged { state.cardHeight = it.height }
+                            .graphicsLayer {
+                                val progress = state.drawer.value.coerceIn(0f, 1f)
+                                alpha = 1f - progress
+                                translationY = progress * 24.dp.toPx()
+                            }.padding(horizontal = 12.dp)
+                            .padding(bottom = 8.dp),
+                    )
+                }
                 if (panelShown) {
                     AppPanel(
                         runtime = runtime,
@@ -374,13 +397,6 @@ private fun DesktopScreen(
             }
             // Hidden while a terminal tile types: it would sit on the keyboard, over the tile.
             if (runtime.terminals.active == null) {
-                // As Searcho's home: a card of glanceable pages right on the bar; the pages keep room for it.
-                val card = LauncherStyle.glanceCard && LauncherStyle.glancePages.isNotEmpty() && !panelShown && side == null
-                if (card) {
-                    SearchCard(runtime, Modifier.onSizeChanged { state.cardHeight = it.height }.padding(horizontal = 12.dp).padding(bottom = 8.dp))
-                } else {
-                    SideEffect { state.cardHeight = 0 }
-                }
                 // Insets itself by the grid gap, so it lines up with the tiles and the gap still takes taps.
                 PromptBar(runtime, state, search = search, highlighted = highlighted, onLaunch = handlers.launch)
             }
@@ -455,7 +471,7 @@ private fun uninstallWebApp(
 }
 
 /** Linux apps that can't be uninstalled from the list: the terminal, home's fetch and Files, which the launcher needs. */
-private val ESSENTIAL_LINUX = setOf("foot", "fastfetch", "omarchy-files")
+private val ESSENTIAL_LINUX = setOf("foot", "fastfetch", "pilot-files")
 
 /**
  * Guest paths a package would own if [app] comes from one: its own entry, or the program the launcher's entry for it

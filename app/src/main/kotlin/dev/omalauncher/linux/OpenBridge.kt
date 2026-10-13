@@ -49,7 +49,7 @@ class OpenBridge(
 
     private fun open(target: String) {
         val url = target.trim()
-        // Written by the omarchy-files shim: open the Files app at a guest path.
+        // Written by the pilot-files shim: open the Files app at a guest path.
         if (url.startsWith(FILES_PREFIX)) return onOpenFiles(url.removePrefix(FILES_PREFIX))
         if (!url.startsWith("http://") && !url.startsWith("https://")) {
             Log.i(TAG, "ignoring non-URL $url")
@@ -86,6 +86,6 @@ class OpenBridge(
     }
 
     private companion object {
-        const val FILES_PREFIX = "omarchy-files:"
+        const val FILES_PREFIX = "pilot-files:"
     }
 }
