@@ -693,7 +693,7 @@ private fun homeShortcut(
  * agents run in Linux, so without it, or without an agent, opens the way to get them.
  */
 /**
- * Edits a widget with the agent, in the chat (docs/WIDGETS.md): it opens with a draft naming the widget and its file,
+ * Edits a widget with the agent, in the chat (../docs/WIDGETS.md): it opens with a draft naming the widget and its file,
  * for the user to say what to change; with a [problem] (its packages didn't install) the fix is asked for at once.
  * An agent the chat can't run gets a terminal on the widget instead; without Linux or an agent, their setup.
  */

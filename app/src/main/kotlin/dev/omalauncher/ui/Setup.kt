@@ -345,7 +345,7 @@ private fun ThemeDownloadProgress(
     BasicText(error, style = Mono.copy(color = Subtle, fontSize = TextSize.Small), maxLines = 3, overflow = TextOverflow.Ellipsis)
 }
 
-/** A toggle as a row of the agent picker's card: [title], a one-line [description], and a check box; tonal while on (docs/DESIGN_SYSTEM.md). */
+/** A toggle as a row of the agent picker's card: [title], a one-line [description], and a check box; tonal while on (../docs/DESIGN_SYSTEM.md). */
 @Composable
 private fun Choice(
     title: String,
@@ -497,7 +497,7 @@ private fun Spinner() {
 private fun Details(log: List<String>) {
     if (log.isEmpty()) return
     var open by remember { mutableStateOf(false) }
-    // A text button (docs/DESIGN_SYSTEM.md): accent, semibold, 48 tall.
+    // A text button (../docs/DESIGN_SYSTEM.md): accent, semibold, 48 tall.
     BasicText(
         if (open) "Hide details" else "Show details",
         Modifier.clip(CircleShape).clickable { open = !open }.padding(horizontal = 4.dp, vertical = 14.dp),

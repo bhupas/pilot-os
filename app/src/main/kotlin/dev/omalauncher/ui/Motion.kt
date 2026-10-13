@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 
 /**
  * Pilot OS's motion: one set of durations, easings and springs for everything that moves, so opening, closing and
- * pressing feel alike on home, in search, sheets, dialogs and the chat (docs/DESIGN_SYSTEM.md). Material 3
+ * pressing feel alike on home, in search, sheets, dialogs and the chat (../docs/DESIGN_SYSTEM.md). Material 3
  * Expressive's: springs for what moves, short tweens for what fades. Leaving is quicker than arriving.
  */
 internal object Motion {

@@ -254,7 +254,7 @@ fun AgentChatScreen(
             ) {
                 Box(Modifier.padding(top = 8.dp).size(width = 36.dp, height = 4.dp).clip(CircleShape).background(Palette.border))
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    // 48 square, as everything tappable (docs/DESIGN_SYSTEM.md).
+                    // 48 square, as everything tappable (../docs/DESIGN_SYSTEM.md).
                     IconButton(Icons.Menu, "menu", Modifier.size(48.dp)) {
                         focus.clearFocus()
                         menu = true
@@ -390,7 +390,7 @@ private fun openInTerminal(
     runtime.terminal(inAgentHome("exec ${session.agent.bin}$resume"), session.agent.name, session.agent)
 }
 
-/** A note above the bar with what to do about it, on a card as settings' (docs/DESIGN_SYSTEM.md). */
+/** A note above the bar with what to do about it, on a card as settings' (../docs/DESIGN_SYSTEM.md). */
 @Composable
 private fun Banner(
     text: String,

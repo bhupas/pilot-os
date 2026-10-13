@@ -455,7 +455,7 @@ private fun Note(
     color: Color = Palette.muted,
 ) = BasicText(text, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 12.dp), style = Mono.copy(color = color, fontSize = TextSize.Small))
 
-/** A filter chip (docs/DESIGN_SYSTEM.md): 12 round, the picked one tonal, the others outlined. */
+/** A filter chip (../docs/DESIGN_SYSTEM.md): 12 round, the picked one tonal, the others outlined. */
 @Composable
 private fun Chip(
     label: String,

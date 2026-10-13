@@ -446,7 +446,7 @@ internal fun Modifier.groupedRow(
     first: Boolean,
     last: Boolean,
     inset: Dp = 64.dp,
-    /** Tonal for a picked row (docs/DESIGN_SYSTEM.md). */
+    /** Tonal for a picked row (../docs/DESIGN_SYSTEM.md). */
     fill: Color = Palette.surface,
 ): Modifier {
     val top = if (first) 28.dp else 0.dp

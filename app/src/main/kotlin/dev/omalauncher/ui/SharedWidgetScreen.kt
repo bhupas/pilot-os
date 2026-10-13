@@ -127,7 +127,7 @@ fun SharedWidgetScreen(
             }
 
             Spacer(Modifier.height(4.dp))
-            // Text buttons, as small actions are (docs/DESIGN_SYSTEM.md).
+            // Text buttons, as small actions are (../docs/DESIGN_SYSTEM.md).
             BasicText(
                 if (showSource) "Hide the file" else "Show the whole file",
                 Modifier.clickable { showSource = !showSource }.padding(vertical = 14.dp),

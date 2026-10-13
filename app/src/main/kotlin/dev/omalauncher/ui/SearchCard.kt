@@ -75,7 +75,7 @@ import java.util.Locale
  * Whatever matters now comes to the front by itself, as Pixel's At a Glance does: the agent asking or working, then
  * music starting, then the battery running low.
  *
- * Adding a page (docs/ARCHITECTURE.md): a [GlancePage] entry, its composable in the `when` below, and if it can
+ * Adding a page (../docs/ARCHITECTURE.md): a [GlancePage] entry, its composable in the `when` below, and if it can
  * matter more than the others at times, a line in `front`.
  */
 @Composable

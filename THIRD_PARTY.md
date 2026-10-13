@@ -1,7 +1,10 @@
 # Third-party material
 
-The MIT license in [LICENSE](LICENSE) covers Omalauncher's own code and artwork.
+The MIT license in [LICENSE](LICENSE) covers Pilot OS's own code and artwork.
 It does not cover the files below, which stay under their owners' terms.
+
+Pilot OS is based on [Omalauncher](https://github.com/SimonSchubert/omalauncher)
+(MIT, © Simon Schubert and contributors).
 
 ## Coding agent logos
 
@@ -46,7 +49,7 @@ SIL OFL 1.1.
 
 `app/src/main/assets/themes/*.toml` and `app/src/main/assets/theme-backgrounds.txt`
 come from [Omarchy](https://github.com/omacom/omarchy), MIT, Copyright (c) David Heinemeier Hansson.
-Omalauncher is not affiliated with Omarchy.
+Pilot OS is not affiliated with Omarchy.
 
 ## Bundled at build time
 

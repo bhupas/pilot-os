@@ -1,7 +1,7 @@
 package dev.omalauncher.ui
 
 /*
- * Ranking for the bar: what's typed is either something to open or a prompt for an agent (docs/SEARCH.md).
+ * Ranking for the bar: what's typed is either something to open or a prompt for an agent (../docs/SEARCH.md).
  * Tiers are 100 apart so a usage boost (under 100) reorders within a tier, never across. A name always beats a
  * keyword (a type such as "mini app", or another word for it), and a typo only shows what nothing else matched.
  */

@@ -1,91 +1,183 @@
-# Omalauncher
+<p align="center"><img src="art/app-icon.svg" width="112" alt="Pilot OS icon"></p>
 
-An Android home screen with the look of [Omarchy](https://omarchy.org), and an
-optional Arch Linux ARM system next to your phone apps. Omalauncher runs the
-system under proot, without root, and is its Wayland compositor: every Linux
-window opens as its own Android task, with its own card in Recents.
+<h1 align="center">Pilot OS</h1>
 
-<a href="https://play.google.com/store/apps/details?id=dev.omalauncher"><img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Get it on Google Play" height="80"></a>
+<p align="center">An Android home screen you shape by asking.</p>
+
+Pilot OS is a search-first home screen with an AI agent built in. Ask it for a widget, a mini
+app or a web app, and it makes one and puts it on your home screen. A real Arch Linux runs
+inside the app, without root, and the launcher is its Wayland compositor, so Linux apps open as
+their own Android apps. Widgets are written in OWL, a small declarative language that agents and
+people can both edit on the phone.
+
+Pilot OS is based on [Omalauncher](https://github.com/SimonSchubert/omalauncher) by Simon
+Schubert, and keeps Omarchy's themes.
+
+## Screenshots
 
 ![The home screen in twelve Omarchy themes, each with different widgets](art/collage.png)
 
-<p>
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/01.png" width="24%" alt="Screenshot">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/02.png" width="24%" alt="Screenshot">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/03.png" width="24%" alt="Screenshot">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/04.png" width="24%" alt="Screenshot">
-</p>
+These show the widget grid in twelve themes from before the Pilot OS redesign. New screenshots
+are coming.
 
-- **Themes**: all 22 Omarchy themes, with their wallpapers, applied to the
-  launcher and to the Linux apps, plus the community themes from
-  [omarchy.org/themes](https://omarchy.org/themes/), or your own in
-  `~/.config/omarchy/themes`
-- **Widgets** written in OWL, a small declarative language you can edit on the
-  phone, plus a [widget store](https://github.com/SimonSchubert/omarchy-widgets)
-- **Linux, optional**: pacman and the AUR, Linux apps in their own windows,
-  terminal widgets, a file manager, and opt-in GPU acceleration on Mali GPUs
-- **Coding agents**: the bar at the bottom sends a prompt to Claude Code, Codex,
-  Copilot, opencode and others, which open in a terminal
-- No account, no ads, no tracking
+## Features
 
-Needs an arm64 phone with Android 10 or newer. Without Linux, the launcher still
-has the themes, wallpapers, Android apps and the widgets that don't run commands.
+**Make things by asking**
 
-## Using it
+- Ask for a widget, mini app or web app in the chat, or type `/create widget` or `/create app`.
+- The agent writes it, checks a picture of it, and it shows up on home and in the app list.
+- Long-press a widget › Edit widget to have the agent change it.
+- Works with Claude Code and Codex in the chat; OpenCode, GitHub Copilot, Crush, Cursor CLI,
+  Grok, Antigravity and Pi in a terminal.
 
-The bar: the one input at the bottom of the home screen opens apps and asks
-coding agents. Focusing it opens the list of Linux and Android apps; typing
-narrows the list, and Enter opens the highlighted app or sends the text to the
-agent. Short queries that name an app open it, sentences go to the agent; Tab
-and the arrow keys move the highlight. Tap the agent's name to pick another
-installed one; the choice is saved in `~/.config/omalauncher/agent`. Hold the mic to talk and release to send, or tap it to dictate
-into the field. Speech is recognized by Android (on the device when the phone
-supports it), so only text reaches Linux.
+**Search first**
 
-Touch input in Linux windows: tap is a left click, long press is a right
-click, drag scrolls; apps with touch support (foot, GTK) get real touch.
-Hardware keyboard shortcuts: Super+Enter (terminal), Super+Space or
-Super+A (the bar), Super+1..9 (home pages) on the home screen; Super+Enter
-and Super+W (close) in Linux windows.
+- One bar for apps, mini apps, web apps, widgets, sums, contacts, settings and quick toggles.
+- Ranked by how well the name matches and how often and lately you open it; tolerant of typos.
+- Every result says what it is: App, Mini app, Web app, Widget or Tool.
+- `/` for commands; Enter opens the best match or asks the agent.
 
-## Building
+**At a Glance**
 
-```sh
-./scripts/fetch-proot.sh          # Termux's proot -> app/src/main/jniLibs (needs bsdtar)
-./gradlew :app:installDebug
-# optional: skip the 830 MB download on the device
-adb push ArchLinuxARM-aarch64-latest.tar.gz /sdcard/Android/data/dev.omalauncher/files/
+- A card above the bar with the date and your next event, what the agent is doing (with a stop
+  button), the battery, music and quick toggles. What matters now comes to the front.
+
+**A real Linux inside**
+
+- Arch Linux ARM under proot: pacman and the AUR, Linux apps in their own windows and Recents
+  cards, terminal tiles on home, a file manager, shared clipboard and audio.
+- Opt-in GPU acceleration on Mali GPUs.
+
+**Widgets and mini apps**
+
+- OWL widgets with live data from commands, HTTP, files and the phone (battery, media,
+  notifications, calendar, alarms).
+- Mini apps open full screen from a tile or the app list: Cal, Math, Notes and Pomo come with it.
+- A reviewed [Widget Store](https://github.com/bhupas/pilot-os-widgets), and sharing as a QR code
+  or link that shows what a widget runs before you add it.
+
+**Looks**
+
+- All 22 Omarchy themes and their wallpapers, community themes, your own themes and pictures,
+  applied to the launcher, Linux apps and Android's system colors.
+- One Material 3 Expressive design for the launcher, the chat, mini apps and web apps.
+- Three home styles: pages of widgets, minimal, or the search bar alone.
+
+**Phone control** (agent build only)
+
+- The agent can read and use the screen through Android's Accessibility API, with an overlay
+  that shows what it's doing and a stop button. Taps that pay or delete wait for your OK. Builds
+  for Play can't do this.
+
+**Private**
+
+- No account, ads, analytics or tracking. Speech is recognized by Android, and only text reaches
+  Linux. AI models are only reached through the agents' own sign-ins.
+
+## Project structure
+
+```
+app/          the Android app: Kotlin, Jetpack Compose, the JNI Wayland bridge (src/main/cpp)
+  src/agent/  phone control for agents (agent and debug builds only)
+owl/          the OWL widget language and the owl command line
+scripts/      fetching proot and theme colors, icons, screenshots, store previews
+art/          SVG masters for the app icon, feature graphic and agent logos
+store/        privacy policy and screenshot frames
+fastlane/     store listing text and images, upload lanes
+patches/      patches applied to proot
 ```
 
-Tests: `./gradlew :owl:test :app:testDebugUnitTest`. `./gradlew :owl:owlJar`
-builds `owl/build/cli/owl.jar`, the checker the widget store's CI runs.
+## Getting started
 
-In debug builds you can launch guest commands with
-`adb shell am start -n dev.omalauncher/.MainActivity --es exec foot`.
+You need:
 
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the compositor, rendering, GPU
-  acceleration, and how updates reach existing installs
-- [docs/RELEASING.md](docs/RELEASING.md): Play releases and store assets
-- [app/src/main/assets/widgets/README.md](app/src/main/assets/widgets/README.md):
-  the widget language
+- An arm64 phone with Android 10 or newer (or an x86_64 emulator for debug builds).
+- A current JDK for Gradle and a JDK 17 for the `owl` module.
+- The Android SDK (`sdk.dir` in `local.properties` or `ANDROID_HOME`), with the NDK version
+  pinned in `scripts/fetch-proot.sh`.
+- `bsdtar` and `shasum` for fetching proot.
 
-## Layout
+```sh
+./scripts/fetch-proot.sh            # once: builds proot into app/src/main/jniLibs
+./gradlew :app:installDebug         # installs dev.pilot_os.debug
+# make it the home app (it also asks on first run)
+adb shell cmd role add-role-holder android.app.role.HOME dev.pilot_os.debug
+# optional: skip the large Arch Linux ARM download on the phone
+adb push ArchLinuxARM-aarch64-latest.tar.gz /sdcard/Android/data/dev.pilot_os.debug/files/
+```
 
-- `app/`: the Android app (Kotlin, Jetpack Compose, and the JNI bridge in `src/main/cpp`)
-- `owl/`: the widget language and the `owl` command line, plain Kotlin
-- `art/`: SVG masters for the app, agent and store icons
-- `store/`: Play listing sources (screenshot frames, privacy policy)
-- `fastlane/`: the Play listing and the upload lanes
-- `scripts/`: fetching proot and theme colors, rendering icons, screenshots and widget previews
+First run asks your name, a theme, which assistants to set up and the permissions, then opens
+home while Linux installs in the background. Pilot OS installs beside Omalauncher; there is no
+Play listing for it yet.
 
-## License
+[AGENTS.md](AGENTS.md) has the details: JDK paths, the emulator, and build types (`debug`,
+`release` for Play, `agent` with phone control).
 
-MIT, see [LICENSE](LICENSE), for Omalauncher's own code and artwork. The
-coding agents' logos, the symbol font and Omarchy's theme colors are not
-covered; [THIRD_PARTY.md](THIRD_PARTY.md) lists them with their sources and
-licenses. The app also ships proot, talloc and libandroid-shmem (GPL-2.0,
-LGPL-3.0 and BSD-3-Clause, prebuilt by Termux), listed in the app under
-settings › licenses.
+## Development
 
-Omalauncher is an independent project and is not affiliated with or endorsed
-by Omarchy, Arch Linux, or the makers of the coding agents it installs.
+```sh
+./gradlew :owl:test :app:testDebugUnitTest   # unit tests, as CI runs them
+./gradlew :owl:owlJar                        # owl/build/cli/owl.jar, the widget checker the store's CI uses
+./gradlew --stop                             # free the Gradle daemon's memory afterwards
+
+adb shell am start -n dev.pilot_os.debug/dev.omalauncher.MainActivity --es exec foot   # run a guest command (debug builds)
+adb shell pm clear dev.pilot_os.debug                                                     # back to first-run setup
+adb logcat -b crash                                                                       # crashes
+```
+
+The Kotlin package is still `dev.omalauncher`, so activity names take the full form above.
+
+## Widget system
+
+A widget is one `.owl` file in `~/.config/pilot-os/widgets`: its data sources, a declarative
+tile and optionally a full screen. Saved files show up within a second; `owl-check <file>`
+prints errors and renders the tile to a PNG. See [docs/WIDGETS.md](../docs/WIDGETS.md) and the
+language reference in
+[app/src/main/assets/widgets/README.md](app/src/main/assets/widgets/README.md).
+
+## Mini apps
+
+A mini app is an OWL app that opens full screen: a tool in `widgets/tools/`, or a widget with a
+`screen { }`. Bigger apps are web apps (React + Tailwind + shadcn/ui) that open as their own
+Android tasks. See [docs/MINI_APPS.md](../docs/MINI_APPS.md).
+
+## Search
+
+Results are ranked in tiers (exact, prefix, word starts, initials, substring, type keyword,
+letters in order, one typo) with a boost for apps you use. Typing `/` lists commands. See
+[docs/SEARCH.md](../docs/SEARCH.md).
+
+## Documentation
+
+- [docs/AI_CONTEXT.md](../docs/AI_CONTEXT.md): the starting point for AI coding agents
+- [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md): components, storage, Linux, rendering, updates
+- [docs/FEATURES.md](../docs/FEATURES.md): what exists, with its status
+- [docs/DESIGN_SYSTEM.md](../docs/DESIGN_SYSTEM.md): color, type, motion, haptics, components
+- [docs/README.md](../docs/README.md): every doc
+
+## Roadmap
+
+See [docs/ROADMAP.md](../docs/ROADMAP.md) for the phases ahead and
+[docs/AGENDA.md](../docs/AGENDA.md) for what's being worked on now.
+
+## Contributing
+
+See [docs/CONTRIBUTING.md](../docs/CONTRIBUTING.md) for conventions and upgrade safety, and
+[AGENTS.md](AGENTS.md) for building and syncing with upstream.
+
+## License and credits
+
+MIT, see [LICENSE](LICENSE). Pilot OS is based on
+[Omalauncher](https://github.com/SimonSchubert/omalauncher), © Simon Schubert and contributors.
+
+Omarchy's theme colors and wallpapers come from [Omarchy](https://github.com/omacom/omarchy)
+(MIT, © David Heinemeier Hansson). The coding agents' logos, the fonts and other third-party
+material are listed with their sources and licenses in [THIRD_PARTY.md](THIRD_PARTY.md).
+
+The app ships proot (GPL-2.0, built from Termux's source with
+[these patches](https://github.com/SimonSchubert/omalauncher/tree/main/patches/proot)), talloc
+(LGPL-3.0) and libandroid-shmem (BSD-3-Clause). Each is listed in the app under settings ›
+about › licenses, with a link to its source.
+
+Pilot OS is an independent project. It is not affiliated with or endorsed by Omarchy, Arch
+Linux, or the makers of the coding agents it installs.

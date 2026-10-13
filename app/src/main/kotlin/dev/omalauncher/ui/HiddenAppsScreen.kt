@@ -28,7 +28,7 @@ fun HiddenAppsScreen(
     val others = runtime.hiddenApps.all
     OverlayPanel("hidden apps", onDismiss) {
         if (catalog.hidden.isEmpty() && others.isEmpty()) {
-            // An empty state (docs/DESIGN_SYSTEM.md): centered, muted, one sentence.
+            // An empty state (../docs/DESIGN_SYSTEM.md): centered, muted, one sentence.
             Box(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 48.dp), contentAlignment = Alignment.Center) {
                 BasicText(
                     "No hidden apps. Long-press an app in the app list and pick Hide to keep it out of the list and search.",

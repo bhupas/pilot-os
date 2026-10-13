@@ -327,7 +327,7 @@ tile, and a tap on that tile opens the tool.
 Leave out `size`, `minSize` and `page`, and declare `meta { owl: 8 }`.
 
 **Look like Google's apps** (Material 3 Expressive, in the launcher's theme; the same rules as
-the launcher's own screens and agents' web apps, see docs/DESIGN_SYSTEM.md in the launcher's source).
+the launcher's own screens and agents' web apps, see DESIGN_SYSTEM.md in the Pilot OS docs).
 Inside a screen, text is Google Sans Flex unless a Text says `font: mono`. Use mono for code or
 aligned numbers. The launcher draws the screen's title, large at the top left: don't repeat it.
 

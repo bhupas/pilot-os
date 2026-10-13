@@ -337,7 +337,7 @@ private val PREVIEW =
 @Composable
 private fun SectionLabel(text: String) = GroupTitle(text)
 
-/** A choice of views as tabs (docs/DESIGN_SYSTEM.md): [options] side by side on a rounded track, the picked one tonal. */
+/** A choice of views as tabs (../docs/DESIGN_SYSTEM.md): [options] side by side on a rounded track, the picked one tonal. */
 @Composable
 internal fun ToggleGroup(
     options: List<String>,
