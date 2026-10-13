@@ -45,6 +45,7 @@ import dev.omalauncher.ui.KeyboardBridge
 import dev.omalauncher.ui.TerminalTiles
 import dev.omalauncher.ui.WindowManager
 import dev.omalauncher.ui.chatAgent
+import dev.omalauncher.ui.adaptiveBitmap
 import dev.omalauncher.ui.bitmapMask
 import dev.omalauncher.ui.decodeIcon
 import dev.omalauncher.upgrade.Provisioner
@@ -433,7 +434,7 @@ class Runtime(
             withContext(Dispatchers.IO) {
                 missing.mapNotNull { app ->
                     val file = resolveLinuxIcon(proot.rootfs, app.icon!!) ?: return@mapNotNull null
-                    decodeIcon(file, size)?.let { Triple(app.id, it.asImageBitmap(), bitmapMask(it).asImageBitmap()) }
+                    decodeIcon(file, size)?.let { Triple(app.id, adaptiveBitmap(it).asImageBitmap(), bitmapMask(it).asImageBitmap()) }
                 }
             }
         for ((id, icon, mask) in loaded) {

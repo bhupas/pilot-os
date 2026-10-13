@@ -1,5 +1,10 @@
 package dev.omalauncher.ui
 
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.layout.RowScope
 import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
@@ -131,11 +136,90 @@ private val IN_APP_SEARCH =
         InAppSearch("com.spotify.music") { q -> Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:" + Uri.encode(q))) },
     )
 
-/** The installed apps that can search what's typed themselves. */
-internal fun inAppSearches(runtime: Runtime): List<Pair<InAppSearch, AndroidApp>> =
-    IN_APP_SEARCH.mapNotNull { s -> runtime.androidApps.apps.firstOrNull { it.component.packageName == s.pkg }?.let { s to it } }
+/** The installed apps that can search what's typed themselves: the choices in settings › search and agents. */
+internal fun inAppSearchChoices(runtime: Runtime): List<Pair<InAppSearch, AndroidApp>> =
+    IN_APP_SEARCH.mapNotNull { s -> runtime.androidApps.apps.firstOrNull { it.component.packageName == s.pkg && it.profile == null }?.let { s to it } }
 
-/** [apps] that search [query] themselves, as chips with each app's icon and name; more than fit scroll. */
+/** The ones by the bar: those picked in settings, or the first installed, at most [MAX_IN_APP_SEARCH]. */
+internal fun inAppSearches(runtime: Runtime): List<Pair<InAppSearch, AndroidApp>> {
+    val all = inAppSearchChoices(runtime)
+    val picked = LauncherStyle.inAppSearch
+    return (if (picked == null) all else all.filter { it.first.pkg in picked }).take(MAX_IN_APP_SEARCH)
+}
+
+/** How many apps sit by the bar, so the pill stays short. */
+internal const val MAX_IN_APP_SEARCH = 4
+
+/**
+ * The shortcuts above the bar, as a browser's: one pill of round icon buttons, centered, that scrolls sideways when
+ * there are more than fit.
+ */
+@Composable
+internal fun ChipRow(content: @Composable RowScope.() -> Unit) =
+    Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+        Row(
+            Modifier.clip(CircleShape).background(Palette.surface).horizontalScroll(rememberScrollState()).padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
+    }
+
+/** One round button in [ChipRow]: [icon] alone, [label] for screen readers; tonal while [selected] (where Enter goes). */
+@Composable
+internal fun Chip(
+    label: String,
+    icon: @Composable () -> Unit,
+    selected: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val press = remember { MutableInteractionSource() }
+    Box(
+        Modifier
+            .size(44.dp)
+            .pressScale(press)
+            .clip(CircleShape)
+            .then(if (selected) Modifier.background(Palette.tonal) else Modifier)
+            .clickable(press, LocalIndication.current, onClickLabel = label, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) { icon() }
+}
+
+/** A thin line between [ChipRow]'s groups. */
+@Composable
+internal fun ChipDivider() = Box(Modifier.padding(horizontal = 4.dp).size(width = 1.dp, height = 24.dp).background(Palette.border))
+
+/**
+ * [pkg]'s icon as a one-color silhouette (its themed icon where it has one): the mark of a search engine or an agent,
+ * from its app, so the bar shows which one is picked without its colors. Null when the app isn't on the phone.
+ */
+internal fun appMark(
+    runtime: Runtime,
+    pkg: String?,
+): androidx.compose.ui.graphics.ImageBitmap? {
+    pkg ?: return null
+    val app = runtime.androidApps.apps.firstOrNull { it.component.packageName == pkg && it.profile == null } ?: return null
+    return runtime.androidApps.masks[app.key]
+}
+
+/** A one-color [mark] (see [appMark]), or [fallback] without one, at [size]. */
+@Composable
+internal fun MarkIcon(
+    mark: androidx.compose.ui.graphics.ImageBitmap?,
+    fallback: ImageVector,
+    size: androidx.compose.ui.unit.Dp = 22.dp,
+) = if (mark != null) {
+    Image(mark, null, Modifier.size(size + 4.dp), colorFilter = ColorFilter.tint(Palette.foreground))
+} else {
+    Image(fallback, null, Modifier.size(size), colorFilter = ColorFilter.tint(Palette.foreground))
+}
+
+/** A glyph at a [Chip]'s icon size. */
+@Composable
+internal fun ChipGlyph(icon: ImageVector) = Image(icon, null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(Palette.foreground))
+
+/** The apps that search what's typed themselves, as [Chip]s, each opening its own search for [query], or itself before typing. */
 @Composable
 internal fun InAppSearchChips(
     runtime: Runtime,
@@ -144,29 +228,22 @@ internal fun InAppSearchChips(
     onDone: () -> Unit,
 ) {
     val context = LocalContext.current
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for ((search, app) in apps) {
-            val icon = runtime.androidApps.icons[app.key]
-            Row(
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .clip(LauncherStyle.shape(12.dp))
-                    .background(Palette.surface)
-                    .clickable {
-                        open(context, search.intent(query.trim()).setPackage(search.pkg))
-                        onDone()
-                    }.padding(start = 10.dp, end = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+    for ((search, app) in apps) {
+        val icon = runtime.androidApps.icons[app.key]
+        Chip(
+            app.label,
+            icon = {
                 if (icon != null) {
-                    Image(icon, null, Modifier.size(24.dp))
+                    Image(icon, null, Modifier.size(26.dp))
                 } else {
-                    Box(Modifier.size(24.dp).clip(CircleShape).background(Palette.tonal), contentAlignment = Alignment.Center) {
-                        BasicText(initials(app.label).take(1), style = Mono.copy(fontSize = TextSize.Small, fontWeight = FontWeight.SemiBold))
+                    Box(Modifier.size(26.dp).clip(CircleShape).background(Palette.tonal), contentAlignment = Alignment.Center) {
+                        BasicText(initials(app.label).take(1), style = Mono.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold))
                     }
                 }
-                BasicText(app.label, Modifier.padding(start = 8.dp), style = Mono.copy(fontSize = TextSize.Item), maxLines = 1)
-            }
+            },
+        ) {
+            if (query.isBlank()) runtime.androidApps.open(app) else open(context, search.intent(query.trim()).setPackage(search.pkg))
+            onDone()
         }
     }
 }

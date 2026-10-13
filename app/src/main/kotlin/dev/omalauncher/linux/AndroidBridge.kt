@@ -161,7 +161,7 @@ class AndroidBridge(
         if (!BuildConfig.FULL_CONTROL) return "android: this build can't read or use the screen; that needs Pilot OS's agent build."
         openAccessibilitySettings(context, AGENT_SERVICE)
         return "android: full control is off. Android's accessibility settings are open on the phone: ask the user to " +
-            "turn on \"Pilot OS\" there, then try again."
+            "turn on \"Pilot OS phone control\" there, then try again. It turns itself off after five minutes unused."
     }
 
     /** The shim: /usr/local/bin precedes /usr/bin. */

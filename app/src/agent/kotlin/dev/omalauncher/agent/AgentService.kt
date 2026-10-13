@@ -31,6 +31,9 @@ private val RISKY =
         RegexOption.IGNORE_CASE,
     )
 
+/** How long phone control stays on with no agent using it. */
+private const val IDLE_OFF_MS = 5 * 60_000L
+
 /** Elements listed at most, so a huge list can't flood the agent. */
 private const val MAX_LISTED = 250
 
@@ -56,18 +59,28 @@ class AgentService :
 
     override fun onServiceConnected() {
         AndroidBridge.screen = this
-        // This build has no separate gestures service: home's lock and notifications gestures go through this one.
-        dev.omalauncher.GestureService.instance = this
+        stayOn()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
         if (AndroidBridge.screen === this) AndroidBridge.screen = null
-        if (dev.omalauncher.GestureService.instance === this) dev.omalauncher.GestureService.instance = null
+        main.removeCallbacks(idleOff)
         main.post {
             overlay.show(null)
             overlay.dismissAsk()
         }
         return super.onUnbind(intent)
+    }
+
+    /**
+     * Turns phone control off once agents have left it alone for [IDLE_OFF_MS]: banking apps refuse to open while a
+     * service that can read the screen is on. An agent that needs it again asks for it ([AndroidBridge]'s "off").
+     */
+    private val idleOff = Runnable { disableSelf() }
+
+    private fun stayOn() {
+        main.removeCallbacks(idleOff)
+        main.postDelayed(idleOff, IDLE_OFF_MS)
     }
 
     /** The glow, the pill and the question card over other apps; the pill and the card lead to the chat. */
@@ -95,6 +108,7 @@ class AgentService :
         options: List<String>,
         onAnswer: (String?) -> Unit,
     ): Boolean {
+        stayOn()
         main.post {
             overlay.ask(title, question, options) { pick ->
                 if (pick == null) openChat()
@@ -138,6 +152,7 @@ class AgentService :
         command: String,
         args: List<String>,
     ): Pair<Int, String>? {
+        stayOn()
         doing(command, args)?.let { status(it, fade = false) }
         return when (command) {
             "screen" -> 0 to screen()

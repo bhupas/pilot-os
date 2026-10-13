@@ -145,7 +145,7 @@ private fun PromptRail(
             .width(PromptBarHeight)
             .fillMaxHeight()
             // A pill, as the bar is.
-            .frame(2.dp, Palette.border, Palette.background.copy(alpha = 0.88f), radius = PromptBarHeight / 2)
+            .frame(2.dp, Palette.border, Palette.background.copy(alpha = cardAlpha), radius = PromptBarHeight / 2)
             .clickable { state.open() },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

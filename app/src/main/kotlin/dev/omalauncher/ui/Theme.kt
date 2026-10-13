@@ -231,9 +231,6 @@ object LauncherStyle {
     var drawerTransparency by mutableStateOf(Transparency.None)
     var drawerBlur by mutableStateOf(Blur.Strong)
 
-    /** Whether home shows the large clock, the date and this week above the pages. */
-    var homeClock by mutableStateOf(true)
-
     /** How the large clock draws the time. */
     var clockStyle by mutableStateOf(ClockStyle.of(null))
 
@@ -268,6 +265,9 @@ object LauncherStyle {
 
     /** Where the bar sends what's typed: a search engine, in the default browser (Google unless picked); null for the agent. */
     var searchEngine by mutableStateOf<SearchEngine?>(SearchEngine.Google)
+
+    /** The apps by the bar that search what's typed (packages, at most [MAX_IN_APP_SEARCH]); null for the first installed. */
+    var inAppSearch by mutableStateOf<List<String>?>(null)
 
     /** The app list opens the app by itself once what's typed matches only that one. */
     var openSingleMatch by mutableStateOf(false)
@@ -353,13 +353,15 @@ enum class SearchEngine(
     val id: String,
     val label: String,
     val url: String,
+    /** Its Android app, whose icon is its mark in the bar ([appMark]). */
+    val app: String?,
 ) {
-    Google("google", "Google", "https://www.google.com/search?q="),
-    DuckDuckGo("duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q="),
-    Brave("brave", "Brave Search", "https://search.brave.com/search?q="),
-    Bing("bing", "Bing", "https://www.bing.com/search?q="),
-    Startpage("startpage", "Startpage", "https://www.startpage.com/do/search?q="),
-    Perplexity("perplexity", "Perplexity", "https://www.perplexity.ai/search?q="),
+    Google("google", "Google", "https://www.google.com/search?q=", "com.google.android.googlequicksearchbox"),
+    DuckDuckGo("duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q=", "com.duckduckgo.mobile.android"),
+    Brave("brave", "Brave Search", "https://search.brave.com/search?q=", "com.brave.browser"),
+    Bing("bing", "Bing", "https://www.bing.com/search?q=", "com.microsoft.bing"),
+    Startpage("startpage", "Startpage", "https://www.startpage.com/do/search?q=", null),
+    Perplexity("perplexity", "Perplexity", "https://www.perplexity.ai/search?q=", "ai.perplexity.app.android"),
     ;
 
     companion object {

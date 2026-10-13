@@ -102,7 +102,23 @@ fun AgentsScreen(
                 }
             val engines = SearchEngine.entries.map { e -> @Composable { RadioRow(e.label, null, e == engine) { runtime.themes.setSearchEngine(e) } } }
             Group("search", *(listOfNotNull<@Composable () -> Unit>(ask) + engines).toTypedArray())
-            Note(if (assistant != null) "What Enter in search does: ask your assistant, or search the web in your browser." else "What Enter in search does: search the web in your browser.")
+            Note("Where Enter in search goes.")
+            // The apps by the bar that search what's typed, at most MAX_IN_APP_SEARCH: once that many are on, the rest wait.
+            val choices = inAppSearchChoices(runtime)
+            if (choices.isNotEmpty()) {
+                val on = inAppSearches(runtime).map { it.first.pkg }
+                Group(
+                    "search in apps",
+                    *choices.map { (search, app) ->
+                        @Composable {
+                            SwitchRow(Icons.Search, app.label, search.pkg in on) { checked ->
+                                if (!checked || on.size < MAX_IN_APP_SEARCH) runtime.themes.setInAppSearch(if (checked) on + search.pkg else on - search.pkg)
+                            }
+                        }
+                    }.toTypedArray(),
+                )
+                Note("Up to $MAX_IN_APP_SEARCH, by the search bar.")
+            }
         }
     }
     options?.let { agent ->

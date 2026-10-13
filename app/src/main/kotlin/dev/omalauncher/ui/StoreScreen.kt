@@ -91,8 +91,6 @@ fun StoreScreen(
     page: Int,
     /** The Omarchy theme in use, so previews show widgets in its colors. */
     theme: String?,
-    /** Puts home's clock back (see [MinimalHome]). */
-    onAddClock: () -> Unit,
     /** Asks what to make, then has the agent make the widget or tool. */
     onMake: () -> Unit,
     /** Something was added to home: back there, to see it. */
@@ -126,7 +124,7 @@ fun StoreScreen(
     val addAndroid = rememberAndroidAdder(engine.appWidgets, page, onAdded)
     // What the built-in widgets say they do, from their files, for their cards and for search.
     // Read off the main thread: about 30 files, which would make the screen hitch as it opens.
-    val descriptions by produceState(mapOf<String, String?>(CLOCK to "The time, the date and this week, above home's pages")) {
+    val descriptions by produceState(mapOf<String, String?>()) {
         value +=
             withContext(Dispatchers.IO) {
                 (engine.bundledTools + engine.bundled).associateWith { Regex("description:\\s*\"([^\"]*)\"").find(engine.bundledText(it))?.groupValues?.get(1) }
@@ -194,7 +192,7 @@ fun StoreScreen(
         fun description(spec: WidgetSpec) = spec.program?.meta?.get("description")?.text()
         val own = engine.specs.filter { engine.isOwnWidget(it) && !engine.isShippedTool(it) && matches(it.name, description(it)) }
         val ownRemoved = removed.filter { matches(it.nameWithoutExtension) }
-        val builtIn = (listOf(CLOCK) + engine.bundled + engine.bundledTools).filter { matches(builtInLabel(it, engine), descriptions[it]) }
+        val builtIn = (engine.bundled + engine.bundledTools).filter { matches(builtInLabel(it, engine), descriptions[it]) }
 
         val installed = market.entries.filter { market.installedVersion(it) != null }
         val updates = installed.count { market.hasUpdate(it) }
@@ -270,18 +268,13 @@ fun StoreScreen(
                         }
                     }
 
-                    // What the app ships: home's clock, the widgets (removed defaults come back from here), then the tools.
+                    // What the app ships: the widgets (removed defaults come back from here), then the tools.
                     if (builtIn.isNotEmpty()) {
                         item(key = "builtin") { GroupTitle("built in") }
                         val few = q.isEmpty() && BUILT_IN !in showAll
                         items(if (few) builtIn.take(FEW) else builtIn, key = { "builtin:$it" }) { path ->
                             val label = builtInLabel(path, engine)
                             when {
-                                path == CLOCK ->
-                                    WidgetCard(label, descriptions[path], LauncherStyle.homeClock, null, icon = Icons.Calendar) {
-                                        onAddClock()
-                                        onAdded()
-                                    }
                                 // Added (and on home) in one tap, or put on home if it's only in the app list.
                                 path in engine.bundledTools -> {
                                     val tool = engine.tools.firstOrNull { it.file.name == path.substringAfterLast('/') }
@@ -430,20 +423,16 @@ private const val ALL = "all"
 private const val OTHER = "other"
 private const val INSTALLED = "installed"
 
-/** Built in's entry for home's clock, among the shipped widgets' asset paths. */
-private const val CLOCK = "clock"
-
 /** How many widgets a long section shows before "Show all". */
 private const val FEW = 6
 private const val BUILT_IN = "builtin"
 private const val STORE = "store"
 
-/** A built-in entry's name: home's clock, a tool ("cal.owl" → "Cal") or a widget ("80-system-info.owl" → "System info"). */
+/** A built-in entry's name: a tool ("cal.owl" → "Cal") or a widget ("80-system-info.owl" → "System info"). */
 private fun builtInLabel(
     path: String,
     engine: WidgetEngine,
 ) = when {
-    path == CLOCK -> "Clock and week"
     path in engine.bundledTools -> builtInName(path.replaceAfterLast('/', "x-" + path.substringAfterLast('/')))
     else -> builtInName(path)
 }

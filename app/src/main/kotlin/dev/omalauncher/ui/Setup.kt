@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -66,6 +67,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -100,7 +102,7 @@ internal fun SetupScreen(runtime: Runtime) {
     var name by rememberSaveable { mutableStateOf(runtime.userName) }
     // The page showing, 0 until STEPS - 1.
     var step by rememberSaveable { mutableIntStateOf(0) }
-    val permissions = rememberPermissions()
+    val permissions = rememberPermissions(setup = true)
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     // Each theme starts downloading as it's selected, the default one right away.
@@ -135,14 +137,14 @@ internal fun SetupScreen(runtime: Runtime) {
                         when {
                             started -> ThemeDownloadProgress(themes.choices.firstOrNull { it.name == themes.picked }?.title ?: themes.picked, error)
                             step == 0 -> {
-                                StepHeader(Icons.Pilot, "Welcome to Pilot OS", "Your phone, with an AI that makes the widgets and apps you ask for, and does things on your phone for you.")
+                                StepHeader(Icons.Pilot, "Welcome to Pilot OS", "An AI that makes widgets and apps, and uses your phone for you.")
                                 // Optional: the assistant's chat greets the user by it.
                                 Label("your name")
                                 Spacer(Modifier.height(12.dp))
                                 NameField(name) { name = it }
                             }
                             step == 1 -> {
-                                StepHeader(Icons.Appearance, "Pick a look", "Colors and a wallpaper for your home screen, widgets and apps. Change it any time in settings.")
+                                StepHeader(Icons.Appearance, "Pick a look", "Colors and a wallpaper. Change it any time.")
                                 // The theme, then its wallpaper, as Wallpaper & style has them; a pick goes on to the wallpaper.
                                 var lookTab by rememberSaveable { mutableIntStateOf(0) }
                                 ToggleGroup(listOf("theme", "wallpaper"), lookTab, Modifier.padding(bottom = 16.dp)) { lookTab = it }
@@ -157,13 +159,13 @@ internal fun SetupScreen(runtime: Runtime) {
                                 }
                             }
                             step == 2 -> {
-                                StepHeader(Icons.Apps, "Pick your home", "Three ways to set up your home screen. Change it any time in settings.")
-                                HomeStyleGrid(themes, rememberPickedWallpaper(themes), height = 300.dp)
+                                StepHeader(Icons.Apps, "Pick your home", "Change it any time.")
+                                HomeStyleGrid(themes, rememberPickedWallpaper(themes))
                             }
                             // At least one: the last picked stays.
                             step == 3 -> AssistantStep(picked) { bin -> picked = if (bin !in picked) picked + bin else if (picked.size > 1) picked - bin else picked }
                             else -> {
-                                StepHeader(Icons.Shield, "Allow what it uses", "Allow these now so everything just works later. You can change them any time in settings.")
+                                StepHeader(Icons.Shield, "Allow what it uses", "So everything works later. Change them any time.")
                                 PermissionList(permissions)
                             }
                         }
@@ -257,11 +259,10 @@ private fun AssistantStep(
     picked: List<String>,
     onToggle: (String) -> Unit,
 ) {
-    StepHeader(Icons.Agent, "Your AI assistant", "It answers what you type in search, uses your phone for you, and builds apps and widgets.")
+    StepHeader(Icons.Agent, "Your AI assistant", "It answers in search, builds apps and widgets, and uses your phone for you.")
     AgentPicker(picked, onToggle)
     BasicText(
-        "It runs in Linux on your phone. Both download in the background, about 1 GB, best on Wi-Fi, and are usually " +
-            "ready in 10 to 20 minutes. Your home screen is ready right away.",
+        "About 1 GB, downloaded in the background (best on Wi-Fi). Home is ready right away.",
         Modifier.padding(top = 16.dp).fillMaxWidth(),
         style = Mono.copy(color = Subtle, fontSize = TextSize.Small, lineHeight = 16.sp),
     )
@@ -339,7 +340,7 @@ private fun ThemeDownloadProgress(
     StepHeader(
         Icons.Appearance,
         "The theme didn't download",
-        "Its colors apply anyway. The launcher tries again later, or download it in settings, under wallpaper & style.",
+        "Its colors apply anyway. It tries again later.",
         Palette.red,
     )
     BasicText(error, style = Mono.copy(color = Subtle, fontSize = TextSize.Small), maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -430,7 +431,7 @@ internal fun LinuxProgress(
         if (failed != null) {
             "It may have lost the connection. Trying again picks up where it stopped."
         } else {
-            "You can keep using your phone. Setup carries on in the background, and you'll get a notification when it's ready."
+            "Keep using your phone. You'll get a notification when it's ready."
         },
         if (failed != null) Palette.red else Palette.foreground,
     )
@@ -547,7 +548,7 @@ private fun WallpaperPreview(themes: ThemeStore) {
         }
     }
     BasicText(
-        "Each theme has more wallpapers: pick one any time in settings › Wallpaper & style.",
+        "Each theme has more wallpapers.",
         Modifier.padding(top = 12.dp, start = 8.dp),
         style = Mono.copy(color = Subtle, fontSize = TextSize.Small),
     )
@@ -575,11 +576,13 @@ private fun rememberPickedWallpaper(themes: ThemeStore): ImageBitmap? {
 internal fun HomeStyleGrid(
     themes: ThemeStore,
     wallpaper: ImageBitmap?,
-    height: Dp,
 ) {
+    // Each card shaped as this phone's screen, so the small homes look like it rather than stretched.
+    val config = LocalConfiguration.current
+    val screen = config.screenWidthDp.toFloat() / config.screenHeightDp
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         for (layout in HomeLayout.entries) {
-            PickCard(sentenceCase(layout.label), layout == LauncherStyle.home, Modifier.weight(1f), onClick = { themes.setHomeLayout(layout) }, height = height) {
+            PickCard(sentenceCase(layout.label), layout == LauncherStyle.home, Modifier.weight(1f), onClick = { themes.setHomeLayout(layout) }, aspect = screen) {
                 if (wallpaper != null) Image(wallpaper, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 MiniHomeStyle(layout)
             }
@@ -587,9 +590,9 @@ internal fun HomeStyleGrid(
     }
     BasicText(
         when (LauncherStyle.home) {
-            HomeLayout.Pages -> "The clock over pages of widgets: Linux's terminal, your calendar, weather, music, notes and the ones you ask for."
-            HomeLayout.Minimal -> "Linux's terminal (or the clock, or a widget, in its place) and the apps you use most, by name."
-            HomeLayout.Bar -> "Linux's terminal (or the clock, or a widget, in its place) and the search bar: every app and answer is a few letters away."
+            HomeLayout.Pages -> "Pages of widgets to swipe through."
+            HomeLayout.Minimal -> "The terminal and the apps you use most."
+            HomeLayout.Bar -> "The terminal and the search bar, nothing else."
         },
         Modifier.padding(top = 12.dp, start = 8.dp, end = 8.dp),
         style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
@@ -643,7 +646,7 @@ private fun MiniHomeStyle(layout: HomeLayout) {
     @Composable
     fun clock(
         size: androidx.compose.ui.unit.TextUnit,
-        shown: Boolean = LauncherStyle.homeClock,
+        shown: Boolean = true,
     ) {
         if (!shown) return
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)) {
@@ -729,6 +732,8 @@ internal fun PickCard(
     modifier: Modifier,
     onClick: () -> Unit,
     height: Dp = 172.dp,
+    /** Width to height, in place of [height]. */
+    aspect: Float? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val ring by animateColorAsState(if (selected) Palette.accent else Color.Transparent, label = "ring")
@@ -736,7 +741,7 @@ internal fun PickCard(
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(height)
+                .then(if (aspect != null) Modifier.aspectRatio(aspect) else Modifier.height(height))
                 .border(3.dp, ring, LauncherStyle.shape(28.dp))
                 .padding(5.dp)
                 .clip(LauncherStyle.shape(24.dp))

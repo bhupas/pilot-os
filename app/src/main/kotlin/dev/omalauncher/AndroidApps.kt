@@ -17,6 +17,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
+import android.graphics.drawable.AdaptiveIconDrawable
 import android.os.Build
 import android.os.Process
 import android.os.UserHandle
@@ -31,6 +32,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.PathParser
+import dev.omalauncher.ui.adaptiveBitmap
 import dev.omalauncher.ui.iconMask
 import dev.omalauncher.upgrade.Versioned
 import kotlinx.coroutines.CoroutineScope
@@ -362,9 +364,12 @@ class AndroidAppCatalog(
                             withContext(iconDispatcher) {
                                 runCatching {
                                     val d = pack?.drawable(info.componentName) ?: info.getIcon(0)
-                                    val bmp = Bitmap.createBitmap(iconPx, iconPx, Bitmap.Config.ARGB_8888)
+                                    var bmp = Bitmap.createBitmap(iconPx, iconPx, Bitmap.Config.ARGB_8888)
                                     d.setBounds(0, 0, iconPx, iconPx)
                                     d.draw(Canvas(bmp))
+                                    // Not adaptive (an old-style icon, or one the phone hands over already drawn): in the
+                                    // same shape as the rest. Icon packs keep their own look.
+                                    if (pack == null && d !is AdaptiveIconDrawable) bmp = adaptiveBitmap(bmp)
                                     var mask = iconMask(d, iconPx)
                                     if (app.profile != null) mask = addBadge(bmp, mask, if (app.clone) cloneMark else briefcase)
                                     bmp.asImageBitmap() to mask.asImageBitmap()

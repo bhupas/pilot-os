@@ -88,41 +88,15 @@ import java.time.format.TextStyle
 import java.time.temporal.WeekFields
 import java.util.Locale
 
-/**
- * The pages home: the clock over the date, and what's playing, over pages full of widgets and pinned apps. The clock is
- * home's one place for the time and date (the calendar's tile shows what's coming up): the clock opens the alarms, the
- * date the calendar; a long press offers to take them off home.
- */
+/** The pages home: pages full of widgets and pinned apps; the time and date are the glance card's. */
 @Composable
 internal fun PagesHome(
     runtime: Runtime,
     state: LauncherState,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier) {
-        // Typing in a terminal tile, the header slides away so the tile gets the screen above the keyboard.
-        AnimatedVisibility(LauncherStyle.homeClock && runtime.terminals.active == null, enter = expandVertically(Motion.spatial()), exit = shrinkVertically(Motion.exit())) {
-            SelectableClock(
-                onStyle = runtime.themes::setClockStyle,
-                Modifier.padding(top = 12.dp, start = 12.dp, end = 12.dp),
-                actions = { done ->
-                    EditAction("remove", Palette.red) {
-                        done()
-                        runtime.themes.setHomeClock(false)
-                    }
-                },
-            ) { hold ->
-                // Android's status bar shows them already: only with it hidden do they show here.
-                if (!LauncherStyle.statusBar) {
-                    StatusPills()
-                    Spacer(Modifier.height(10.dp))
-                }
-                HomeClock(76.sp, onLongClick = hold)
-                NowPlaying()
-            }
-        }
-        HomeScreen(runtime, state, Modifier.weight(1f))
-    }
+    // Nothing stays put over the pages: each is its widgets alone.
+    HomeScreen(runtime, state, modifier)
 }
 
 /**
@@ -195,7 +169,8 @@ internal fun HomeHero(
                     Spacer(Modifier.height(10.dp))
                 }
                 HomeClock(clockSize, onLongClick = hold)
-                NowPlaying()
+                // What's playing is the glance card's: here only while the card doesn't show it.
+                if (!LauncherStyle.glanceCard || GlancePage.Music !in LauncherStyle.glancePages) NowPlaying()
             }
         spec != null ->
             HeroWidget(runtime, state, spec, modifier.height(height)) { done ->
@@ -373,7 +348,7 @@ internal fun HomeClock(
     val now = rememberNow()
     val locale = Locale.getDefault()
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        val time = Modifier.clip(LauncherStyle.shape(24.dp)).combinedClickable(onLongClick = onLongClick) { open(context, Intent(AlarmClock.ACTION_SHOW_ALARMS)) }
+        val time = Modifier.clip(LauncherStyle.shape(24.dp)).combinedClickable(onLongClick = onLongClick) { openClock(context) }
         val hours = now.format(DateTimeFormatter.ofPattern(if (DateFormat.is24HourFormat(context)) "HH" else "h"))
         val minutes = now.format(DateTimeFormatter.ofPattern("mm"))
         val digits = Mono.copy(color = Palette.wallpaperText, fontSize = size, letterSpacing = (-2).sp)
@@ -408,7 +383,7 @@ internal fun HomeClock(
             // A chip, as the pills above it: readable on any wallpaper.
             BasicText(
                 date,
-                Modifier.padding(top = 10.dp).then(openDate).background(Palette.surface.copy(alpha = 0.85f)).padding(horizontal = 16.dp, vertical = 6.dp),
+                Modifier.padding(top = 10.dp).then(openDate).background(Palette.surface.copy(alpha = cardAlpha)).padding(horizontal = 16.dp, vertical = 6.dp),
                 style = Mono.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
                 maxLines = 1,
             )
@@ -539,7 +514,7 @@ private fun NowPlaying() {
             .widthIn(max = 380.dp)
             .fillMaxWidth()
             .clip(CircleShape)
-            .background(Palette.surface.copy(alpha = 0.85f))
+            .background(Palette.surface.copy(alpha = cardAlpha))
             .clickable { media.control("open") }
             .padding(start = 20.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -554,6 +529,16 @@ private fun NowPlaying() {
 }
 
 private fun openCalendar(context: Context) = open(context, Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR))
+
+/** The phone's clock app as it opens from its icon (the app that shows alarms); its alarms if it has no icon. */
+internal fun openClock(context: Context) {
+    val alarms = Intent(AlarmClock.ACTION_SHOW_ALARMS)
+    val app = context.packageManager.resolveActivity(alarms, 0)?.activityInfo?.packageName?.let(context.packageManager::getLaunchIntentForPackage)
+    open(context, app ?: alarms)
+}
+
+/** The phone's alarms. */
+internal fun openAlarms(context: Context) = open(context, Intent(AlarmClock.ACTION_SHOW_ALARMS))
 
 /** The Cal tool, where the month and its events are; the phone's calendar app if Cal was removed. */
 internal fun openCalendar(

@@ -148,7 +148,7 @@ fun SettingsScreen(
                 SettingsPage.Home -> {
                     // The home styles setup offered, one tap apart.
                     GroupTitle("home style")
-                    HomeStyleGrid(store, store.wallpaper, height = 240.dp)
+                    HomeStyleGrid(store, store.wallpaper)
                     Group(
                         "layout",
                         { NavRow(Icons.Toolbox, "Widget Store", "widgets and mini apps: built in, yours, reviewed ones, or Android's", onStore) },
@@ -246,7 +246,7 @@ fun SettingsScreen(
                         { ChoiceRow(Icons.Gear, "long press", LONG_PRESS.map { it.label }, LONG_PRESS.indexOf(LauncherStyle.longPress).coerceAtLeast(0)) { store.setLongPress(LONG_PRESS[it]) } },
                     )
                     BasicText(
-                        "Swipe up to the app list opens it with the keyboard down to browse; to search, with it up, ready to type. Locking the screen needs Pilot OS turned on in Android's accessibility settings.",
+                        "Locking the screen needs Pilot OS gestures on in accessibility settings.",
                         Modifier.padding(start = 4.dp, top = 8.dp, end = 4.dp),
                         style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
                     )
@@ -255,7 +255,7 @@ fun SettingsScreen(
                         { ChoiceRow(Icons.Touch, "haptic feedback", HapticLevel.entries.map { it.label }, HapticLevel.entries.indexOf(LauncherStyle.haptics)) { store.setHaptics(HapticLevel.entries[it]) } },
                     )
                     BasicText(
-                        "Subtle plays haptics when something happens: an app opens, something is added, made or stopped, a tile is set down. Full adds the small steps: switches, pages, letters. Android's own touch-feedback setting comes first.",
+                        "Subtle: only when something happens. Full: small steps too.",
                         Modifier.padding(start = 4.dp, top = 8.dp, end = 4.dp),
                         style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
                     )

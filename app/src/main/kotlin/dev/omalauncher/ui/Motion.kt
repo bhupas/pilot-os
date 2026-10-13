@@ -1,7 +1,15 @@
 package dev.omalauncher.ui
 
 import android.os.Build
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.EnterExitState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
@@ -70,13 +78,16 @@ internal object Motion {
 @Composable
 internal fun PageTransition(
     visible: Boolean,
+    /** The page's name in Back's order ([BackSwipe.target]), so it follows a predictive back swipe. */
+    back: String? = null,
     content: @Composable () -> Unit,
-) = AnimatedVisibility(visible, enter = PageEnter, exit = PageExit, label = "page") { content() }
+) = AnimatedVisibility(visible, enter = PageEnter, exit = PageExit, label = "page") { Box(Modifier.backSwipe(back, this)) { content() } }
 
 /** [PageTransition] for a page shown while [value] isn't null: the last value stays on screen while the page leaves. */
 @Composable
 internal fun <T : Any> PageTransitionFor(
     value: T?,
+    back: String? = null,
     enter: EnterTransition = PageEnter,
     exit: ExitTransition = PageExit,
     content: @Composable (T) -> Unit,
@@ -84,10 +95,51 @@ internal fun <T : Any> PageTransitionFor(
     val last = remember { arrayOfNulls<Any>(1) }
     if (value != null) last[0] = value
     AnimatedVisibility(value != null, enter = enter, exit = exit, label = "page") {
-        @Suppress("UNCHECKED_CAST")
-        (last[0] as T?)?.let { content(it) }
+        Box(Modifier.backSwipe(back, this)) {
+            @Suppress("UNCHECKED_CAST")
+            (last[0] as T?)?.let { content(it) }
+        }
     }
 }
+
+/**
+ * A predictive back swipe going on (Android 14 and newer): how far it has come, 0 to 1, from which edge, and the page
+ * it would close, by its name in Back's order. That page shrinks and leans away from the edge as the system's own
+ * pages do, springs back if the swipe is let go of, and leaves from where it got to if it's finished.
+ */
+internal object BackSwipe {
+    var target by mutableStateOf<String?>(null)
+    var progress by mutableFloatStateOf(0f)
+    var fromLeft by mutableStateOf(true)
+}
+
+/** Follows [BackSwipe] while it's on the page named [back]; once the page is leaving, it stays as the swipe left it. */
+@Composable
+private fun Modifier.backSwipe(
+    back: String?,
+    scope: AnimatedVisibilityScope,
+): Modifier {
+    if (back == null) return this
+    // Progress and side, as last drawn: plain values, written while drawing.
+    val held = remember { floatArrayOf(0f, 1f) }
+    return graphicsLayer {
+        if (scope.transition.targetState != EnterExitState.PostExit) {
+            held[0] = if (BackSwipe.target == back) BackSwipe.progress else 0f
+            held[1] = if (BackSwipe.fromLeft) 1f else -1f
+        }
+        val p = held[0]
+        if (p > 0f) {
+            scaleX = 1f - BACK_SHRINK * p
+            scaleY = scaleX
+            translationX = held[1] * p * (size.width / 20f - 8.dp.toPx()).coerceAtLeast(0f)
+            shape = RoundedCornerShape(BACK_CORNER * p)
+            clip = true
+        }
+    }
+}
+
+private const val BACK_SHRINK = 0.1f
+private val BACK_CORNER = 32.dp
 
 private val PageEnter get() = fadeIn(Motion.enter()) + scaleIn(Motion.enter(), initialScale = 0.94f) + slideInVertically(Motion.enter()) { it / 24 }
 private val PageExit get() = fadeOut(Motion.exit()) + scaleOut(Motion.exit(), targetScale = 0.96f)
@@ -171,10 +223,17 @@ internal class Haptics(
         effect: Int,
         small: Boolean = false,
     ) {
-        if (allowed(small)) view.performHapticFeedback(effect)
+        // Two moments at once (the bar focused as the app list opens) answer once.
+        val now = SystemClock.uptimeMillis()
+        if (!allowed(small) || now - lastAt < TOGETHER_MS) return
+        lastAt = now
+        view.performHapticFeedback(effect)
     }
 
     companion object {
+        private const val TOGETHER_MS = 120
+        private var lastAt = 0L
+
         /** Whether a haptic plays now: none when off, [small] ones only at full. */
         fun allowed(small: Boolean) =
             when (LauncherStyle.haptics) {

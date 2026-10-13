@@ -237,13 +237,10 @@ class ThemeStore(
     // The parts of the launcher's style that aren't in style.toml (home, the app list, gestures) are kept in
     // preferences, read as the store is made, before the first frame, and changed by the setters below.
     init {
-        // Home styles v2: the minimal home was the clock over the widget pages, now the pages home; the pages home had no clock.
+        // Home styles v2: the minimal home was the clock over the widget pages, now the pages home.
         if (prefs.getInt(HOME_STYLES, 1) < 2) {
             val edit = prefs.edit().putInt(HOME_STYLES, 2)
-            when (prefs.getString(HOME_LAYOUT, null)) {
-                "minimal" -> edit.putString(HOME_LAYOUT, HomeLayout.Pages.id)
-                "pages" -> edit.putBoolean(HOME_CLOCK, false)
-            }
+            if (prefs.getString(HOME_LAYOUT, null) == "minimal") edit.putString(HOME_LAYOUT, HomeLayout.Pages.id)
             edit.apply()
         }
         LauncherStyle.home = HomeLayout.of(prefs.getString(HOME_LAYOUT, null))
@@ -251,7 +248,6 @@ class ThemeStore(
         LauncherStyle.pageCount = prefs.getInt(PAGE_COUNT, 0)
         LauncherStyle.drawerTransparency = Transparency.of(prefs.getString(DRAWER_TRANSPARENCY, null))
         LauncherStyle.drawerBlur = Blur.of(prefs.getString(DRAWER_BLUR, null))
-        LauncherStyle.homeClock = prefs.getBoolean(HOME_CLOCK, true)
         LauncherStyle.clockStyle = ClockStyle.of(prefs.getString(CLOCK_STYLE, null))
         LauncherStyle.wallpaperDim = prefs.getInt(WALLPAPER_DIM, 0)
         LauncherStyle.statusBar = prefs.getBoolean(STATUS_BAR, true)
@@ -268,6 +264,7 @@ class ThemeStore(
         LauncherStyle.glanceHidden = prefs.getString(GLANCE_HIDDEN, null)?.split(',')?.mapNotNull(GlancePage::of)?.toSet().orEmpty()
         // Just search, unless the agent was picked.
         LauncherStyle.searchEngine = SearchEngine.of(prefs.getString(SEARCH_ENGINE, SearchEngine.Google.id))
+        LauncherStyle.inAppSearch = prefs.getString(IN_APP_SEARCH, null)?.split(',')?.filter { it.isNotEmpty() }
         LauncherStyle.longPress = Gesture.of(prefs.getString(LONG_PRESS, null), Gesture.Menu)
         LauncherStyle.swipeDown = Gesture.of(prefs.getString(SWIPE_DOWN, null), Gesture.Notifications)
         LauncherStyle.swipeUp = Gesture.of(prefs.getString(SWIPE_UP, null), Gesture.Apps)
@@ -302,6 +299,11 @@ class ThemeStore(
     fun setStatusBar(shown: Boolean) {
         LauncherStyle.statusBar = shown
         prefs.edit().putBoolean(STATUS_BAR, shown).apply()
+    }
+
+    fun setInAppSearch(packages: List<String>) {
+        LauncherStyle.inAppSearch = packages
+        prefs.edit().putString(IN_APP_SEARCH, packages.joinToString(",")).apply()
     }
 
     fun setSearchEngine(engine: SearchEngine?) {
@@ -355,10 +357,6 @@ class ThemeStore(
         prefs.edit().putString(LONG_PRESS, gesture.id).apply()
     }
 
-    fun setHomeClock(on: Boolean) {
-        LauncherStyle.homeClock = on
-        prefs.edit().putBoolean(HOME_CLOCK, on).apply()
-    }
 
     fun setSwipeDown(gesture: Gesture) {
         LauncherStyle.swipeDown = gesture
@@ -747,7 +745,6 @@ class ThemeStore(
         private const val PAGE_COUNT = "page_count"
         private const val DRAWER_TRANSPARENCY = "drawer_transparency"
         private const val DRAWER_BLUR = "drawer_blur"
-        private const val HOME_CLOCK = "home_clock"
         private const val CLOCK_STYLE = "clock_style"
         private const val WALLPAPER_DIM = "wallpaper_dim"
         private const val STATUS_BAR = "status_bar"
@@ -761,6 +758,7 @@ class ThemeStore(
         private const val HERO_LOW = "home_hero_low"
         private const val GLANCE_HIDDEN = "glance_hidden"
         private const val SEARCH_ENGINE = "search_engine"
+        private const val IN_APP_SEARCH = "in_app_search"
         private const val LONG_PRESS = "long_press"
         private const val SWIPE_DOWN = "swipe_down"
         private const val SWIPE_UP = "swipe_up"

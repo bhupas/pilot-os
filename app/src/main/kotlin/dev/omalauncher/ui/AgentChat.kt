@@ -567,7 +567,7 @@ private fun ChatSettings(
         Group(
             "phone",
             {
-                NavRow(Icons.Phone, "let agents use the phone", if (on) "on · it can open apps, read the screen, tap and type" else "off · turn on Pilot OS in accessibility settings") {
+                NavRow(Icons.Phone, "let agents use the phone", if (on) "on · it can open apps, read the screen, tap and type" else "off · turn on Pilot OS phone control in accessibility settings; it turns off again when agents are done") {
                     openAccessibilitySettings(context, AndroidBridge.AGENT_SERVICE)
                 }
             },

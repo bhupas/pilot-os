@@ -41,8 +41,8 @@ row of chips.
   home, and a `screen { title: "..." }` that opens full screen. Tell the user it's a widget that
   opens as a mini app (in the app list and search). When they ask for an app, it's a web app: see the `pilot-os-apps` skill. The launcher pins a new one to the home page and lists it in the app list and
   search.
-- Start with `meta { owl: 8; icon: "..."; description: "..." }`. Icons: `notes`, `math`,
-  `calendar`, `timer` or `counter`. Leave out `size`, `minSize` and `page`.
+- Start with `meta { owl: 8; icon: "..."; description: "..." }`. Icons: `notes`, `math`, `calendar`, `timer`, `counter`, `music`, `weather`, `web`, `battery`, `terminal`, `agent`, `volume`, `notifications`, `focus` or `updates`.
+  Leave out `size`, `minSize` and `page`.
 - **A new one gets a new name:** no `.owl` file in `~/.config/pilot-os/widgets/` (the widgets
   on home) or its `mini-apps/` folder (the ones with a full screen) may have it yet; `examples/` there
   has more to learn from. Change an existing one only when the user asked for that one; then edit

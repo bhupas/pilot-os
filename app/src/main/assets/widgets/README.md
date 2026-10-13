@@ -369,8 +369,8 @@ when it's small: `if (rows ?? 3) < 3 { ... } else { ... }`. The screen gets `scr
 `screenHeight`: use two columns when `screenWidth > 600` (tablets, landscape).
 
 - Keep the mini app's data with `persist`: it survives restarts. Store times as Unix seconds.
-- `meta { icon: "..." }` picks the icon in the app list: `notes`, `math`, `calendar`,
-  `timer` or `counter`; anything else gets a generic icon. Give it a `description`
+- `meta { icon: "..." }` picks the icon in the app list: `notes`, `math`, `calendar`, `timer`, `counter`, `music`, `weather`, `web`, `battery`, `terminal`, `agent`, `volume`, `notifications`, `focus` or `updates`;
+  anything else gets a generic icon. Give it a `description`
   too, which the store shows.
 - Its sources run while it's open or its tile is showing. `at` triggers fire anyway, like a
   timer's alarm.

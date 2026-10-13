@@ -45,4 +45,15 @@ class MakeShortcutTest {
         assertNull(makeShortcut("/tool water"))
         assertNull(makeShortcut("widget water"))
     }
+
+    @Test
+    fun webAddressesOpenAndSumsAndWordsDont() {
+        assertEquals("https://github.com", webAddress("github.com"))
+        assertEquals("https://en.wikipedia.org/wiki/Pilot", webAddress(" en.wikipedia.org/wiki/Pilot "))
+        assertEquals("http://localhost:3000", webAddress("http://localhost:3000"))
+        assertNull(webAddress("1.5"))
+        assertNull(webAddress("2.5*3"))
+        assertNull(webAddress("github"))
+        assertNull(webAddress("open github.com"))
+    }
 }

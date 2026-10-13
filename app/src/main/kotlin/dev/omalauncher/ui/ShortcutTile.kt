@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -75,13 +76,16 @@ fun ShortcutTile(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
         ) {
-            // As MINIMAA pins apps: a circle with a hairline edge, the app's own icon in it.
-            Box(
-                Modifier.size(circle).frame(if (focused) 2.dp else 1.dp, if (focused) Palette.accent else Palette.border, Palette.surface.copy(alpha = 0.9f), radius = circle / 2),
+            if (icon != null && !mono) {
+                // The app's own adaptive icon, whole, as stock launchers show it; ringed while focused.
+                Image(icon, spoken, Modifier.size(circle).then(if (focused) Modifier.border(2.dp, Palette.accent, AdaptiveShape) else Modifier))
+            } else Box(
+                // A silhouette or initials, as MINIMAA pins apps: on a circle with a hairline edge.
+                Modifier.size(circle).frame(if (focused) 2.dp else 1.dp, if (focused) Palette.accent else Palette.border, Palette.surface.copy(alpha = cardAlpha), radius = circle / 2),
                 contentAlignment = Alignment.Center,
             ) {
                 if (icon != null) {
-                    Image(icon, spoken, Modifier.size(circle * if (mono) 0.5f else 0.62f), colorFilter = if (mono) ColorFilter.tint(Palette.foreground) else null)
+                    Image(icon, spoken, Modifier.size(circle * 0.5f), colorFilter = ColorFilter.tint(Palette.foreground))
                 } else {
                     BasicText(initials(shortcut.label), style = Mono.copy(fontSize = (circle.value * 0.3f).sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp))
                 }
@@ -98,7 +102,7 @@ internal const val PausedAlpha = 0.4f
 internal fun Modifier.tileFrame(focused: Boolean) =
     when {
         // A GNOME card on the wallpaper: the card color, see-through a little, rounded wide.
-        !LauncherStyle.bareAppIcons -> frame(2.dp, if (focused) Palette.accent else Palette.border, Palette.surface.copy(alpha = 0.86f), radius = 18.dp)
+        !LauncherStyle.bareAppIcons -> frame(2.dp, if (focused) Palette.accent else Palette.border, Palette.surface.copy(alpha = cardAlpha), radius = 18.dp)
         // Bare icons still show which tile is focused or being edited.
         focused -> frame(2.dp, Palette.accent, radius = 18.dp)
         else -> this

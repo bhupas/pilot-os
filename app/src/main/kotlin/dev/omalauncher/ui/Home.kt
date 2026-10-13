@@ -442,7 +442,8 @@ private fun tileSubtitle(
 ): String? =
     when (item) {
         is WidgetItem ->
-            listOfNotNull(if (opens) "Widget · opens as a mini app" else "Widget", item.spec.program?.meta?.get("description")?.text()).joinToString("\n")
+            // The description's first sentence: the rest says what a tap shows, which the sheet's rows do.
+            listOfNotNull(if (opens) "Widget · opens as a mini app" else "Widget", item.spec.program?.meta?.get("description")?.text()?.substringBefore(". ")?.removeSuffix(".")).joinToString("\n")
         is Shortcut -> if (item.linux != null) "Linux app" else null
         is Folder -> "${item.apps.size} apps"
         is AppWidgetItem -> "Android widget"

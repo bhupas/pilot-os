@@ -1,5 +1,9 @@
 package dev.omalauncher.ui
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.ui.text.font.FontWeight
@@ -83,7 +87,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -100,7 +103,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -140,6 +142,7 @@ internal fun PromptBar(
     val haptics = LocalHapticFeedback.current
     val text = state.query
     var focused by remember { mutableStateOf(false) }
+    val tapHaptics = rememberHaptics()
     val panelShown by remember(state) { derivedStateOf { state.drawer.value > 0.01f } }
     val agent = runtime.agents.default
     val linuxState by runtime.bootstrap.state.collectAsState()
@@ -202,6 +205,10 @@ internal fun PromptBar(
             EnterAction.Ask -> send(text)
             EnterAction.Web -> {
                 webSearch(context, text)
+                finish()
+            }
+            is EnterAction.Open -> {
+                openWeb(context, action.url)
                 finish()
             }
         }
@@ -350,12 +357,10 @@ internal fun PromptBar(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = PromptBarHeight)
-                    .padding(start = 18.dp),
+                    .padding(start = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Image(Icons.Search, null, Modifier.size(24.dp), colorFilter = ColorFilter.tint(Palette.muted))
-                // The agent (with Linux) or a search engine, where Enter sends what's typed. What Enter does shows above
-                // the bar (the enter row, or the app on a tonal fill), so the bar needs no hint of its own.
+                // The agent (with Linux) or a search engine, where Enter sends what's typed, as its icon at the bar's start.
                 AgentPicker(runtime, linux, onManage = { state.agentsOpen = true }, onSetUp = ::offerLinux)
                 // The keyboard's action key says the same: search for an engine, send to an agent.
                 val toWeb = LauncherStyle.searchEngine != null || !linux
@@ -378,8 +383,8 @@ internal fun PromptBar(
                             .focusRequester(focus)
                             .onFocusChanged {
                                 focused = it.isFocused
-                                // Tapped (or Super+A): the panel opens. Mid-swipe it's already showing.
-                                if (it.isFocused && !panelShown) state.open()
+                                // Tapped (or Super+A): the panel opens, which answers with a haptic. Mid-swipe it's already showing.
+                                if (it.isFocused) if (!panelShown) state.open() else tapHaptics.tick()
                             }
                             // A hardware Enter submits; Shift+Enter starts a new line. Tab and the arrows move the highlight.
                             .onPreviewKeyEvent { e ->
@@ -589,7 +594,8 @@ internal fun RoundButton(
 
 /**
  * Where Enter sends what's typed, at the start of the bar: an agent (with Linux) or a search engine, opened in
- * the default browser. Tapping it lists both, as a Google dropdown menu; the keyboard stays up meanwhile.
+ * the default browser, shown by its icon alone (the agent's logo, or a magnifier for the web). Tapping it lists both,
+ * as a Google dropdown menu; the keyboard stays up meanwhile.
  */
 @Composable
 private fun AgentPicker(
@@ -609,19 +615,24 @@ private fun AgentPicker(
     // The room above the pill, in the window: a long menu scrolls in it rather than covering the bar.
     var room by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
-    // Named as the menu names it. With Linux but no agent and no engine, Enter offers to get an agent.
+    // Named as the menu names it, for screen readers. With Linux but no agent and no engine, Enter offers to get an agent.
     val label = engine?.label ?: agent?.name ?: if (linux) "Agent" else "Web"
     Box(Modifier.onGloballyPositioned { room = it.boundsInWindow().top.toInt() }) {
-        // A tonal pill, as Google's dropdown chips, in a 48dp target.
-        Box(Modifier.padding(start = 6.dp, end = 4.dp).clip(CircleShape).clickable { if (SystemClock.uptimeMillis() - closedAt > 500) open = true }.padding(vertical = 8.dp)) {
-            Row(
-                Modifier.clip(CircleShape).background(Palette.tonal).padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                BasicText(label, Modifier.widthIn(max = 120.dp), style = Mono.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                // The chevron points up: down while closed.
-                Image(Icons.Chevron, null, Modifier.padding(start = 2.dp).size(18.dp).rotate(if (open) 0f else 180f), colorFilter = ColorFilter.tint(Palette.foreground))
-            }
+        // One color, as the bar's other icons: the agent or a magnifier, and a small chevron saying it can change.
+        Row(
+            Modifier
+                .heightIn(min = 48.dp)
+                .clip(CircleShape)
+                .clickable(onClickLabel = "Change where search goes") { if (SystemClock.uptimeMillis() - closedAt > 500) open = true }
+                .semantics { contentDescription = label }
+                .padding(start = 12.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // The picked one's own mark, so the icon says which it is.
+            MarkIcon(appMark(runtime, engine?.app ?: agent?.app), if (engine == null && linux) Icons.Agent else Icons.Search)
+            // Down while closed, up while the menu is open above the bar.
+            val turn by animateFloatAsState(if (open) 0f else 180f, Motion.fastSpatial(), label = "chevron")
+            Image(Icons.Chevron, null, Modifier.padding(start = 2.dp).size(14.dp).graphicsLayer { rotationZ = turn }, colorFilter = ColorFilter.tint(Palette.muted))
         }
         if (open) {
             fun pick(choose: () -> Unit) {

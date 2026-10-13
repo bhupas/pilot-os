@@ -37,7 +37,8 @@ val LocalBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 val cardAlpha: Float
     get() =
         when (LauncherStyle.drawerTransparency) {
-            Transparency.None -> 0.92f
+            // Off is off: solid cards, as the setting says.
+            Transparency.None -> 1f
             Transparency.Low -> 0.78f
             Transparency.Medium -> 0.62f
             Transparency.High -> 0.45f
@@ -51,7 +52,8 @@ val cardAlpha: Float
 fun BoxScope.Glass(tint: androidx.compose.ui.graphics.Color = Palette.surface) {
     val backdrop = LocalBackdrop.current
     val radius = LauncherStyle.drawerBlur.radius
-    if (backdrop != null && radius > 0.dp) {
+    // Solid cards hide what's behind them: no blur to draw.
+    if (backdrop != null && radius > 0.dp && cardAlpha < 1f) {
         var origin by remember { mutableStateOf(Offset.Zero) }
         val window = LocalWindowInfo.current.containerSize
         Canvas(

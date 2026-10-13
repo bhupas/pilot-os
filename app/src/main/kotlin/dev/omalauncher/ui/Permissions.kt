@@ -68,7 +68,9 @@ internal enum class Permission(
     Calendar("Calendar", "Show your events in widgets", Manifest.permission.READ_CALENDAR),
     NotificationAccess("Notification access", "Show what's playing and your notifications in widgets"),
     Alarms("Alarms and reminders", "Send messages you schedule for your assistant on time", since = 31),
-    PhoneControl("Phone control", "Your assistant opens apps, taps and types for you"),
+    // Banking apps refuse to open while a service that can read the screen is on: it's never asked for in setup, and
+    // it turns itself off once the assistant is done with it (AgentService).
+    PhoneControl("Phone control", "Your assistant taps and types for you. Turns off when done, so banking apps work"),
     Home("Home app", "Open Pilot OS when you press home"),
     ;
 
@@ -216,12 +218,13 @@ internal class PermissionsState(
 
 /** The permissions this phone and build have, checked again whenever the launcher comes back to the front. */
 @Composable
-internal fun rememberPermissions(): PermissionsState {
+internal fun rememberPermissions(setup: Boolean = false): PermissionsState {
     val activity = checkNotNull(LocalActivity.current)
     val state =
         remember {
             val homeRole = activity.getSystemService(RoleManager::class.java).isRoleAvailable(RoleManager.ROLE_HOME)
-            PermissionsState(activity, Permission.available(android.os.Build.VERSION.SDK_INT, BuildConfig.FULL_CONTROL, homeRole))
+            // Setup leaves phone control out: the assistant asks for it when it first needs the phone.
+            PermissionsState(activity, Permission.available(android.os.Build.VERSION.SDK_INT, BuildConfig.FULL_CONTROL && !setup, homeRole))
         }
     state.askRuntime = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions(), state::answered)
     state.askHome = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { state.answered(emptyMap()) }
@@ -249,8 +252,8 @@ private fun PermissionRow(
         RowIcon(permission.icon)
         Column(Modifier.weight(1f).padding(end = 8.dp)) {
             BasicText(permission.title, style = Mono.copy(fontSize = TextSize.Item))
-            // Android's switch for it is in accessibility settings, under the launcher's name: say so until it's on.
-            val why = if (permission == Permission.PhoneControl && !allowed) "${permission.why}: turn on Pilot OS" else permission.why
+            // Android's switch for it is in accessibility settings, under its own name: say so until it's on.
+            val why = if (permission == Permission.PhoneControl && !allowed) "${permission.why}. Turn on Pilot OS phone control" else permission.why
             BasicText(why, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
         }
         if (allowed) {

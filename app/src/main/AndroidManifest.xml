@@ -35,6 +35,10 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- The clock app, which the glance card's and home's time open. -->
+        <intent>
+            <action android:name="android.intent.action.SHOW_ALARMS" />
+        </intent>
         <!-- Apps' home screen widgets, for the widget store's Android list. -->
         <intent>
             <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -141,7 +145,7 @@
             android:name=".ClaudeWindow"
             android:exported="false"
             android:icon="@drawable/agent_claude"
-            android:label="Claude Code"
+            android:label="Claude"
             android:targetActivity=".LinuxWindowActivity" />
 
         <activity-alias

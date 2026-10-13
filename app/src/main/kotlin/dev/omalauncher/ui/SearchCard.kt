@@ -1,5 +1,11 @@
 package dev.omalauncher.ui
 
+import kotlin.math.abs
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
 import android.app.AlarmManager
@@ -106,13 +112,40 @@ internal fun SearchCard(
     val haptics = rememberHaptics()
     val dragged by pager.interactionSource.collectIsDraggedAsState()
     LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.drop(1).collect { if (dragged) haptics.tick() } }
+    // Swiped up or down, the date page shows its other side, what's coming up, as Searcho's does. Other pages have
+    // one side, and leave vertical swipes to home.
+    var flipped by remember { mutableStateOf(false) }
+    val showing = pages.getOrNull(pager.currentPage)
+    val flip = with(LocalDensity.current) { FLIP_DISTANCE.toPx() }
     // Glass, as home's other cards.
-    Box(modifier.fillMaxWidth().frame(1.dp, Palette.border, radius = 28.dp)) {
+    Box(
+        modifier
+            .fillMaxWidth()
+            .frame(1.dp, Palette.border, radius = 28.dp)
+            .then(
+                if (showing == GlancePage.Date) {
+                    Modifier.pointerInput(Unit) {
+                        var moved = 0f
+                        detectVerticalDragGestures(onDragStart = { moved = 0f }, onDragEnd = {
+                            if (abs(moved) > flip) {
+                                flipped = !flipped
+                                haptics.tick()
+                            }
+                        }) { change, dy ->
+                            change.consume()
+                            moved += dy
+                        }
+                    }
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
         Glass()
         HorizontalPager(pager, Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 14.dp).height(64.dp)) { page ->
             Box(Modifier.fillMaxSize().padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
                 when (pages.getOrElse(page) { GlancePage.Toggles }) {
-                    GlancePage.Date -> DatePage(runtime)
+                    GlancePage.Date -> DatePage(runtime, upcoming = flipped)
                     GlancePage.Agent -> AgentPage(runtime, chat)
                     GlancePage.Battery -> BatteryPage(battery)
                     GlancePage.Music -> MusicPage(media, music)
@@ -159,11 +192,28 @@ private fun Glance(
     title: String,
     line: String,
     onClick: (() -> Unit)? = null,
+    /** In place of [icon]'s circle. */
+    lead: (@Composable () -> Unit)? = null,
+    /** Under [line]: a thin bar filled this far, 0 to 1 (the year so far, the battery). */
+    progress: Float? = null,
     end: @Composable () -> Unit = {},
 ) {
-    Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier), verticalAlignment = Alignment.CenterVertically) {
+    val haptics = rememberHaptics()
+    Row(
+        Modifier.fillMaxWidth().then(
+            if (onClick != null) {
+                Modifier.clickable {
+                    haptics.open()
+                    onClick()
+                }
+            } else {
+                Modifier
+            },
+        ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Box(Modifier.size(42.dp).clip(CircleShape).background(Palette.foreground.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
-            Image(icon, null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(Palette.foreground))
+            if (lead != null) lead() else Image(icon, null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(Palette.foreground))
         }
         Spacer(Modifier.width(12.dp))
         // A change (the agent's next step, the next song) fades in rather than cuts.
@@ -171,15 +221,28 @@ private fun Glance(
             Column {
                 BasicText(t, style = Mono.copy(fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 BasicText(l, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (progress != null) {
+                    Box(Modifier.padding(top = 6.dp, end = 12.dp).fillMaxWidth().height(3.dp).clip(CircleShape).background(Palette.border)) {
+                        Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(3.dp).clip(CircleShape).background(Palette.muted))
+                    }
+                }
             }
         }
         end()
     }
 }
 
+/**
+ * The date as Searcho has it: the day in a circle, the weekday over the month and how far the year has come, and the
+ * time and the next alarm at the end, each opening its app. Swiped up ([upcoming]), what's coming up in the week.
+ */
 @Composable
-private fun DatePage(runtime: Runtime) {
+private fun DatePage(
+    runtime: Runtime,
+    upcoming: Boolean,
+) {
     val context = LocalContext.current
+    val haptics = rememberHaptics()
     val now by produceState(LocalDateTime.now()) {
         while (true) {
             value = LocalDateTime.now()
@@ -188,33 +251,91 @@ private fun DatePage(runtime: Runtime) {
     }
     val locale = Locale.getDefault()
     val days = now.toLocalDate().lengthOfYear()
-    // The next event in the coming hours, when the calendar may be read (settings › permissions); else the year so far.
+    // The next event in the coming week, when the calendar may be read (settings › permissions).
     val event by produceState<Pair<String, Long>?>(null, now) { value = withContext(Dispatchers.IO) { nextEvent(context) } }
     val timeFormat = android.text.format.DateFormat.getTimeFormat(context)
-    Glance(
-        Icons.Calendar,
-        sentenceCase(now.format(DateTimeFormatter.ofPattern("EEEE d MMMM", locale))),
-        event?.let { (title, start) -> "$title · ${timeFormat.format(java.util.Date(start))}" } ?: "Day ${now.dayOfYear} of $days · ${100 * now.dayOfYear / days}% of ${now.year}",
-        onClick = { openCalendar(runtime, context) },
-    ) {
+    val end: @Composable () -> Unit = {
         Column(horizontalAlignment = Alignment.End) {
-            BasicText(now.format(DateTimeFormatter.ofPattern(if (android.text.format.DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm")), style = Mono.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold))
+            BasicText(
+                now.format(DateTimeFormatter.ofPattern(if (android.text.format.DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm")),
+                Modifier.clip(CircleShape).clickable {
+                    haptics.open()
+                    openClock(context)
+                }.padding(horizontal = 6.dp),
+                style = Mono.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold),
+            )
             // The next alarm when one is set, as the lock screen says it; otherwise the way to set one.
             val alarm = remember(now) { context.getSystemService(AlarmManager::class.java)?.nextAlarmClock?.triggerTime }
             BasicText(
-                alarm?.let { "Alarm " + android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(it)) } ?: "Alarms",
-                Modifier.clip(CircleShape).clickable { runCatching { context.startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }.padding(horizontal = 6.dp, vertical = 2.dp),
+                alarm?.let { "Alarm " + timeFormat.format(java.util.Date(it)) } ?: "Alarms",
+                Modifier.clip(CircleShape).clickable {
+                    haptics.open()
+                    openAlarms(context)
+                }.padding(horizontal = 8.dp, vertical = 6.dp),
                 style = Mono.copy(color = Palette.accent, fontSize = TextSize.Small, fontWeight = FontWeight.SemiBold),
+            )
+        }
+    }
+    AnimatedContent(
+        upcoming,
+        transitionSpec = {
+            val up = if (targetState) 1 else -1
+            (slideInVertically(Motion.spatial()) { it * up } + fadeIn(Motion.fade())) togetherWith (slideOutVertically(Motion.spatial()) { -it * up } + fadeOut(Motion.fade()))
+        },
+        label = "date",
+    ) { coming ->
+        if (coming) {
+            val e = event
+            Glance(
+                Icons.Calendar,
+                e?.first ?: "Nothing coming up",
+                e?.let { (_, start) -> whenLabel(start, now, timeFormat, locale) } ?: "Take a break",
+                onClick = { openCalendar(runtime, context) },
+                end = end,
+            )
+        } else {
+            Glance(
+                Icons.Calendar,
+                sentenceCase(now.format(DateTimeFormatter.ofPattern("EEEE", locale))),
+                "${sentenceCase(now.format(DateTimeFormatter.ofPattern("MMMM yyyy", locale)))} · Day ${now.dayOfYear}/$days",
+                onClick = { openCalendar(runtime, context) },
+                lead = {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        BasicText("${now.dayOfMonth}", style = Mono.copy(fontSize = 16.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold))
+                        BasicText(now.format(DateTimeFormatter.ofPattern("MMM", locale)).uppercase(locale).take(3), style = Mono.copy(fontSize = 9.sp, lineHeight = 10.sp, color = Palette.muted, fontWeight = FontWeight.SemiBold))
+                    }
+                },
+                progress = now.dayOfYear / days.toFloat(),
+                end = end,
             )
         }
     }
 }
 
+/** When an event starts, said shortly: the time today, "Tomorrow 09:00", or the weekday and time. */
+private fun whenLabel(
+    start: Long,
+    now: LocalDateTime,
+    timeFormat: java.text.DateFormat,
+    locale: Locale,
+): String {
+    val at = java.time.Instant.ofEpochMilli(start).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+    val time = timeFormat.format(java.util.Date(start))
+    return when (val days = java.time.temporal.ChronoUnit.DAYS.between(now.toLocalDate(), at)) {
+        0L -> "Today $time"
+        1L -> "Tomorrow $time"
+        else -> if (days < 7) sentenceCase(at.format(DateTimeFormatter.ofPattern("EEEE", locale))) + " $time" else at.format(DateTimeFormatter.ofPattern("d MMM", locale)) + " $time"
+    }
+}
+
+/** How far a vertical swipe on the card goes to flip the date page. */
+private val FLIP_DISTANCE = 24.dp
+
 /** Below this the battery page comes to the front. */
 private const val LOW_BATTERY = 15
 
-/** How far the next event may be to show on the date page. */
-private const val EVENT_AHEAD = 12 * 3_600_000L
+/** How far ahead the date page's upcoming side looks. */
+private const val EVENT_AHEAD = 7 * 24 * 3_600_000L
 
 /** The next timed event in the coming [EVENT_AHEAD], by title and start (ms); null without calendar access or none. */
 private fun nextEvent(context: Context): Pair<String, Long>? {

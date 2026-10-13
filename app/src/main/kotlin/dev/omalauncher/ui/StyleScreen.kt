@@ -172,9 +172,9 @@ private fun ThemeSection(
     // One choice themes everything: say where it goes.
     BasicText(
         if (store.usesDevice) {
-            "The launcher and its widgets follow your phone's colors and wallpaper. Linux keeps the last theme you picked."
+            "Home and widgets follow your phone's colors and wallpaper."
         } else {
-            "Sets the launcher, its widgets and Linux (terminals, apps and their configs) at once. Android's own wallpaper and system colors follow with the button under Background."
+            "For home, widgets and Linux at once."
         },
         Modifier.padding(top = 10.dp, start = 4.dp, end = 4.dp),
         style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),

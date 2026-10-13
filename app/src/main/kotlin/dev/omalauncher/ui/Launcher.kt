@@ -1,5 +1,8 @@
 package dev.omalauncher.ui
 
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.drop
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.fadeOut
@@ -20,7 +23,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import androidx.activity.compose.BackHandler
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.core.animate
+import kotlinx.coroutines.NonCancellable
+import kotlin.coroutines.cancellation.CancellationException
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -129,33 +136,59 @@ private fun DesktopScreen(
             state.linuxOpen = true
         }
     }
-    BackHandler {
+    // What Back closes now, by the page's name (PageTransition's back) so it can follow a predictive back swipe.
+    fun backStep(): Pair<String, () -> Unit> =
         when {
             // Screens opened from settings return to it; settings itself is last.
-            state.shared != null -> state.shared = null
-            state.sharing != null -> state.sharing = null
-            state.linuxOpen -> state.linuxOpen = false
-            state.licensesOpen -> state.licensesOpen = false
-            state.hiddenAppsOpen -> state.hiddenAppsOpen = false
-            state.permissionsOpen -> state.permissionsOpen = false
-            state.agentsOpen -> state.agentsOpen = false
-            state.storeOpen -> state.storeOpen = false
-            state.styleOpen -> state.styleOpen = false
-            state.packagesOpen -> state.packagesOpen = false
+            state.shared != null -> "shared" to { state.shared = null }
+            state.sharing != null -> "sharing" to { state.sharing = null }
+            state.linuxOpen -> "linux" to { state.linuxOpen = false }
+            state.licensesOpen -> "licenses" to { state.licensesOpen = false }
+            state.hiddenAppsOpen -> "hidden apps" to { state.hiddenAppsOpen = false }
+            state.permissionsOpen -> "permissions" to { state.permissionsOpen = false }
+            state.agentsOpen -> "agents" to { state.agentsOpen = false }
+            state.storeOpen -> "store" to { state.storeOpen = false }
+            state.styleOpen -> "style" to { state.styleOpen = false }
+            state.packagesOpen -> "packages" to { state.packagesOpen = false }
             // Only while settings shows: a page left over from settings closed another way mustn't swallow a Back.
-            state.settingsOpen && state.settingsPage != null -> state.settingsPage = null
-            state.settingsOpen -> state.settingsOpen = false
-            runtime.widgets.openScreen != null -> runtime.widgets.openScreen = null
-            state.chatOpen != null -> state.chatOpen = null
+            state.settingsOpen && state.settingsPage != null -> "settings page" to { state.settingsPage = null }
+            state.settingsOpen -> "settings" to { state.settingsOpen = false }
+            runtime.widgets.openScreen != null -> "mini app" to { runtime.widgets.openScreen = null }
+            state.chatOpen != null -> "chat" to { state.chatOpen = null }
             // Search, as Google's: the keyboard takes the first Back, the next one closes the panel (and clears it, below).
-            else -> {
+            else -> PANEL to {
                 focusManager.clearFocus()
                 state.close()
             }
         }
+    PredictiveBackHandler { swipe ->
+        val (page, close) = backStep()
+        // The app list sinks a little as the swipe goes, as Pixel's does, and closes from there.
+        val panel = page == PANEL && state.drawer.value > 0f
+        BackSwipe.target = page
+        try {
+            swipe.collect { e ->
+                BackSwipe.fromLeft = e.swipeEdge == BackEventCompat.EDGE_LEFT
+                BackSwipe.progress = e.progress
+                if (panel) state.drawer.snapTo(1f - e.progress * PANEL_BACK)
+            }
+            close()
+        } catch (e: CancellationException) {
+            // Let go of: back into place.
+            withContext(NonCancellable) {
+                if (panel) state.open()
+                animate(BackSwipe.progress, 0f, animationSpec = Motion.fastSpatial()) { v, _ -> BackSwipe.progress = v }
+            }
+            throw e
+        } finally {
+            BackSwipe.target = null
+            BackSwipe.progress = 0f
+        }
     }
 
     val haptics = rememberHaptics()
+    // The app list answers as it opens: let go of a swipe up, or the bar tapped.
+    LaunchedEffect(state) { snapshotFlow { state.drawer.targetValue >= 1f }.drop(1).filter { it }.collect { haptics.open() } }
 
     fun launch(hit: AppHit) {
         haptics.open()
@@ -521,6 +554,12 @@ private fun StyleErrors(style: StyleStore) {
 
 private const val MAX_ERRORS = 3
 
+/** Back's name for the app list and search ([BackSwipe]). */
+private const val PANEL = "panel"
+
+/** How far a full back swipe lowers the app list before it's let go. */
+private const val PANEL_BACK = 0.15f
+
 @Composable
 private fun ThemesOverlay(
     runtime: Runtime,
@@ -529,7 +568,7 @@ private fun ThemesOverlay(
     // A widget's screen first: what it opens (themes, agents) draws on top of it.
     // Tools and widgets' screens are glass over the wallpaper, as home's cards; one may raise the keyboard as it opens.
     // Every full-screen page arrives and leaves the same way (PageTransition).
-    PageTransitionFor(runtime.widgets.screenInstance()) { (spec, inst) ->
+    PageTransitionFor(runtime.widgets.screenInstance(), back = "mini app") { (spec, inst) ->
         CompositionLocalProvider(LocalInputFocus provides true) {
             WidgetScreenPanel(spec, inst, onDismiss = { runtime.widgets.openScreen = null })
         }
@@ -541,7 +580,7 @@ private fun ThemesOverlay(
     }
     // Claude Code's chat, in the launcher's own UI; closing it keeps the session running for next time.
     // The chat rises by itself as it opens; closed with Back, it sinks away as a swipe down sends it.
-    PageTransitionFor(state.chatOpen, enter = EnterTransition.None, exit = slideOutVertically(Motion.exit()) { it } + fadeOut(Motion.exit())) { session ->
+    PageTransitionFor(state.chatOpen, back = "chat", enter = EnterTransition.None, exit = slideOutVertically(Motion.exit()) { it } + fadeOut(Motion.exit())) { session ->
         AgentChatScreen(runtime, session, onDismiss = { state.chatOpen = null })
     }
     // A long press on home: what stock launchers offer there, each one tap away.
@@ -571,7 +610,7 @@ private fun ThemesOverlay(
     }
     if (state.pagesOpen) PagesSheet(runtime, state, onDismiss = { state.pagesOpen = false })
     // Settings first so the screens it opens draw on top of it.
-    PageTransition(state.settingsOpen) {
+    PageTransition(state.settingsOpen, back = "settings") {
         SettingsScreen(
             runtime,
             page = state.settingsPage,
@@ -589,10 +628,10 @@ private fun ThemesOverlay(
             onPermissions = { state.permissionsOpen = true },
         )
     }
-    PageTransition(state.hiddenAppsOpen) { HiddenAppsScreen(runtime, onDismiss = { state.hiddenAppsOpen = false }) }
-    PageTransition(state.permissionsOpen) { PermissionsScreen(onDismiss = { state.permissionsOpen = false }) }
-    PageTransition(state.packagesOpen) { PackagesScreen(runtime, onDismiss = { state.packagesOpen = false }) }
-    PageTransition(state.styleOpen) { StyleScreen(runtime, onDismiss = { state.styleOpen = false }) }
+    PageTransition(state.hiddenAppsOpen, back = "hidden apps") { HiddenAppsScreen(runtime, onDismiss = { state.hiddenAppsOpen = false }) }
+    PageTransition(state.permissionsOpen, back = "permissions") { PermissionsScreen(onDismiss = { state.permissionsOpen = false }) }
+    PageTransition(state.packagesOpen, back = "packages") { PackagesScreen(runtime, onDismiss = { state.packagesOpen = false }) }
+    PageTransition(state.styleOpen, back = "style") { StyleScreen(runtime, onDismiss = { state.styleOpen = false }) }
     if (state.describingApp) {
         // As for widgets: what to build first, so the agent can build it without asking.
         TextDialog(
@@ -619,7 +658,7 @@ private fun ThemesOverlay(
             make(runtime, state, null, description)
         }
     }
-    PageTransition(state.storeOpen) {
+    PageTransition(state.storeOpen, back = "store") {
         StoreScreen(
             runtime.widgets,
             runtime.agents.installed,
@@ -628,13 +667,12 @@ private fun ThemesOverlay(
             onMake = { state.describing = true },
             // Home, with the new tile on the page that was showing.
             onAdded = { state.closeScreens() },
-            onAddClock = { runtime.themes.setHomeClock(true) },
             onDismiss = { state.storeOpen = false },
         )
     }
-    PageTransition(state.licensesOpen) { LicensesScreen(onDismiss = { state.licensesOpen = false }) }
-    PageTransition(state.linuxOpen) { LinuxScreen(runtime, onDismiss = { state.linuxOpen = false }) }
-    PageTransitionFor(state.shared) { link ->
+    PageTransition(state.licensesOpen, back = "licenses") { LicensesScreen(onDismiss = { state.licensesOpen = false }) }
+    PageTransition(state.linuxOpen, back = "linux") { LinuxScreen(runtime, onDismiss = { state.linuxOpen = false }) }
+    PageTransitionFor(state.shared, back = "shared") { link ->
         SharedWidgetScreen(
             runtime.widgets,
             link,
@@ -647,7 +685,7 @@ private fun ThemesOverlay(
             onDismiss = { state.shared = null },
         )
     }
-    PageTransitionFor(state.sharing) { spec ->
+    PageTransitionFor(state.sharing, back = "sharing") { spec ->
         ShareWidgetScreen(
             spec,
             // Only your own: a widget from the store or from someone else isn't yours to submit.
@@ -671,7 +709,7 @@ private fun ThemesOverlay(
             onDismiss = { state.sharing = null },
         )
     }
-    PageTransition(state.agentsOpen) {
+    PageTransition(state.agentsOpen, back = "agents") {
         AgentsScreen(
             runtime,
             onDismiss = { state.agentsOpen = false },

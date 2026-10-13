@@ -104,8 +104,7 @@ private fun InstallOffer(runtime: Runtime) {
     BasicText("Linux and the AI assistant", style = Mono.copy(fontSize = TextSize.Title, fontWeight = FontWeight.SemiBold))
     Spacer(Modifier.height(8.dp))
     BasicText(
-        "A small Linux system for the terminal, Linux apps and widgets, with an AI assistant that builds things for you. " +
-            "About 1 GB to download, best on Wi-Fi; it installs in the background.",
+        "For the terminal, Linux apps and the AI assistant. About 1 GB, installed in the background.",
         style = Mono.copy(color = Palette.muted, lineHeight = 20.sp),
     )
     Spacer(Modifier.height(20.dp))

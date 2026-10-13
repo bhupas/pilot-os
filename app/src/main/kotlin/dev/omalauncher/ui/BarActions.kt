@@ -74,6 +74,11 @@ internal sealed interface EnterAction {
     data object Ask : EnterAction
 
     data object Web : EnterAction
+
+    /** A web address as typed, [url] with its scheme. */
+    data class Open(
+        val url: String,
+    ) : EnterAction
 }
 
 /**
@@ -87,7 +92,32 @@ internal fun enterAction(
     makeShortcut(query)?.let { (making, description) -> EnterAction.Make(making, description) }
         ?: makeCommands(query).firstOrNull()?.let { EnterAction.Make(it, "") }
         ?: Calculator.evaluate(query)?.let { EnterAction.Copy(Calculator.format(it)) }
+        ?: webAddress(query)?.let { EnterAction.Open(it) }
         ?: if (linux && LauncherStyle.searchEngine == null) EnterAction.Ask else EnterAction.Web
+
+/** "github.com/x" or "https://…" as typed, as a browser's address bar takes it: the URL to open, or null. */
+internal fun webAddress(query: String): String? {
+    val q = query.trim()
+    return when {
+        SCHEME.matches(q) -> q
+        DOMAIN.matches(q) -> "https://$q"
+        else -> null
+    }
+}
+
+private val SCHEME = Regex("https?://\\S+", RegexOption.IGNORE_CASE)
+
+/** A host with a dot and a letters-only top level (so "1.5" stays a sum), then a port and a path. */
+private val DOMAIN = Regex("([a-z0-9-]+\\.)+[a-z]{2,}(:\\d+)?([/?#]\\S*)?", RegexOption.IGNORE_CASE)
+
+/** Opens [url] in the default browser. */
+internal fun openWeb(
+    context: Context,
+    url: String,
+) {
+    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        .onFailure { Log.w("bar", "no app opens $url", it) }
+}
 
 /**
  * [query] on the search engine picked in the bar, in the default browser; with none picked, the phone's search
