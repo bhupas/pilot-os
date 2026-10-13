@@ -1,0 +1,276 @@
+widget "fetch" {
+  page: 1
+  order: 0
+  size: 6x2
+  minSize: 3x2
+  meta { description: "This phone runs Linux: Arch's logo, user@host, the distribution, kernel, packages, uptime, memory and the theme's colors, fastfetch style, with Android's side until Linux is set up. Tap it for every detail"; version: "2.0"; license: "MIT"; category: "system"; owl: 8 }
+
+  // The phone, from Android: works without Linux.
+  source dev = android.device
+  source sys = android.system every 5s
+  source bat = android.battery
+  // The Arch side, once Linux is installed. Base tools only, so it doesn't make the widget need Linux.
+  source lx = cmd("""
+    . /etc/os-release
+    printf '{"os":"%s","pkgs":%s,"explicit":%s,"shell":"%s","upgraded":"%s"}' \
+      "$PRETTY_NAME" "$(pacman -Qq | wc -l)" "$(pacman -Qqe | wc -l)" \
+      "$(basename "$SHELL") $(bash --version | head -1 | awk '{print $4}' | cut -d'(' -f1)" \
+      "$(grep -a 'starting full system upgrade' /var/log/pacman.log 2>/dev/null | tail -1 | cut -c2-11)"
+  """) every 5m json optional
+
+  let host = lower(replace(dev.model ?? "phone", " ", "-"))
+  let user = linux ? "root" : "user"
+  let mem = sys.memory
+  let disk = sys.storage
+  let shown = sys.display
+  let kernel = split(sys.kernel ?? "", "-")[0]
+  let batColor = bat.level <= 15 ? red : bat.level <= 30 ? yellow : green
+
+  onTap: screen()
+
+  // Arch's A with its rounded cut, or Android's head, in the accent color.
+  component Logo(arch) {
+    Canvas {
+      if arch {
+        path([[0.5, 0], [1, 1], [0.7, 0.84], [0.62, 0.62], [0.5, 0.56], [0.38, 0.62], [0.3, 0.84], [0, 1]].map(p => [p[0] * width, p[1] * height]), closed: true, fill: accent)
+      } else {
+        let r = width * 0.46
+        let cy = height * 0.8
+        line(width * 0.3, cy - r * 0.62, width * 0.18, cy - r * 1.05, stroke: accent, width: max(width / 20, 1.5), cap: round)
+        line(width * 0.7, cy - r * 0.62, width * 0.82, cy - r * 1.05, stroke: accent, width: max(width / 20, 1.5), cap: round)
+        arc(width / 2, cy, r, 270, 180, fill: accent)
+        circle(width / 2 - r * 0.42, cy - r * 0.45, r * 0.09, fill: background)
+        circle(width / 2 + r * 0.42, cy - r * 0.45, r * 0.09, fill: background)
+      }
+    }
+  }
+
+  component Palette(box) {
+    Column {
+      gap: 3
+      for row in [[color0, color1, color2, color3, color4, color5, color6, color7], [color8, color9, color10, color11, color12, color13, color14, color15]] {
+        Row {
+          gap: 3
+          for c in row { Box { width: box; height: box / 2; radius: box / 4; background: c } }
+        }
+      }
+    }
+  }
+
+  // The screen's parts: a section heading, and a card's row (a label, its value on the right).
+  component Heading(label) {
+    Text { text: label; fontSize: 14; bold: true; color: accent; padding: [4, 8, 0, 0] }
+  }
+
+  component Item(label, value) {
+    Row {
+      gap: 16
+      align: center
+      padding: [20, 16]
+      Text { text: label; fontSize: 16; maxLines: 1 }
+      Text { text: value; fontSize: 16; color: muted; align: end; weight: 1; maxLines: 1 }
+    }
+  }
+
+  component Rule() {
+    Spacer { height: 1; fill: width; background: border }
+  }
+
+  component Meter(label, used, total, tint = accent) {
+    Column {
+      gap: 8
+      padding: [20, 14]
+      Row {
+        gap: 16
+        Text { text: label; fontSize: 16; maxLines: 1 }
+        Text { text: total ? "${fmtBytes(used)} of ${fmtBytes(total)}" : null; fontSize: 16; color: muted; align: end; weight: 1; maxLines: 1 }
+      }
+      Progress { value: round(used / total * 100) ?? 0; color: tint; fill: width; height: 6 }
+    }
+  }
+
+  let wide = (cols ?? 6) >= 5
+  let tall = (rows ?? 2) >= 3
+  let memPct = mem == null ? null : round(mem.used / mem.total * 100)
+
+  // The tile: fastfetch's logo beside its lines, cleaner. Wide, the logo on a tonal tile of its own; narrow, a small one
+  // by user@host. Taller, more lines and the theme's 16 colors.
+  Row {
+    gap: 14
+    fill: true
+    align: center
+    if wide {
+      Box {
+        size: tall ? 96 : 72
+        radius: 24
+        background: mix(surface, accent, 0.22)
+        align: center
+        Logo { arch: linux; size: tall ? 56 : 42 }
+      }
+    }
+    Column {
+      gap: 4
+      weight: 1
+      Row {
+        gap: 8
+        align: center
+        padding: [0, 0, 18, 0]   // the launcher's ↗ sits top right
+        if !wide { Logo { arch: linux; size: 18 } }
+        Text { text: "${user}@${host}"; font: mono; fontSize: 14; bold: true; color: accent; maxLines: 1; weight: 1 }
+      }
+      Text { text: linux ? "${lx.os ?? "Arch Linux"} · ${kernel}" : "Android ${dev.android} · ${kernel}"; font: mono; fontSize: 12; maxLines: 1 }
+      Text { text: linux ? "${lx.pkgs} packages · up ${fmtDuration(sys.uptime)}" : "Linux is setting up…"; font: mono; fontSize: 12; color: muted; maxLines: 1 }
+      if tall {
+        Text { text: linux ? "${lx.shell} · ${sys.theme ?? "default"}" : "${sys.apps} apps · ${sys.theme ?? "default"}"; font: mono; fontSize: 12; color: muted; maxLines: 1 }
+        Text { text: sys.cpu == null ? null : "${sys.cpu.soc == "" ? sys.cpu.hardware : sys.cpu.soc} · ${sys.cpu.cores} cores"; font: mono; fontSize: 12; color: muted; maxLines: 1 }
+      }
+      Row {
+        gap: 8
+        align: center
+        Text { text: "mem"; font: mono; fontSize: 11; color: muted; width: 28 }
+        Progress { value: memPct ?? 0; color: memPct > 85 ? red : accent; height: 6; weight: 1 }
+        Text { text: "${memPct}%"; font: mono; fontSize: 11; width: 34; align: end }
+      }
+      if tall && wide {
+        Palette { box: 16 }
+      } else {
+        Row {
+          gap: 3
+          // From color1: color0 is the terminal's background, lost on the glass.
+          for c in [color1, color2, color3, color4, color5, color6, color7, color8] { Box { width: 16; height: 8; radius: 4; background: c } }
+        }
+      }
+    }
+  }
+
+  screen {
+    title: "fetch"
+    Column {
+      scroll: true
+      gap: 12
+      padding: [0, 4, 0, 24]
+      Row {
+        gap: 16
+        align: center
+        Box {
+          size: 80
+          radius: 28
+          background: mix(surface, accent, 0.22)
+          align: center
+          Logo { arch: linux; size: 48 }
+        }
+        Column {
+          gap: 2
+          weight: 1
+          Text { text: dev == null ? null : "${dev.maker} ${dev.model}"; fontSize: 30; bold: true; maxLines: 2 }
+          Text { text: "${user}@${host}"; font: mono; fontSize: 13; color: muted; maxLines: 1 }
+        }
+      }
+      Palette { box: 20 }
+
+      Heading { label: "Linux" }
+      if linux {
+        Column {
+          gap: 0
+          background: surface
+          radius: 28
+          clip: true
+          Item { label: "OS"; value: lx.os }
+          Rule { }
+          Item { label: "Packages"; value: lx.pkgs == null ? null : "${lx.pkgs} (${lx.explicit} explicit)" }
+          Rule { }
+          Item { label: "Shell"; value: lx.shell }
+          Rule { }
+          Item { label: "Last upgrade"; value: lx.upgraded == "" ? "never" : lx.upgraded }
+        }
+        Text { text: "Run fastfetch"; fontSize: 16; align: center; fill: width; background: surface; color: foreground; radius: 24; padding: [24, 14]; onTap: terminal("command -v fastfetch >/dev/null || pacman -S --needed --noconfirm fastfetch; fastfetch", "fastfetch") }
+      } else {
+        Text { text: "Linux isn't running yet. It sets itself up after the first start; then Arch Linux's packages, shell and terminal show here."; fontSize: 16; color: muted }
+        Text { text: "Linux setup"; fontSize: 16; bold: true; align: center; fill: width; background: accent; color: background; radius: 24; padding: [24, 14]; onTap: launcher("linux") }
+      }
+
+      Heading { label: "Phone" }
+      Column {
+        gap: 0
+        background: surface
+        radius: 28
+        clip: true
+        Item { label: "Android"; value: dev == null ? null : "${dev.android} (SDK ${dev.sdk})" }
+        Rule { }
+        Item { label: "Codename"; value: sys.codename }
+        Rule { }
+        Item { label: "Security patch"; value: sys.patch }
+        Rule { }
+        Item { label: "Build"; value: sys.build }
+        Rule { }
+        Item { label: "Kernel"; value: sys.kernel }
+        Rule { }
+        Item { label: "Uptime"; value: sys.uptime == null ? null : fmtDuration(sys.uptime) }
+        Rule { }
+        Item { label: "Locale"; value: sys.locale == null ? null : "${sys.locale} · ${sys.timezone}" }
+      }
+
+      Heading { label: "Hardware" }
+      Column {
+        gap: 0
+        background: surface
+        radius: 28
+        clip: true
+        Item { label: "CPU"; value: sys.cpu == null ? null : trim("${sys.cpu.maker} ${sys.cpu.soc == "" ? sys.cpu.hardware : sys.cpu.soc}") }
+        Rule { }
+        Item { label: "Cores"; value: sys.cpu == null ? null : "${sys.cpu.cores} · ${sys.cpu.abi}${!sys.cpu.maxMhz ? "" : " · up to ${fixed(sys.cpu.maxMhz / 1000, 2)} GHz"}" }
+        Rule { }
+        Item { label: "Display"; value: shown.width == null ? null : "${shown.width}x${shown.height} · ${shown.hz} Hz · ${shown.dpi} dpi" }
+        Rule { }
+        Meter { label: "Memory"; used: mem.used; total: mem.total; tint: round(mem.used / mem.total * 100) > 85 ? red : accent }
+        Rule { }
+        Meter { label: "Storage"; used: disk.used; total: disk.total; tint: round(disk.used / disk.total * 100) > 90 ? red : accent }
+      }
+
+      Heading { label: "Battery" }
+      Column {
+        gap: 0
+        background: surface
+        radius: 28
+        clip: true
+        Column {
+          gap: 8
+          padding: [20, 14]
+          Row {
+            gap: 16
+            Text { text: "Level"; fontSize: 16; maxLines: 1 }
+            Text { text: bat == null ? null : "${bat.level}% · ${bat.status}${bat.plugged == null ? "" : " (" + bat.plugged + ")"}"; fontSize: 16; color: muted; align: end; weight: 1; maxLines: 1 }
+          }
+          Progress { value: bat.level ?? 0; color: batColor; fill: width; height: 6 }
+        }
+        Rule { }
+        Item { label: "Temperature"; value: bat.temp == null ? null : "${fixed(bat.temp, 1)} °C" }
+        Rule { }
+        Item { label: "Voltage"; value: bat.voltage == null ? null : "${fixed(bat.voltage, 2)} V" }
+        Rule { }
+        Item { label: "Health"; value: bat.health ?? "unknown" }
+        if bat.cycles != null {
+          Rule { }
+          Item { label: "Cycles"; value: "${bat.cycles}" }
+        }
+        if bat.technology != null {
+          Rule { }
+          Item { label: "Technology"; value: bat.technology }
+        }
+      }
+
+      Heading { label: "Launcher" }
+      Column {
+        gap: 0
+        background: surface
+        radius: 28
+        clip: true
+        Item { label: "Version"; value: sys.launcher }
+        Rule { }
+        Item { label: "Theme"; value: sys.theme ?? "default" }
+        Rule { }
+        Item { label: "Android apps"; value: sys.apps == null ? null : "${sys.apps}" }
+      }
+    }
+  }
+}

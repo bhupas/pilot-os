@@ -1,5 +1,6 @@
 package dev.omalauncher.theme
 
+import dev.omalauncher.ui.TerminalTiles
 import android.system.Os
 import dev.omalauncher.linux.Proot
 import dev.omalauncher.linux.TerminalFont
@@ -7,6 +8,7 @@ import dev.omalauncher.linux.run
 import dev.omalauncher.upgrade.Managed
 import dev.omalauncher.upgrade.Policy
 import java.io.File
+import kotlin.math.pow
 
 /**
  * What omarchy-theme-set would write inside the guest: the current theme's
@@ -86,14 +88,13 @@ class GuestThemeConfig(
         copy("config/tmux/tmux.conf", ".config/tmux/tmux.conf")
         if (theme != null) {
             val dark = !theme.isLight
-            val accent = theme.colors["accent"] ?: theme.colors["blue"]
             for (gtk in listOf("gtk-3.0", "gtk-4.0")) {
+                // Windows are always full screen, so minimize and maximize do nothing: only close, as GNOME on phones.
                 seed(".config/$gtk/settings.ini") {
-                    "[Settings]\ngtk-application-prefer-dark-theme=${if (dark) 1 else 0}\ngtk-theme-name=Adwaita${if (dark) "-dark" else ""}\n"
+                    "[Settings]\ngtk-application-prefer-dark-theme=${if (dark) 1 else 0}\ngtk-theme-name=Adwaita${if (dark) "-dark" else ""}\n" +
+                        "gtk-decoration-layout=:close\n"
                 }
-                seed(".config/$gtk/gtk.css") {
-                    "@define-color accent_color $accent;\n@define-color accent_bg_color $accent;\n@define-color theme_selected_bg_color $accent;\n"
-                }
+                seed(".config/$gtk/gtk.css") { gtkCss(theme.colors) }
             }
         }
         return files
@@ -116,9 +117,12 @@ class GuestThemeConfig(
                 for (i in 0..15) c["color$i"]?.let { append("\u001b]4;$i;$it\u0007") }
             }
         proot.hostFile("/tmp/omarchy-osc").writeText(osc)
+        // Home's terminal tiles keep the widgets' card color (TerminalTiles.tileBackground), in the new theme.
+        proot.hostFile("/tmp/omarchy-osc-tile").writeText(osc + "\u001b]11;#${TerminalTiles.tileBackground()}\u0007")
         val script =
-            "for p in \$(pgrep -x foot); do for c in \$(pgrep -P \$p); do " +
-                "t=\$(readlink /proc/\$c/fd/1); case \$t in /dev/pts/*) cat /tmp/omarchy-osc > \$t;; esac; done; done; " +
+            "for p in \$(pgrep -x foot); do f=/tmp/omarchy-osc; grep -q ${TerminalTiles.APP_ID_PREFIX} /proc/\$p/cmdline && f=/tmp/omarchy-osc-tile; " +
+                "for c in \$(pgrep -P \$p); do " +
+                "t=\$(readlink /proc/\$c/fd/1); case \$t in /dev/pts/*) cat \$f > \$t;; esac; done; done; " +
                 // Like omarchy-restart-btop: btop reloads its theme on SIGUSR2.
                 "pkill -SIGUSR2 btop; true"
         runCatching { proot.run(script) }
@@ -194,4 +198,50 @@ class GuestThemeConfig(
             [[ -f ${'$'}OMARCHY_PATH/default/bash/rc ]] && source "${'$'}OMARCHY_PATH/default/bash/rc"
             """.trimIndent() + "\n"
     }
+}
+
+private val HEX = Regex("#[0-9a-fA-F]{6}")
+
+/**
+ * gtk.css that gives libadwaita the theme's colors in place of its own greys, laid out as Android's
+ * surfaces: the window, views and header bar (the top app bar) in the background, cards and sidebars
+ * a step towards the foreground, dialogs and menus, which float above them, two steps. Fills
+ * (suggested and destructive buttons, banners) are the accent, red, green and yellow, with text that
+ * reads on them. libadwaita derives the rest from these (accent_color, borders). A color that isn't
+ * #rrggbb, as a theme from someone's repo could have, falls back to Adwaita's rather than reach the CSS.
+ */
+internal fun gtkCss(c: Map<String, String>): String {
+    fun hex(key: String) = c[key]?.trim()?.takeIf { HEX.matches(it) }
+    val light = c["mode"] == "light"
+    val bg = hex("background") ?: if (light) "#fafafb" else "#222226"
+    val fg = hex("foreground") ?: if (light) "#323235" else "#ffffff"
+    val card = ThemeColors.mix(bg, fg, 0.08)
+    val raised = ThemeColors.mix(bg, fg, 0.14)
+    val shade = if (light) "rgba(0,0,6,0.07)" else "rgba(0,0,6,0.36)"
+    val accent = hex("accent") ?: hex("blue") ?: "#3584e4"
+    val red = hex("red") ?: "#e01b24"
+    val named = LinkedHashMap<String, String>()
+    val surfaces = listOf("window" to bg, "view" to bg, "headerbar" to bg, "card" to card, "sidebar" to card, "secondary_sidebar" to card, "dialog" to raised, "popover" to raised, "thumbnail" to raised)
+    for ((role, color) in surfaces) {
+        named["${role}_bg_color"] = color
+        named["${role}_fg_color"] = fg
+    }
+    val fills = listOf("accent" to accent, "destructive" to red, "error" to red, "success" to (hex("green") ?: "#2ec27e"), "warning" to (hex("yellow") ?: "#e5a50a"))
+    for ((role, color) in fills) {
+        named["${role}_bg_color"] = color
+        named["${role}_fg_color"] = textOn(color)
+    }
+    for (role in listOf("headerbar", "sidebar", "secondary_sidebar", "card", "popover")) named["${role}_shade_color"] = shade
+    named += listOf("shade_color" to shade, "headerbar_border_color" to fg, "sidebar_border_color" to shade, "secondary_sidebar_border_color" to shade)
+    named += listOf("sidebar_backdrop_color" to card, "secondary_sidebar_backdrop_color" to card)
+    // GTK 3 apps' names; libadwaita derives the same from the ones above.
+    named += listOf("theme_bg_color" to bg, "theme_fg_color" to fg, "theme_base_color" to bg, "theme_text_color" to fg, "theme_selected_bg_color" to accent, "theme_selected_fg_color" to textOn(accent))
+    return "/* The launcher's theme, rewritten when it changes. Once you edit this file, it's yours and stays as it is. */\n" +
+        named.entries.joinToString("") { (name, color) -> "@define-color $name $color;\n" }
+}
+
+/** Black or white, whichever contrasts more with [fill] (at least 4.5:1). They tie at a relative luminance of 0.179. */
+private fun textOn(fill: String): String {
+    val (r, g, b) = ThemeColors.rgb(fill).map { (it / 255.0).let { v -> if (v <= 0.04045) v / 12.92 else ((v + 0.055) / 1.055).pow(2.4) } }
+    return if (0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179) "#000000" else "#ffffff"
 }

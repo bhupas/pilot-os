@@ -1,0 +1,203 @@
+widget "cal" {
+  meta { owl: 8; icon: "calendar"; description: "The month at a glance with your phone's events (the coming week) and your own: tap a day for its events, add more; page through the months."; version: "4.0"; license: "MIT"; category: "time" }
+
+  source now = clock every 60s
+  // The phone's calendars, synced by its calendar app: the coming week.
+  source phone = android.calendar
+  state shift = 0                 // months from this one
+  state picked = ""               // the day tapped, yyyy-MM-dd; today until then
+  state events = [] persist       // your own: [{day: "2026-10-11", text}]
+
+  // Date math with fmtTime only. Noon today, so day arithmetic never crosses midnight.
+  let noon = now - num(fmtTime(now, "H")) * 3600 - num(fmtTime(now, "m")) * 60 + 12 * 3600
+  let first = noon - (num(fmtTime(noon, "d")) - 1) * 86400
+  // The middle of the month shift months away, then back to its first day.
+  let mid = first + floor(shift * 30.44 + 15) * 86400
+  let month = mid - (num(fmtTime(mid, "d")) - 1) * 86400
+  let days = 32 - num(fmtTime(month + 31 * 86400, "d"))
+  let lead = (floor(month / 86400) + 3) % 7      // Monday first: 1970-01-01 was a Thursday
+  let today = fmtTime(noon, "yyyy-MM-dd")
+  let sel = picked == "" ? today : picked
+  // The phone's offset from UTC in seconds, from "+0200": all-day events start at midnight UTC.
+  let tz = fmtTime(now, "Z")
+  let offset = (sub(tz, 0, 1) == "-" ? -1 : 1) * (num(sub(tz, 1, 3)) * 3600 + num(sub(tz, 3, 5)) * 60)
+  // The phone's events, all-day ones moved to the local midnight they mean, so they land on their day west of UTC too.
+  let synced = (phone.events ?? []).map(e => {title: e.title, allDay: e.allDay, start: e.allDay ? e.start - offset : e.start, end: e.end, location: e.location, calendar: e.calendar})
+  let marked = events.map(e => e.day) + synced.map(e => fmtTime(e.start, "yyyy-MM-dd"))
+  let onSel = events.filter(e => e.day == sel)
+  let syncedOnSel = synced.filter(e => fmtTime(e.start, "yyyy-MM-dd") == sel)
+
+  // The tile: the coming seven days as a strip, today on the accent and a dot under each day with something on,
+  // then what's next. The date itself is in the clock above.
+  let week = range(7).map(k => noon + k * 86400)
+  let weekDays = week.map(t => fmtTime(t, "yyyy-MM-dd"))
+  // The phone's events and your own this week (yours count as all day), soonest first.
+  let mine = events.filter(e => weekDays.indexOf(e.day) >= 0).map(e => {title: e.text, allDay: true, start: week[weekDays.indexOf(e.day)] - 43200, end: null})
+  let next = (synced + mine).sortBy(e => e.start).map(e => {
+    title: e.title,
+    day: fmtTime(e.start, "yyyy-MM-dd"),
+    soon: !e.allDay && e.start - now < 3600,
+    when: !e.allDay && e.start <= now ? "Now · until ${fmtTime(e.end, "HH:mm")}" : !e.allDay && e.start - now < 3600 ? "In ${max(round((e.start - now) / 60), 1)} min" : (fmtTime(e.start, "yyyy-MM-dd") == today ? "Today" : fmtTime(e.start, "yyyy-MM-dd") == weekDays[1] ? "Tomorrow" : fmtTime(e.start, "EEEE")) + (e.allDay ? "" : " · " + fmtTime(e.start, "HH:mm"))
+  })
+  let busy = next.map(e => e.day)
+  // Small tiles drop the label (2 rows) or the strip (2 columns) and keep what's next.
+  let narrow = (cols ?? 3) < 3
+  let short = (rows ?? 3) < 3
+  let dayCell = clamp(floor(((tileWidth ?? 190) - 24) / 7) - 2, 18, 30)
+
+  Column {
+    gap: 6
+    fill: true
+    if !short && !narrow {
+      Row {
+        align: center
+        padding: [0, 0, 18, 0]   // the launcher's ↗ sits top right
+        Text { text: "CALENDAR"; style: label; color: muted; weight: 1; maxLines: 1 }
+      }
+    }
+    if !narrow {
+      Row {
+        gap: 0
+        for t, k in week {
+          Column {
+            gap: 2
+            weight: 1
+            align: center
+            Text { text: sub(fmtTime(t, "EEE"), 0, 1); style: label; color: k == 0 ? accent : muted; align: center; fill: width; visible: !short }
+            Box {
+              size: dayCell
+              radius: dayCell / 2
+              align: center
+              background: k == 0 ? accent : transparent
+              Text { text: fmtTime(t, "d"); style: small; bold: k == 0; color: k == 0 ? background : foreground; align: center }
+            }
+            Spacer { size: 4; radius: 2; background: busy.indexOf(weekDays[k]) >= 0 ? accent : transparent }
+          }
+        }
+      }
+    }
+    Spacer { weight: 1 }
+    if len(next) == 0 {
+      Text { text: "Nothing planned"; fontSize: 18; bold: true; maxLines: 1 }
+      Text { text: phone.allowed == true ? "Free all week" : "Tap to show your phone's events"; style: small; color: muted; maxLines: 1 }
+    } else {
+      Text { text: next[0].title; fontSize: 18; bold: true; maxLines: 1 }
+      Text { text: next[0].when; style: small; color: next[0].soon ? accent : muted; maxLines: 1 }
+      // Then as many more as fit: one at 3 rows, two more per row after that.
+      for e in next.drop(1).take(short ? 0 : max((rows ?? 3) * 2 - 5, 1)) {
+        Text { text: "${e.when} · ${e.title}"; style: small; color: muted; maxLines: 1 }
+      }
+    }
+  }
+
+  // Day cells as wide as a seventh of the screen allows (small phones to tablets), and two columns when there's room.
+  let cell = clamp(floor((screenWidth ?? 328) / 7) - 4, 34, 56)
+  let wide = (screenWidth ?? 0) > 600
+
+  component Month() {
+    Column {
+      gap: 12
+      Row {
+        align: center
+        gap: 6
+        Column {
+          gap: 0
+          weight: 1
+          // One line whatever the month: September is the longest.
+          Text { text: fmtTime(month, "MMMM"); fontSize: (screenWidth ?? 360) < 420 ? 24 : 30; bold: true; maxLines: 1 }
+          Text { text: fmtTime(month, "yyyy"); style: muted }
+        }
+        Text { text: "‹"; fontSize: 20; align: center; width: 48; background: surface; radius: 24; padding: [0, 10]; onTap: shift = shift - 1 }
+        Text { text: "Today"; fontSize: 16; align: center; width: 84; color: shift == 0 && sel == today ? muted : background; background: shift == 0 && sel == today ? surface : accent; radius: 24; padding: [0, 14]; onTap: { shift = 0; picked = "" } }
+        Text { text: "›"; fontSize: 20; align: center; width: 48; background: surface; radius: 24; padding: [0, 10]; onTap: shift = shift + 1 }
+      }
+      Grid {
+        columns: 7
+        gap: 4
+        for d in ["M", "T", "W", "T", "F", "S", "S"] { Text { text: d; style: label; color: muted; align: center } }
+        for i in range(lead + days) {
+          let date = fmtTime(month + (i - lead) * 86400, "yyyy-MM-dd")
+          Box {
+            height: cell; radius: cell / 2; align: center
+            background: i >= lead && date == sel ? accent : transparent
+            border: i >= lead && date == today && date != sel ? 1 : 0; borderColor: accent
+            onTap: picked = i < lead ? picked : date
+            Column {
+              gap: 0
+              align: center
+              Text { text: i < lead ? "" : "${i - lead + 1}"; align: center; color: i >= lead && date == sel ? background : foreground }
+              Spacer { size: 4; radius: 2; background: i >= lead && marked.indexOf(date) >= 0 ? (date == sel ? background : accent) : transparent }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  component Day() {
+    Column {
+      gap: 12
+      fill: true
+      Text { text: sel == today ? "Today" : fmtTime(month + (num(sub(sel, 8, 10)) - 1) * 86400, "EEEE d MMMM"); fontSize: 14; bold: true; color: accent; padding: [4, 0, 0, 0] }
+      Column {
+        gap: 0
+        weight: 1
+        scroll: true
+        background: surface; radius: 28; clip: true
+        for e, n in syncedOnSel {
+          Spacer { height: 1; fill: width; background: border; visible: n > 0 }
+          Row {
+            gap: 16
+            align: center
+            padding: [20, 14]
+            Text { text: e.allDay ? "All day" : fmtTime(e.start, "HH:mm"); fontSize: 16; color: muted; width: 60 }
+            Column {
+              gap: 0
+              weight: 1
+              Text { text: e.title; fontSize: 16 }
+              Text { text: e.location ?? e.calendar ?? ""; fontSize: 14; color: muted; visible: (e.location ?? e.calendar) != null }
+            }
+          }
+        }
+        for e, n in onSel {
+          let i = events.indexOf(e)
+          Spacer { height: 1; fill: width; background: border; visible: n > 0 || len(syncedOnSel) > 0 }
+          Row {
+            gap: 16
+            align: center
+            padding: [20, 4, 8, 4]
+            Spacer { size: 8; radius: 4; background: accent }
+            Text { text: e.text; fontSize: 16; weight: 1 }
+            Text { text: "×"; color: muted; fontSize: 20; align: center; width: 48; padding: [0, 12]; onTap: events = events.take(i) + events.drop(i + 1) }
+          }
+        }
+        if len(onSel) + len(syncedOnSel) == 0 { Text { text: "Nothing planned."; fontSize: 16; color: muted; padding: [20, 16] } }
+      }
+      Input { placeholder: "Add an event for this day…"; clear: true; onSubmit: events = value == "" ? events : events + [{day: sel, text: value}] }
+      if phone.allowed != true {
+        Text { text: "Show your phone's events"; fontSize: 16; align: center; fill: width; background: surface; color: foreground; radius: 24; padding: [24, 14]; onTap: launcher("calendar") }
+      }
+    }
+  }
+
+  // The whole tool.
+  screen {
+    title: "cal"
+    Column {
+      gap: 14
+      fill: true
+      padding: [0, 4, 0, 24]
+      if wide {
+        Row {
+          gap: 24
+          weight: 1
+          Month { weight: 1 }
+          Day { weight: 1 }
+        }
+      } else {
+        Month { }
+        Day { weight: 1 }
+      }
+    }
+  }
+}

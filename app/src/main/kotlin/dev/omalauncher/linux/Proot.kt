@@ -1,5 +1,6 @@
 package dev.omalauncher.linux
 
+import dev.omalauncher.ui.Palette
 import android.content.Context
 import dev.omalauncher.LauncherData
 import dev.omalauncher.upgrade.writeAtomically
@@ -159,6 +160,9 @@ class Proot(
                 "QT_QPA_PLATFORM=wayland",
                 "MOZ_ENABLE_WAYLAND=1",
                 "SDL_VIDEODRIVER=wayland",
+                // libadwaita takes light or dark from the desktop's settings portal, which proot has none of: the
+                // launcher's theme says it here (gtk.css carries its colors). Apps opened after a change follow it.
+                "ADW_DEBUG_COLOR_SCHEME=${if (Palette.isLight) "prefer-light" else "prefer-dark"}",
             ) + graphicsEnv + listOf("/bin/sh", "-c", script)
 
     /**

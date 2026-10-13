@@ -9,8 +9,7 @@ import androidx.compose.runtime.setValue
 import kotlin.math.pow
 
 /**
- * How often and how lately apps were opened, for the recent apps strip and to rank
- * search results. Launches count less as they age: half every two weeks.
+ * How often and how lately apps were opened, to rank search results. Launches count less as they age: half every two weeks.
  */
 class AppUsage(
     context: Context,

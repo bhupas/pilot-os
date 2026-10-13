@@ -102,6 +102,23 @@ class ManagedFilesTest {
         assertFalse(File(base, "b.conf").exists())
     }
 
+    @Test fun updatesUntouchedCopies() {
+        fun copy(
+            name: String,
+            text: String,
+        ) = Managed(File(base, name), Policy.Seeded, copyOf = File(base, "examples/w.owl")) { text.toByteArray() }
+        files.sync(listOf(seeded("examples/w.owl", "v1"), seeded("d.owl", "d1")))
+        File(base, "w.owl").writeText("v1") // put on home as it shipped
+        File(base, "mine.owl").writeText("v1, edited")
+        // d.owl was a default and is now an example: it keeps updating as one.
+        files.sync(listOf(seeded("examples/w.owl", "v2"), copy("w.owl", "v2"), copy("mine.owl", "v2"), copy("d.owl", "v2")))
+        assertEquals("v2", read("w.owl"))
+        assertEquals("v1, edited", read("mine.owl"))
+        assertEquals("v2", read("d.owl"))
+        files.sync(listOf(seeded("examples/w.owl", "v3"), copy("w.owl", "v3")))
+        assertEquals("v3", read("w.owl"))
+    }
+
     @Test fun adoptsFilesOlderBuildsMarkedAsTheirs() {
         File(base, "foot.ini").writeText("# omalauncher managed\nold")
         File(base, "mine.ini").writeText("# written by hand")

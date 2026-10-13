@@ -1,0 +1,176 @@
+widget "now playing" {
+  page: 2
+  order: 1
+  size: 3x3
+  minSize: 3x2
+
+  meta { owl: 8; description: "What's playing on the phone: the cover, the title and play, pause and skip. Tap it for big album art and the controls."; version: "2.0"; license: "MIT" }
+
+  // Android's media sessions: updates on its own, no shell involved.
+  source m = android.media
+
+  let wide = (cols ?? 3) >= 5
+  let short = (rows ?? 3) < 3
+  // Narrow and short, the cover makes way for the title.
+  let showArt = wide || !short
+  let artSize = wide && !short ? 72 : short ? 56 : 64
+
+  onTap: screen()
+
+  // Round buttons with drawn icons: play or pause on the accent, previous and next on tonal circles.
+  component Controls(skip) {
+    Row {
+      gap: 8
+      align: center
+      if skip {
+        Box {
+          size: 44
+          radius: 22
+          background: mix(surface, accent, 0.22)
+          align: center
+          onTap: media("previous")
+          Canvas {
+            size: 14
+            rect(0, 1, 2.5, 12, radius: 1, fill: foreground)
+            path([[14, 1], [3, 7], [14, 13]], closed: true, fill: foreground)
+          }
+        }
+      }
+      Box {
+        size: 52
+        radius: 26
+        background: accent
+        align: center
+        onTap: media("toggle")
+        Canvas {
+          size: 18
+          if m.playing {
+            rect(2, 1, 5, 16, radius: 2, fill: background)
+            rect(11, 1, 5, 16, radius: 2, fill: background)
+          } else {
+            path([[4, 1], [17, 9], [4, 17]], closed: true, fill: background)
+          }
+        }
+      }
+      if skip {
+        Box {
+          size: 44
+          radius: 22
+          background: mix(surface, accent, 0.22)
+          align: center
+          onTap: media("next")
+          Canvas {
+            size: 14
+            path([[0, 1], [11, 7], [0, 13]], closed: true, fill: foreground)
+            rect(11.5, 1, 2.5, 12, radius: 1, fill: foreground)
+          }
+        }
+      }
+    }
+  }
+
+  // The tile: the cover on a rounded square beside the title, the controls under it (beside it when wide or short).
+  Column {
+    gap: 6
+    fill: true
+    if !short {
+      Row {
+        align: center
+        padding: [0, 0, 18, 0]   // the launcher's ↗ sits top right
+        Text { text: "NOW PLAYING"; style: label; color: muted; weight: 1; maxLines: 1 }
+      }
+    }
+    Row {
+      gap: 12
+      align: center
+      if showArt {
+        Box {
+          size: artSize
+          radius: 18
+          clip: true
+          background: mix(surface, accent, 0.22)
+          align: center
+          if m.art != null {
+            Image { src: m.art; fit: cover; size: artSize }
+          } else {
+            // A note while there's no cover.
+            Canvas {
+              size: 24
+              circle(7, 18, 5, fill: accent)
+              rect(9.5, 2, 2.5, 16, fill: accent)
+              path([[12, 2], [22, 5], [22, 9], [12, 6]], closed: true, fill: accent)
+            }
+          }
+        }
+      }
+      Column {
+        gap: 0
+        weight: 1
+        Text { text: !m.available ? "Music" : m.title ?? "Nothing playing"; fontSize: 16; bold: true; maxLines: short ? 1 : 2 }
+        Text { text: !m.available ? "Allow access to see it" : m.title == null ? "Play something in any app" : m.artist ?? m.app; style: small; color: muted; maxLines: 1 }
+      }
+      if m.available && m.title != null && (wide || short) { Controls { skip: wide } }
+    }
+    Spacer { weight: 1 }
+    if m.available && m.title != null {
+      if m.duration != null && !short {
+        Progress { value: m.position; max: m.duration; height: 4; fill: width; animate value: tween(900ms, "linear") }
+      }
+      if !wide && !short {
+        Row {
+          justify: center
+          fill: width
+          Controls { skip: true }
+        }
+      }
+    }
+    if !m.available {
+      // media(...) opens the setting that grants access while there's none.
+      Text { text: "Allow"; bold: true; align: center; fill: width; background: mix(surface, accent, 0.22); radius: 24; padding: [16, 10]; onTap: media("toggle") }
+    }
+  }
+
+  screen {
+    title: "now playing"
+    Column {
+      scroll: true
+      gap: 16
+      padding: [0, 4, 0, 24]
+      if !m.available {
+        Text { text: "Nothing to show yet"; fontSize: 32; bold: true }
+        Text { text: "To see what's playing in any app, let the launcher read notifications."; fontSize: 16; color: muted }
+        Text { text: "Allow"; fontSize: 16; bold: true; align: center; fill: width; background: accent; color: background; radius: 24; padding: [24, 14]; onTap: media("toggle") }
+      } else if m.title == null {
+        Text { text: "Nothing playing"; fontSize: 32; bold: true }
+        Text { text: "Start music or a podcast in any app and it shows up here."; fontSize: 16; color: muted }
+      } else {
+        if m.art != null {
+          Box { fill: width; align: center; Image { src: m.art; fit: cover; size: min((screenWidth ?? 360) - 16, 360); radius: 28; clip: true } }
+        }
+        Column {
+          gap: 2
+          Text { text: m.title; fontSize: 28; bold: true; maxLines: 2 }
+          Text { text: m.artist ?? m.app; fontSize: 16; color: muted; maxLines: 1 }
+          Text { text: m.album ?? ""; fontSize: 16; color: muted; maxLines: 1; visible: (m.album ?? "") != "" }
+        }
+        if m.duration != null {
+          Column {
+            gap: 6
+            Progress { value: m.position; max: m.duration; fill: width; height: 6; animate value: tween(900ms, "linear") }
+            Row {
+              Text { text: fmtDuration(m.position); fontSize: 13; color: muted; weight: 1 }
+              Text { text: fmtDuration(m.duration); fontSize: 13; color: muted; weight: 1; align: end }
+            }
+          }
+        }
+        Row {
+          gap: 12
+          Text { text: "Previous"; fontSize: 16; align: center; weight: 1; background: surface; color: foreground; radius: 24; padding: [8, 14]; maxLines: 1; onTap: media("previous") }
+          Text { text: m.playing ? "Pause" : "Play"; fontSize: 16; bold: true; align: center; weight: 1; background: accent; color: background; radius: 24; padding: [8, 14]; maxLines: 1; onTap: media("toggle") }
+          Text { text: "Next"; fontSize: 16; align: center; weight: 1; background: surface; color: foreground; radius: 24; padding: [8, 14]; maxLines: 1; onTap: media("next") }
+        }
+        Text { text: "Open ${m.app ?? "the player"}"; fontSize: 16; align: center; fill: width; background: surface; color: foreground; radius: 24; padding: [24, 14]; maxLines: 1; onTap: media("open") }
+      }
+    }
+  }
+}

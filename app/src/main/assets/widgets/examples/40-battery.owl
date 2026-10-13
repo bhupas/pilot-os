@@ -1,4 +1,5 @@
 widget "battery" {
+  meta { owl: 8; description: "The battery's charge as a ring. Tap it for temperature, voltage, health and what it's charging from." }
   page: 1
   order: 4
   size: 3x2
@@ -6,6 +7,21 @@ widget "battery" {
 
   source bat = android.battery every 60s
   let low = bat.level < 20
+  let power = get({ac: "Charger", usb: "USB", wireless: "Wireless", dock: "Dock"}, bat.plugged ?? "", "Not plugged in")
+  // Android says "good", "overheating"...: capitalized for the list.
+  let health = bat.health == null ? "Not reported" : upper(sub(bat.health, 0, 1)) + sub(bat.health, 1, len(bat.health))
+
+  onTap: screen()
+
+  component Item(label, value) {
+    Row {
+      gap: 16
+      align: center
+      padding: [20, 16]
+      Text { text: label; fontSize: 16; maxLines: 1 }
+      Text { text: value; fontSize: 16; color: muted; align: end; weight: 1; maxLines: 1 }
+    }
+  }
 
   Row {
     gap: 12
@@ -16,9 +32,52 @@ widget "battery" {
     }
     Column {
       weight: 1
-      Text { text: "battery"; style: muted }
+      Text { text: "BATTERY"; style: label; color: muted }
       Text { text: "${bat.level}%"; style: title; color: low ? red : green }
       Text { text: bat.status; style: small }
+      Text { text: "${fixed(bat.temp, 1)}°C · ${fixed(bat.voltage, 2)} V"; style: small; color: muted; visible: (rows ?? 2) >= 3 }
+    }
+  }
+
+  screen {
+    title: "battery"
+    Column {
+      scroll: true
+      gap: 12
+      padding: [0, 4, 0, 24]
+      Column {
+        gap: 0
+        Text { text: "${bat.level}%"; fontSize: 48; bold: true; color: low ? red : foreground; maxLines: 1 }
+        Text { text: bat.charging ? "Charging · ${power}" : "On battery"; fontSize: 16; color: muted; maxLines: 1 }
+      }
+      Column {
+        background: surface
+        radius: 28
+        padding: 20
+        Progress { value: bat.level; color: low ? red : green; fill: width; height: 8; animate value: spring() }
+      }
+      Text { text: "Details"; fontSize: 14; bold: true; color: accent; padding: [4, 8, 0, 0] }
+      Column {
+        gap: 0
+        background: surface
+        radius: 28
+        clip: true
+        Item { label: "Power source"; value: power }
+        Spacer { height: 1; fill: width; background: border }
+        Item { label: "Temperature"; value: bat.temp == null ? "Not reported" : "${fixed(bat.temp, 1)} °C" }
+        Spacer { height: 1; fill: width; background: border }
+        Item { label: "Voltage"; value: bat.voltage == null ? "Not reported" : "${fixed(bat.voltage, 2)} V" }
+        Spacer { height: 1; fill: width; background: border }
+        Item { label: "Health"; value: health }
+        if bat.technology != null {
+          Spacer { height: 1; fill: width; background: border }
+          Item { label: "Technology"; value: bat.technology }
+        }
+        if bat.cycles != null {
+          Spacer { height: 1; fill: width; background: border }
+          Item { label: "Charge cycles"; value: "${bat.cycles}" }
+        }
+      }
     }
   }
 }

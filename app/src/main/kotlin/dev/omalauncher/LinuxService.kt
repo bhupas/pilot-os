@@ -3,11 +3,13 @@ package dev.omalauncher
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
 import dev.omalauncher.linux.LinuxState
+import dev.omalauncher.linux.Stage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,12 +37,20 @@ class LinuxService : Service() {
     ): Int {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Linux session", NotificationManager.IMPORTANCE_LOW))
-        val state = (application as App).runtime.bootstrap.state
-        startForeground(1, notification(state.value), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        val runtime = (application as App).runtime
+        val state = runtime.bootstrap.state
+        startForeground(1, build(content(state.value)), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         if (watch == null) {
             watch =
                 scope.launch {
-                    state.map(::text).distinctUntilChanged().collect { nm.notify(1, build(it)) }
+                    launch { state.map(::content).distinctUntilChanged().collect { nm.notify(1, build(it)) } }
+                    // A fresh install runs in the background for a while: say once when it's done, as setup promised.
+                    var settingUp = false
+                    state.collect { s ->
+                        if (settingUp && s == LinuxState.Installed) nm.notify(2, ready(nm, runtime.agents.default?.name))
+                        // Kept once seen: setup may already count as complete by the time its last progress arrives here.
+                        settingUp = s is LinuxState.Installing && (settingUp || runtime.bootstrap.settingUp)
+                    }
                 }
         }
         // Not restarted after the process dies: Linux only comes back with the launcher (Runtime.start),
@@ -53,26 +63,70 @@ class LinuxService : Service() {
         super.onDestroy()
     }
 
-    private fun notification(state: LinuxState) = build(text(state))
+    /** What the ongoing notification says: a title, a line, and a bar (0..1; below 0 for one still going), or none. */
+    private data class Content(
+        val title: String,
+        val text: String?,
+        val progress: Float? = null,
+    )
 
-    private fun text(state: LinuxState): String =
-        when (state) {
-            is LinuxState.Installing -> "Installing Linux" + (state.progress?.let { " · ${(it * 100).toInt()}%" } ?: "") + " · ${state.stage.label}"
-            is LinuxState.Failed -> "Linux setup stopped · open settings › linux to retry"
-            LinuxState.Removing -> "Removing Linux"
-            else -> "Linux session running"
+    /** Setup as home's setup card says it (which step of how many, a bar), or that Linux is running for the assistant. */
+    private fun content(state: LinuxState): Content {
+        val runtime = (application as App).runtime
+        val stages = Stage.entries.filter { it != Stage.Agents || runtime.bootstrap.chosenAgents.isNotEmpty() }
+        return when (state) {
+            is LinuxState.Installing -> {
+                val step = stages.indexOf(state.stage).coerceAtLeast(0)
+                Content(
+                    "Setting up your AI assistant",
+                    "Step ${step + 1} of ${stages.size} · ${dev.omalauncher.ui.sentenceCase(state.stage.label)}",
+                    // Whole percents: the notification changes when the bar visibly does.
+                    progress = state.progress?.let { (it * 100).toInt() / 100f } ?: -1f,
+                )
+            }
+            is LinuxState.Failed -> Content("Setup stopped", "Tap to see why and try again")
+            LinuxState.Removing -> Content("Removing Linux", null, progress = -1f)
+            else -> Content("Linux is running", "For your assistant, terminals and Linux apps")
         }
+    }
 
-    private fun build(text: String): Notification =
-        Notification
-            .Builder(this, CHANNEL)
-            .setContentTitle(text)
+    /** "Claude Code is ready", or Linux when no agent installed; a tap opens the chat, the first thing to try. */
+    private fun ready(
+        nm: NotificationManager,
+        agent: String?,
+    ): Notification {
+        nm.createNotificationChannel(NotificationChannel(READY_CHANNEL, "Setup finished", NotificationManager.IMPORTANCE_DEFAULT))
+        // Its own request code: ScheduledAsk's intent for MainActivity, which opens the chat, would match otherwise.
+        val chat = Intent(this, MainActivity::class.java).putExtra(ScheduledAsk.OPEN_CHAT, agent != null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val open = PendingIntent.getActivity(this, 2, chat, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        return Notification
+            .Builder(this, READY_CHANNEL)
+            .setContentTitle("${agent ?: "Linux"} is ready")
+            .setContentText(if (agent != null) "Ask it anything, have it make a widget or an app, or do things on your phone." else "Setup finished. Tap to open the launcher.")
             .setSmallIcon(R.drawable.ic_notification)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+    }
+
+    /** The ongoing notification for [content]; a tap opens the launcher, where home's setup card has the rest. */
+    private fun build(content: Content): Notification {
+        val (title, text, progress) = content
+        val open = PendingIntent.getActivity(this, 3, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
+        return Notification
+            .Builder(this, CHANNEL)
+            .setContentTitle(title)
+            .apply { if (text != null) setContentText(text) }
+            .apply { if (progress != null) setProgress(100, (progress.coerceIn(0f, 1f) * 100).toInt(), progress < 0f) }
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .build()
+    }
 
     companion object {
         private const val CHANNEL = "session"
+        private const val READY_CHANNEL = "ready"
     }
 }

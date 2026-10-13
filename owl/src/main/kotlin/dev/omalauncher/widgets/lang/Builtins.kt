@@ -1,8 +1,10 @@
 package dev.omalauncher.widgets.lang
 
 import java.time.Instant
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.TemporalQueries
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.floor
@@ -168,6 +170,18 @@ object Builtins {
     ): String {
         val f = synchronized(timeFormats) { timeFormats.getOrPut(pattern) { DateTimeFormatter.ofPattern(pattern, Locale.getDefault()) } }
         return f.format(Instant.ofEpochMilli((seconds * 1000).toLong()).atZone(ZoneId.systemDefault()))
+    }
+
+    /** Unix seconds for [text] read with [pattern] in the phone's time zone, midnight when it has no time; null if it doesn't fit. */
+    private fun parseTime(
+        text: String,
+        pattern: String,
+    ): Double? {
+        val f = synchronized(timeFormats) { timeFormats.getOrPut(pattern) { DateTimeFormatter.ofPattern(pattern, Locale.getDefault()) } }
+        val t = runCatching { f.parse(text.trim()) }.getOrNull() ?: return null
+        val date = t.query(TemporalQueries.localDate()) ?: return null
+        val time = t.query(TemporalQueries.localTime()) ?: LocalTime.MIDNIGHT
+        return date.atTime(time).atZone(ZoneId.systemDefault()).toEpochSecond().toDouble()
     }
 
     /**
@@ -362,6 +376,11 @@ object Builtins {
                 }.strict(),
             // fmtTime(epochSeconds, "HH:mm"): java.time patterns in the phone's time zone.
             "fmtTime" to Builtin(2, 2) { a -> Str(runCatching { fmtTime(a.num(0), a.str(1)) }.getOrElse { throw WidgetError("bad time pattern '${a.str(1)}'") }) }.strict(),
+            // parseTime("2026-12-25", "yyyy-MM-dd"): fmtTime's other way round, Unix seconds or null.
+            "parseTime" to
+                Builtin(2, 2) { a ->
+                    runCatching { parseTime(a.str(0), a.str(1)) }.getOrElse { throw WidgetError("bad time pattern '${a.str(1)}'") }?.let(::n) ?: Null
+                },
             // weatherIcon(wttrCode, night?): omarchy's weather glyph; show it with font: icon.
             "weatherIcon" to Builtin(1, 2) { a -> Str(weatherIcon(a.int(0, 0), a[1].truthy)) },
             // match(s, regex): the groups of the first match (or the whole match), null if none.

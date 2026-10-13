@@ -1,6 +1,9 @@
 package dev.omalauncher.widgets
 
 import android.content.Context
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
+import android.graphics.BitmapFactory
 import android.os.FileObserver
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -73,6 +76,14 @@ class WidgetEngine(
 ) {
     /** Outside the rootfs, so widgets work without Linux; the guest sees it at ~/[GUEST_DIR]. */
     val dir = LauncherData.widgetsDir(context)
+
+    /**
+     * Tools: small apps written in the widget language that open full screen from the app list instead of
+     * sitting on home (a timer, a tracker). Their screen { }, or without one their tile, fills the screen.
+     */
+    val toolsDir = File(dir, "tools")
+
+    private val enginePrefs = context.getSharedPreferences("widget_engine", Context.MODE_PRIVATE)
     private val errorDir get() = File(dir, ".errors")
 
     /** What `owl-check` reads: per file, the SHA-256 the launcher last compiled, the result and the preview. */
@@ -93,6 +104,7 @@ class WidgetEngine(
     private val instances = HashMap<String, WidgetInstance>()
     val layout = WidgetLayout(context)
     val shortcuts = Shortcuts(context, layout)
+    val appWidgets = AppWidgets(context, layout)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val services = WidgetServices(context, proot, runtime, scope)
 
@@ -133,11 +145,12 @@ class WidgetEngine(
     val visible get() = started > 0
 
     fun homeStarted() {
-        started++
+        if (started++ == 0) appWidgets.listen(true)
     }
 
     fun homeStopped() {
         started = (started - 1).coerceAtLeast(0)
+        if (started == 0) appWidgets.listen(false)
     }
 
     /**
@@ -169,11 +182,17 @@ class WidgetEngine(
     fun screenInstance(): Pair<WidgetSpec, WidgetInstance>? {
         val name = openScreen ?: return null
         val spec = specs.firstOrNull { it.file.name == name } ?: return null
-        return instance(spec)?.takeIf { it.program.screen != null }?.let { spec to it }
+        return instance(spec)?.takeIf { it.program.screen != null || isTool(spec) }?.let { spec to it }
     }
 
     /** The page on screen; widgets on it and its neighbours stay live, the rest pause. */
     var activePage by mutableIntStateOf(1)
+
+    /** Whether home shows its pages at all; with only the bar there, every widget pauses but an open screen's. */
+    var pagesShown by mutableStateOf(true)
+
+    /** The widget the minimal or search home shows in place of the terminal (HomeHero), live while the pages aren't. */
+    var heroWidget by mutableStateOf<String?>(null)
 
     /** Pages chosen on the phone override the file's own `page:`, so store installs land where you are without editing the file. */
     fun setPage(
@@ -200,20 +219,64 @@ class WidgetEngine(
                 if (i >= 0) specs[i] = specs[i].onPage(page)
             }
             is Shortcut, is Folder -> shortcuts.move(item.key, page)
+            is AppWidgetItem -> appWidgets.move(item.key, page)
         }
     }
 
     private fun agentWidgetFile(agent: Agent) = "agent-${agent.bin}.owl"
 
+    /** The widgets this app ships, as asset paths: the defaults first, then the examples. */
+    val bundled: List<String> by lazy {
+        listOf("widgets", "widgets/examples").flatMap { dir -> context.assets.list(dir).orEmpty().filter { it.endsWith(".owl") }.map { "$dir/$it" } }
+    }
+
     /** File names of the widgets this app ships, defaults and examples alike. */
-    private val bundledFiles by lazy {
-        listOf("widgets", "widgets/examples").flatMap { context.assets.list(it).orEmpty().filter { n -> n.endsWith(".owl") } }.toSet()
+    private val bundledFiles by lazy { bundled.map { it.substringAfterLast('/') }.toSet() }
+
+    /** A shipped widget's text, for the store to describe it. */
+    fun bundledText(path: String): String = context.assets.open(path).use { it.readBytes().decodeToString() }
+
+    /** Whether the shipped widget at [path] is on home. */
+    fun hasBundled(path: String) = specs.any { it.file.name == path.substringAfterLast('/') }
+
+    /**
+     * Puts a shipped widget on [page] as it ships: a default that was removed comes back, an example joins home.
+     * With [cell], it takes that place (another tile's, replaced by it); otherwise the grid finds it one.
+     */
+    suspend fun addBundled(
+        path: String,
+        page: Int,
+        cell: Cell? = null,
+    ) = withContext(Dispatchers.IO) {
+        val name = path.substringAfterLast('/')
+        cell?.let {
+            layout.set(name, it)
+            layout.save()
+        }
+        setPage(name, page)
+        File(dir, name).writeText(bundledText(path))
     }
 
     /** The user (or their agent) wrote it: not shipped with the app, installed from the store, shared with them, or an agent's tile. */
-    fun isOwnWidget(spec: WidgetSpec): Boolean {
-        val name = spec.file.name
-        return name !in bundledFiles && !name.startsWith("agent-") && !name.startsWith(TERMINAL_PREFIX) && !name.startsWith("shared-") && market.installed.values.none { it.file == name }
+    fun isOwnWidget(spec: WidgetSpec) = isOwn(spec.file.name)
+
+    private fun isOwn(name: String) = name !in bundledFiles && !name.startsWith("agent-") && !name.startsWith(TERMINAL_PREFIX) && !name.startsWith("shared-") && market.installed.values.none { it.file == name }
+
+    /** The user's own widgets that were taken off home and wait in .removed/ (see [removeWidget]), for the store to put back. */
+    suspend fun removedOwn(): List<File> {
+        val onHome = specs.map { it.file.name }.toSet()
+        return withContext(Dispatchers.IO) {
+            File(dir, ".removed").listFiles { f -> f.extension == "owl" && f.name !in onHome && isOwn(f.name) }.orEmpty().sortedBy { it.name }
+        }
+    }
+
+    /** Puts a removed widget back on [page], as it was. */
+    suspend fun restore(
+        file: File,
+        page: Int,
+    ) = withContext(Dispatchers.IO) {
+        setPage(file.name, page)
+        file.renameTo(File(dir, file.name))
     }
 
     /** [agent]'s terminal tile is on the home screen. */
@@ -273,12 +336,55 @@ class WidgetEngine(
      * being deleted: it may be an agent's work, and this is easy to undo by hand.
      */
     fun removeWidget(spec: WidgetSpec) {
-        val trash = File(dir, ".removed").apply { mkdirs() }
+        val trash = File(spec.file.parentFile, ".removed").apply { mkdirs() }
         spec.file.renameTo(File(trash, spec.file.name))
         instances.remove(spec.file.name)?.stop()
         if (openScreen == spec.file.name) openScreen = null
         specs.remove(spec)
         forget(spec.file.name)
+    }
+
+    /** Takes [item] off home: a widget to .removed/ ([removeWidget]), a tool back to the app list only, an app or folder unpinned. */
+    fun removeFromHome(item: HomeItem) {
+        when (item) {
+            is WidgetItem -> if (isTool(item.spec)) unpinTool(item.spec) else removeWidget(item.spec)
+            is Shortcut, is Folder -> shortcuts.remove(item.key)
+            is AppWidgetItem -> appWidgets.remove(item.key)
+        }
+        layout.remove(item.key)
+    }
+
+    /** The user's own widget or tool, which they may delete for good; the app's own and the store's they only remove. */
+    fun isDeletable(spec: WidgetSpec) = isOwnWidget(spec) && !isShippedTool(spec)
+
+    /** Deletes one of the user's own widgets or tools for good: its file, its saved values and its place. */
+    fun deleteOwn(spec: WidgetSpec) {
+        check(isDeletable(spec)) { "${spec.file.name} isn't the user's own" }
+        // Stopped first: stopping saves persisted values, which forget() then deletes.
+        instances.remove(spec.file.name)?.stop()
+        if (openScreen == spec.file.name) openScreen = null
+        spec.file.delete()
+        specs.remove(spec)
+        forget(spec.file.name)
+    }
+
+    /**
+     * Uninstalls a widget or tool from the app list, whoever made it: its file, its saved values and its place, and
+     * the store's record of it. The launcher's own come back from Widgets; the store offers its own again.
+     */
+    fun uninstall(spec: WidgetSpec) {
+        check(!isShippedTool(spec)) { "${spec.file.name} is the launcher's own" }
+        instances.remove(spec.file.name)?.stop()
+        if (openScreen == spec.file.name) openScreen = null
+        spec.file.delete()
+        specs.remove(spec)
+        forget(spec.file.name)
+        market.forget(spec.file.name)
+    }
+
+    /** Deletes one of the user's own widgets waiting in .removed/ (see [removedOwn]) for good. */
+    fun deleteRemoved(file: File) {
+        if (file.parentFile?.name == ".removed" && isOwn(file.name)) file.delete()
     }
 
     /** A widget file that's gone takes its place, page and saved values along, so a new file of that name starts fresh. */
@@ -292,10 +398,11 @@ class WidgetEngine(
     }
 
     /** Widgets, pinned apps and folders on [page]. Wrappers compare by spec, so unchanged pages skip recomposition. */
-    fun itemsOn(page: Int): List<HomeItem> = specs.filter { it.page == page }.map(::WidgetItem) + shortcuts.onGrid().filter { it.page == page }
+    fun itemsOn(page: Int): List<HomeItem> =
+        specs.filter { it.page == page && isOnHome(it) }.map(::WidgetItem) + shortcuts.onGrid().filter { it.page == page } + appWidgets.items().filter { it.page == page }
 
     private val pageList by derivedStateOf {
-        (specs.map { it.page } + shortcuts.onGrid().map { it.page }).distinct().sorted().ifEmpty { listOf(1) }
+        (specs.filter(::isOnHome).map { it.page } + shortcuts.onGrid().map { it.page } + appWidgets.items().map { it.page }).distinct().sorted().ifEmpty { listOf(1) }
     }
 
     val pages: List<Int> get() = pageList
@@ -304,6 +411,8 @@ class WidgetEngine(
 
     /** A tap on the tile itself, rather than on a node with its own onTap. */
     fun tap(spec: WidgetSpec) {
+        // A tool's tile is its small view: a tap opens the whole tool.
+        if (isTool(spec)) return openTool(spec)
         val inst = instance(spec) ?: return
         spec.program?.onTap?.run(inst.root, emptyList())
     }
@@ -324,6 +433,7 @@ class WidgetEngine(
         scope.launch {
             withContext(Dispatchers.IO) {
                 dir.mkdirs()
+                toolsDir.mkdirs()
                 checkDir.mkdirs()
                 // Requests from before this start have been given up on: owl-send waits a few seconds at most.
                 inboxDir.deleteRecursively()
@@ -361,7 +471,7 @@ class WidgetEngine(
                     }
                 }.also { it.startWatching() }
             observer =
-                object : FileObserver(dir, CLOSE_WRITE or MOVED_TO or MOVED_FROM or DELETE or CREATE) {
+                object : FileObserver(listOf(dir, toolsDir), CLOSE_WRITE or MOVED_TO or MOVED_FROM or DELETE or CREATE) {
                     override fun onEvent(
                         event: Int,
                         path: String?,
@@ -379,7 +489,74 @@ class WidgetEngine(
         }
     }
 
-    private fun widgetFiles() = dir.listFiles { f -> !f.name.startsWith(".") && f.extension == "owl" }.orEmpty().sortedBy { it.name }
+    private fun widgetFiles(): List<File> {
+        fun owl(d: File) = d.listFiles { f -> !f.name.startsWith(".") && f.extension == "owl" }.orEmpty().toList()
+        val widgets = owl(dir)
+        // Everything is keyed by file name: a tool named like a widget waits until it's renamed.
+        val names = widgets.map { it.name }.toSet()
+        return (widgets + owl(toolsDir).filter { it.name !in names }).sortedBy { it.name }
+    }
+
+    fun isTool(spec: WidgetSpec) = spec.file.parentFile == toolsDir
+
+    /** Bumped when a tool goes on or off home, so whatever asked [isOnHome] (whether it runs) asks again. */
+    private var pins by mutableIntStateOf(0)
+
+    /** A tool put on home shows there as a tile too, on the page [layout] keeps for it; a tap opens it. */
+    fun isOnHome(spec: WidgetSpec) = !isTool(spec) || (pins >= 0 && layout.page(spec.file.name) != null)
+
+    /** Puts [spec]'s tool on home, on [page]; the grid finds it a cell. */
+    fun pinTool(
+        spec: WidgetSpec,
+        page: Int,
+    ) {
+        setPage(spec.file.name, page)
+        val i = specs.indexOf(spec)
+        if (i >= 0) specs[i] = spec.onPage(page)
+        pins++
+    }
+
+    /** Takes [spec]'s tool off home; it stays in the app list. */
+    fun unpinTool(spec: WidgetSpec) {
+        layout.remove(spec.file.name)
+        val i = specs.indexOf(spec)
+        // A new object, so pages that showed it recompose.
+        if (i >= 0) specs[i] = spec.onPage(spec.page)
+        pins++
+    }
+
+    /** Widgets with a screen { }: search lists them too, opening it, as tools open. */
+    val screens: List<WidgetSpec> get() = specs.filter { !isTool(it) && it.program?.screen != null }
+
+    /** The tools, by name, for the app list. */
+    val tools: List<WidgetSpec> get() = specs.filter { isTool(it) && it.program != null }.sortedBy { it.name.lowercase() }
+
+    /** Opens [spec]'s tool full screen; its sources run while it's open. */
+    fun openTool(spec: WidgetSpec) {
+        openScreen = spec.file.name
+    }
+
+    /** The tools the app ships, as asset paths, for the store to add: the defaults (MINIMAA's set), then the extras. */
+    val bundledTools: List<String> by lazy {
+        listOf("tools", "tools/extras").flatMap { d -> context.assets.list(d).orEmpty().filter { it.endsWith(".owl") }.map { "$d/$it" } }
+    }
+
+    /** Whether the shipped tool at [path] is installed. */
+    fun hasTool(path: String) = File(toolsDir, path.substringAfterLast('/')).exists()
+
+    /** Adds the shipped tool at [path]; with [page], on home there too. */
+    suspend fun addTool(
+        path: String,
+        page: Int? = null,
+    ) = withContext(Dispatchers.IO) {
+        val name = path.substringAfterLast('/')
+        page?.let { setPage(name, it) }
+        toolsDir.mkdirs()
+        File(toolsDir, name).writeText(bundledText(path))
+    }
+
+    /** One of the tools the app ships (installed from it), rather than one the user or an agent made. */
+    fun isShippedTool(spec: WidgetSpec) = isTool(spec) && bundledTools.any { it.substringAfterLast('/') == spec.file.name }
 
     private suspend fun reload(files: List<File>) {
         val old = specs.associateBy { it.file.name }
@@ -418,7 +595,7 @@ class WidgetEngine(
             inst.start(scope) { isLive(spec) }
         }
         // A screen whose widget went away, stopped compiling or lost its screen { } closes.
-        if (openScreen?.let { instances[it]?.program?.screen } == null) openScreen = null
+        if (openScreen?.let { name -> instances[name]?.takeIf { it.program.screen != null || specs.any { s -> s.file.name == name && isTool(s) } } } == null) openScreen = null
         // Stopped first: stopping saves persisted values, which forget() then deletes.
         previous.values.forEach { it.stop() }
         // A file deleted outside the launcher (an agent, rm) frees its spot, so it doesn't come back on top of
@@ -429,6 +606,25 @@ class WidgetEngine(
         checkDependencies(parsed)
         // Not at startup, when every file compiles: only what changed while the launcher runs, which is an agent at work.
         if (loaded) changed.forEach(::requestPreview)
+        // Cal's tile is a default of home on page 1 (Today), Notes' on page 2 (assistant and media), each once.
+        var pinned = false
+        for ((flag, file, page) in listOf(Triple(PINNED_CAL, "cal.owl", 1), Triple(PINNED_NOTES, "notes.owl", 2))) {
+            if (enginePrefs.getBoolean(flag, false)) continue
+            specs.firstOrNull { isTool(it) && it.file.name == file }?.let { tool ->
+                if (layout.page(tool.file.name) == null) {
+                    pinTool(tool, page)
+                    pinned = true
+                }
+                enginePrefs.edit().putBoolean(flag, true).apply()
+            }
+        }
+        // Sorted again: a tool pinned to page 2 still sits among page 1's specs, which would place it before page 2's own widgets.
+        if (pinned) specs.sortWith(compareBy({ it.page }, { it.order }, { it.file.name }))
+        // A tool that just appeared (an agent made it) goes on the page showing too, as a tile: made once, there twice.
+        if (loaded) {
+            val shipped = bundledTools.map { it.substringAfterLast('/') }.toSet()
+            for (spec in specs.filter { isTool(it) && it.file.name !in old && it.file.name !in shipped && layout.page(it.file.name) == null }) pinTool(spec, activePage)
+        }
         loaded = true
     }
 
@@ -466,6 +662,39 @@ class WidgetEngine(
     private var loaded = false
 
     private val previews = Previews(context)
+
+    /** Shipped widgets and tools drawn off screen once, for the store and the replace sheet to show before adding. */
+    private val shippedPreviews = HashMap<String, ImageBitmap?>()
+
+    /**
+     * What the shipped widget or tool at [path] looks like as a tile, from a short-lived instance of it: null when it
+     * can't be shown (a terminal, or it needs Linux that isn't there). Main thread; drawn once, then cached.
+     */
+    suspend fun shippedPreview(path: String): ImageBitmap? {
+        if (path in shippedPreviews) return shippedPreviews[path]
+        val name = path.substringAfterLast('/')
+        val program = runCatching { Compiler.compile(bundledText(path)) }.getOrNull()
+        if (program == null || program.terminal || (program.needsLinux && !linux)) return null.also { shippedPreviews[path] = null }
+        val cells = program.size?.let { (w, h) -> w.coerceIn(1, GRID_COLUMNS) to h.coerceAtLeast(1) } ?: (3 to 3)
+        val (w, h) = layout.tilePx(cells, context.resources.displayMetrics)
+        val dir = File(context.cacheDir, "shipped-previews").apply { mkdirs() }
+        val inst = WidgetInstance(program, services, {}, null, linux = { linux })
+        val spec = WidgetSpec(File(dir, name), program.name, 0, 0, program, null, program.size, program.minSize)
+        val out = File(dir, "$name.png")
+        val image =
+            try {
+                inst.start(scope) { true }
+                if (previews.render(spec, inst, cells, w, h, out) { withTimeoutOrNull(4_000) { snapshotFlow { inst.loaded() }.first { it } } }) {
+                    withContext(Dispatchers.IO) { BitmapFactory.decodeFile(out.path)?.asImageBitmap() }
+                } else {
+                    null
+                }
+            } finally {
+                inst.stop()
+            }
+        shippedPreviews[path] = image
+        return image
+    }
     private val previewQueue = Channel<String>(Channel.UNLIMITED)
     private val queued = HashSet<String>()
 
@@ -557,6 +786,8 @@ class WidgetEngine(
         if (!visible) return false
         // Its screen is open: it's on screen wherever the pages are.
         if (spec.file.name == openScreen) return true
+        if (!pagesShown) return spec.file.name == heroWidget
+        if (!isOnHome(spec)) return false
         val pages = pages
         val here = pages.indexOf(activePage)
         val there = pages.indexOf(spec.page)
@@ -723,14 +954,28 @@ class WidgetEngine(
         val assets = context.assets
         return buildList {
             add(asset("widgets/README.md", File(dir, "README.md"), Policy.Owned))
-            for (name in assets.list("widgets/examples").orEmpty()) add(asset("widgets/examples/$name", File(dir, "examples/$name"), Policy.Seeded))
-            for (name in assets.list("widgets").orEmpty().filter { it.endsWith(".owl") }) add(asset("widgets/$name", File(dir, name), Policy.Seeded))
+            val defaults = assets.list("widgets").orEmpty().filter { it.endsWith(".owl") }
+            for (name in assets.list("widgets/examples").orEmpty()) {
+                add(asset("widgets/examples/$name", File(dir, "examples/$name"), Policy.Seeded))
+                // On home, an untouched copy (or a default that became an example) gets the example's updates too.
+                if (name !in defaults && File(dir, name).exists()) {
+                    add(Managed(File(dir, name), Policy.Seeded, copyOf = File(dir, "examples/$name")) { assets.open("widgets/examples/$name").use { it.readBytes() } })
+                }
+            }
+            for (name in defaults) add(asset("widgets/$name", File(dir, name), Policy.Seeded))
+            // The default tools are there from the start, as MINIMAA's are; removed ones come back from the store.
+            for (name in assets.list("tools").orEmpty().filter { it.endsWith(".owl") }) add(asset("tools/$name", File(toolsDir, name), Policy.Seeded))
         }
     }
 
     /** Agents look for AGENTS.md / CLAUDE.md in the guest home; these point them at the widget docs. */
     fun guestManaged(): List<Managed> =
-        listOf("AGENTS.md", "CLAUDE.md").map { Managed.text(File(proot.home, it), Policy.Seeded) { AGENT_POINTER } } +
+        // Codex reads its standing instructions from ~/.codex, not the home folder.
+        listOf("AGENTS.md", "CLAUDE.md", ".codex/AGENTS.md").map { Managed.text(File(proot.home, it), Policy.Seeded) { AGENT_POINTER } } +
+            // Claude Code skills: loaded by themselves whenever a widget, a tool, a Linux app or something on the phone is asked for.
+            listOf("omalauncher-widgets", "omalauncher-apps", "omalauncher-android").map { skill ->
+                Managed(File(proot.home, ".claude/skills/$skill/SKILL.md"), Policy.Seeded) { context.assets.open("skills/$skill.md").use { it.readBytes() } }
+            } +
             listOf("owl-check", "owl-send").map { bin ->
                 Managed(File(proot.rootfs, "usr/local/bin/$bin"), Policy.Owned, executable = true) { context.assets.open("$bin.sh").use { it.readBytes() } }
             }
@@ -743,12 +988,21 @@ class WidgetEngine(
         /** The widgets dir, relative to the guest home. */
         const val GUEST_DIR = ".config/omalauncher/widgets"
 
+        /** Cal's tile was put on home once; removed, it stays off. */
+        private const val PINNED_CAL = "pinned_cal"
+
+        /** Notes' tile, the same way. */
+        private const val PINNED_NOTES = "pinned_notes"
+
         private const val AGENT_POINTER =
             "# omalauncher\n\nThis Arch system runs inside an Android launcher. Home-screen widgets are `.owl` files in " +
                 "~/$GUEST_DIR, written in a small declarative language documented in README.md there. " +
                 "Saved files show up on the phone within seconds. After saving, run `owl-check <file>`: it prints the errors " +
                 "and the path of a PNG of the tile, drawn with live data; look at it to check the layout. " +
-                "examples/ holds more widgets to learn from or move up to use. Scripts, cron jobs and hooks can set a running " +
+                "examples/ holds more widgets to learn from or move up to use. To make widgets (tiles that can also open full screen) follow " +
+                "~/.claude/skills/omalauncher-widgets/SKILL.md, and for apps (web apps the launcher shows as Android apps) ~/.claude/skills/omalauncher-apps/SKILL.md. To do " +
+                "things on the phone itself (open apps, read and use the screen), use the `android` command as " +
+                "~/.claude/skills/omalauncher-android/SKILL.md says. Scripts, cron jobs and hooks can set a running " +
                 "widget's state or refresh it with `owl-send <file> set <state> <value>` and `owl-send <file> refresh`.\n\n" +
                 "The launcher's look (theme, background, tile spacing and borders, corners, the system bars' colors, the " +
                 "terminals' font) is ~/${StyleStore.GUEST_DIR}/${StyleStore.FILE}; ${StyleStore.DEFAULTS} next to it lists every " +

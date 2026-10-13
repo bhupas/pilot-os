@@ -10,29 +10,49 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.omalauncher.Runtime
+import dev.omalauncher.linux.LinuxState
 import dev.omalauncher.linux.TerminalFont
 import dev.omalauncher.linux.shellQuote
 import dev.omalauncher.wayland.WindowRenderer
@@ -45,8 +65,8 @@ import dev.omalauncher.wayland.XdgToplevel
  * opening an activity for it.
  *
  * A tile is inert until tapped, so swipes still turn pages and open the
- * drawer; tapping it gives it the keyboard and its touches, until a tap
- * outside, Back, or leaving the page. Main thread only.
+ * drawer; tapping it opens it full screen ([FullScreenTerminal]) with the
+ * keyboard, until Back or leaving the page. Main thread only.
  */
 class TerminalTiles(
     private val runtime: Runtime,
@@ -58,23 +78,6 @@ class TerminalTiles(
     /** The home screen's soft-keyboard owner; set while the home screen is up. */
     var keyboard: KeyboardSink? = null
 
-    /** Where the extra-keys row sits, in window coordinates, while it shows; pressing it isn't leaving the tile. */
-    var extraKeys: Rect? = null
-
-    /** How far the home screen is lifted so the active tile clears the soft keyboard, in pixels. */
-    var lift = 0f
-        private set
-
-    /** How much of the active tile the keyboard still covers once its top reaches the status bar: the tile gives that up. */
-    var cut by mutableFloatStateOf(0f)
-        private set
-
-    /** The soft keyboard is closing on its own (Back) and the active tile lets go once it's gone; home shows its bar meanwhile. */
-    var keyboardLeaving by mutableStateOf(false)
-
-    /** The active terminal's whole tile, before the [cut], in window pixels as if the home screen weren't lifted. */
-    var tile: Rect? = null
-
     init {
         wm.claim = { window -> sessions.firstOrNull { it.appId == window.appId }?.attach(window) != null }
         wm.release = { window -> sessions.firstOrNull { it.window === window }?.detach() }
@@ -83,7 +86,7 @@ class TerminalTiles(
     /** Whether [appId] is a tile's terminal at a size of the widget's own, which foot.ini's doesn't change. */
     fun hasOwnFont(appId: String) = sessions.any { it.appId == appId && it.fontSize != null }
 
-    /** The tile that has the keyboard, if any. */
+    /** The tile whose terminal is open full screen, with the keyboard, if any. */
     val active: EmbeddedTerminal?
         get() {
             val focused = wm.focused ?: return null
@@ -99,55 +102,16 @@ class TerminalTiles(
         sessions -= term
     }
 
+    /** Opens [term] full screen, with the keyboard. */
     fun activate(term: EmbeddedTerminal) {
         val window = term.window ?: return
-        tile = null
         wm.focus(window)
         keyboard?.show()
     }
 
     fun deactivate() {
         if (active != null) wm.focus(null)
-        tile = null
         keyboard?.hide()
-    }
-
-    /** A press at window point [p]: outside the active tile, it gives the home screen its touches back. */
-    fun pressAt(p: Offset) {
-        val term = active ?: return
-        if (extraKeys?.contains(p) == true) return
-        if (!term.bounds.translate(0f, -lift).contains(p)) deactivate()
-    }
-
-    /**
-     * The lift that keeps the active tile's bottom above a soft keyboard of
-     * [imeHeight] in a window [windowHeight] tall, but its top below [top] (the
-     * status bar); read while drawing, so it follows the keyboard's animation
-     * without recomposing. A tile too tall for both gives up the rest at its
-     * bottom ([cut]), kept from the keyboard's [imeTarget] so foot resizes once, not on
-     * every frame of the animation, and never below [minHeight].
-     */
-    fun liftFor(
-        imeHeight: Int,
-        imeTarget: Int,
-        windowHeight: Int,
-        margin: Float,
-        top: Float,
-        minHeight: Float,
-    ): Float {
-        val term = active
-        if (term == null) {
-            lift = 0f
-            cut = 0f
-            return lift
-        }
-        // Its whole tile, so its frame clears the keys too; measured before the cut, which would otherwise feed back into it.
-        val bounds = tile ?: term.bounds
-        fun overlap(ime: Int) = if (ime == 0) 0f else (bounds.bottom + margin - (windowHeight - ime)).coerceAtLeast(0f)
-        val room = (bounds.top - top).coerceAtLeast(0f)
-        lift = minOf(overlap(imeHeight), room)
-        cut = (overlap(imeTarget) - room).coerceIn(0f, (bounds.height - minHeight).coerceAtLeast(0f))
-        return lift
     }
 
     internal fun launch(
@@ -156,7 +120,8 @@ class TerminalTiles(
     ) {
         val font = term.fontSize?.let { " -o " + shellQuote("main.font=${runtime.terminalFont.family}:size=${TerminalFont.format(it)}") }.orEmpty()
         val command = term.command?.let { " -e bash -c " + shellQuote(it) }.orEmpty()
-        runtime.launch("foot --app-id=${term.appId}$font$command", onExit)
+        // On the widgets' card color, not the theme's terminal background, so it sits among them as one of them.
+        runtime.launch("foot --app-id=${term.appId}$font -o colors-dark.background=${tileBackground()}$command", onExit)
     }
 
     internal fun close(window: XdgToplevel) = wm.close(window)
@@ -167,6 +132,9 @@ class TerminalTiles(
     companion object {
         /** Tiles' foot app_ids, numbered on. */
         const val APP_ID_PREFIX = "omarchy.tile-"
+
+        /** The background tiles' terminals have, as foot writes it: the widgets' card color. */
+        fun tileBackground() = "%06x".format(Palette.surface.toArgb() and 0xFFFFFF)
     }
 }
 
@@ -187,9 +155,6 @@ class EmbeddedTerminal internal constructor(
         private set
 
     private var closed = false
-
-    /** Where the tile is, in window pixels, as if the home screen weren't lifted. */
-    internal var bounds = Rect.Zero
 
     fun start() {
         if (running || closed) return
@@ -219,19 +184,20 @@ class EmbeddedTerminal internal constructor(
     }
 }
 
-/** The tile's content: the terminal's pixels, and its input once it's tapped, if it's [interactive]. */
+/** The tile's content: the terminal's pixels; a tap opens it full screen, if it's [interactive]. */
 @Composable
 fun TerminalView(
     term: EmbeddedTerminal,
     modifier: Modifier,
     interactive: Boolean = true,
+    /** A long press on the terminal, where its home has no grid to take it (see [HomeTerminal]). */
+    onLongPress: (() -> Unit)? = null,
 ) {
     val tiles = term.tiles
     val window = term.window
-    val active = tiles.active === term
     LaunchedEffect(term) { term.start() }
-    val background = Palette.background.toArgb()
-    Box(modifier.onGloballyPositioned { term.bounds = it.boundsInWindow().translate(0f, tiles.lift) }) {
+    val background = Palette.surface.toArgb()
+    Box(modifier) {
         AndroidView(
             factory = { EmbeddedWindowView(it, tiles) },
             update = {
@@ -251,22 +217,62 @@ fun TerminalView(
                 ) {
                     BasicText(if (term.running) "starting…" else "exited · tap to restart", style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
                 }
-            active -> {
-                // Over the TextureView, which Compose's pointer input doesn't reach.
-                Box(Modifier.fillMaxSize().linuxWindowInput(tiles.windowManager, window))
-                Box(
-                    Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(6.dp)
-                        .size(32.dp)
-                        .background(Palette.overlay, CircleShape)
-                        .clickable { tiles.keyboard?.toggle() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    BasicText("⌨", style = Mono.copy(color = Palette.foreground))
-                }
+            interactive && tiles.active !== term ->
+                Box(Modifier.fillMaxSize().pointerInput(term, onLongPress) { detectTapGestures(onLongPress = onLongPress?.let { hold -> { hold() } }) { tiles.activate(term) } })
+        }
+    }
+}
+
+/** Owns the soft keyboard for home's terminals, which type full screen (see [FullScreenTerminal]); one per home. */
+@Composable
+internal fun TerminalKeyboard(runtime: Runtime) {
+    val terminals = runtime.terminals
+    AndroidView(
+        factory = { KeyboardSink(it, runtime.keyboard).also { sink -> terminals.keyboard = sink } },
+        onRelease = { if (terminals.keyboard === it) terminals.keyboard = null },
+        modifier = Modifier.size(1.dp),
+    )
+}
+
+/** What home's terminals run: fastfetch, so it's plain this is Linux, then a shell. */
+internal const val HOME_TERMINAL = "fastfetch -c /usr/local/share/omalauncher/fastfetch.jsonc; exec bash"
+
+/**
+ * The live terminal on the minimal and search homes, as the pages home has its terminal tile: fastfetch, then a shell,
+ * a tap away from typing full screen. Before Linux, what a Linux tile shows instead. A long press offers to move it
+ * (high on the screen or low, above the glance card) or show something else in its place: HomeHero's [actions].
+ */
+@Composable
+internal fun HomeTerminal(
+    runtime: Runtime,
+    onSetUp: () -> Unit,
+    modifier: Modifier = Modifier,
+    actions: @Composable (done: () -> Unit) -> Unit,
+) {
+    val linux by runtime.bootstrap.state.collectAsState()
+    val haptics = LocalHapticFeedback.current
+    var selected by remember { mutableStateOf(false) }
+    val hold = {
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        selected = true
+    }
+    BackHandler(enabled = selected) { selected = false }
+    val shape = LauncherStyle.shape(28.dp)
+    Box(modifier.fillMaxWidth().then(if (selected) Modifier.border(2.dp, Palette.accent, shape) else Modifier).clip(shape).background(Palette.surface)) {
+        if (linux == LinuxState.Installed) {
+            val term = remember { runtime.terminals.create(HOME_TERMINAL, null) }
+            DisposableEffect(term) { onDispose { term.close() } }
+            TerminalView(term, Modifier.fillMaxSize(), onLongPress = hold)
+            TerminalKeyboard(runtime)
+        } else {
+            Box(Modifier.fillMaxSize().combinedClickable(interactionSource = null, indication = null, onLongClick = hold, onClick = onSetUp)) {
+                LinuxPlaceholder("terminal", installing = linux is LinuxState.Installing, onSetUp)
             }
-            interactive -> Box(Modifier.fillMaxSize().pointerInput(term) { detectTapGestures { tiles.activate(term) } })
+        }
+        if (selected) {
+            Popup(popupPositionProvider = EditBarPosition, onDismissRequest = { selected = false }, properties = PopupProperties(focusable = true)) {
+                EditBar { actions { selected = false } }
+            }
         }
     }
 }
@@ -310,7 +316,7 @@ private class EmbeddedWindowView(
         if (renderer != null || !isAttachedToWindow) return
         val r = WindowRenderer(tiles.server, w).also { it.background = background }
         renderer = r
-        showing.getOrPut(w) { ArrayList() } += r
+        showing.getOrPut(w) { ArrayList() } += this
         w.renderer = r
         surface?.let { attachSurface(it) }
     }
@@ -318,18 +324,26 @@ private class EmbeddedWindowView(
     private fun unbind() {
         val r = renderer ?: return
         window?.let { w ->
-            val others = showing[w]?.apply { remove(r) }
+            val others = showing[w]?.apply { remove(this@EmbeddedWindowView) }
             if (others.isNullOrEmpty()) showing -= w
-            // A tile carried while arranging is drawn twice; the copy that stays takes over the frames.
-            if (w.renderer === r) w.renderer = others?.lastOrNull()?.also { it.requestFrame() }
+            // Drawn twice (a tile carried while arranging, or full screen over its tile): the view that stays takes
+            // the frames back, at its own size.
+            if (w.renderer === r) others?.lastOrNull()?.takeBack(w)
         }
         r.release()
         renderer = null
     }
 
+    private fun takeBack(w: XdgToplevel) {
+        val r = renderer ?: return
+        w.renderer = r
+        if (surface != null) tiles.windowManager.applyAppLayout(w, surfaceWidth, surfaceHeight)
+        r.requestFrame()
+    }
+
     companion object {
         /** Views drawing each window, oldest first. */
-        private val showing = HashMap<XdgToplevel, ArrayList<WindowRenderer>>()
+        private val showing = HashMap<XdgToplevel, ArrayList<EmbeddedWindowView>>()
     }
 
     private fun attachSurface(s: Surface) {
@@ -375,4 +389,50 @@ private class EmbeddedWindowView(
     }
 
     override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+}
+
+/**
+ * The tapped tile's terminal full screen: the same window and shell, drawn here at the screen's size above the
+ * keyboard and the keys a phone keyboard lacks. Back or the arrow puts it back in its tile.
+ */
+@Composable
+fun FullScreenTerminal(
+    term: EmbeddedTerminal,
+    title: String,
+    bridge: KeyboardBridge,
+) {
+    val tiles = term.tiles
+    val window = term.window
+    val background = Palette.surface.toArgb()
+    // Back puts it back in its tile, whichever home it's on.
+    BackHandler { tiles.deactivate() }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Palette.background)
+            // Touches stay here, off the home screen behind.
+            .pointerInput(Unit) { detectTapGestures { } }
+            .systemBarsPadding()
+            .imePadding(),
+    ) {
+        Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(Icons.Back, "back to the tile") { tiles.deactivate() }
+            BasicText(title, Modifier.weight(1f).padding(horizontal = 8.dp), style = Mono.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            IconButton(Icons.Keyboard, "show or hide the keyboard") { tiles.keyboard?.toggle() }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            AndroidView(
+                factory = { EmbeddedWindowView(it, tiles) },
+                update = {
+                    it.background = background
+                    it.window = window
+                },
+                onRelease = { it.window = null },
+                modifier = Modifier.fillMaxSize(),
+            )
+            // Over the TextureView, which Compose's pointer input doesn't reach.
+            if (window != null) Box(Modifier.fillMaxSize().linuxWindowInput(tiles.windowManager, window))
+        }
+        if (extraKeysWanted()) ExtraKeys(bridge)
+    }
 }

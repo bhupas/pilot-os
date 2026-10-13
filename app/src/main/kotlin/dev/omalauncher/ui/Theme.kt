@@ -6,16 +6,20 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -34,7 +38,26 @@ fun hexColor(hex: String?): Color? {
     }
 }
 
-/** A theme's colors, parsed once when it's applied rather than on every read. */
+/**
+ * Google's interface font, Google Sans Flex (SIL OFL 1.1), as Google's own apps use it (docs/DESIGN.md). One variable
+ * font file; each weight is an instance of it.
+ */
+@OptIn(ExperimentalTextApi::class)
+val GoogleSans =
+    FontFamily(
+        listOf(300, 400, 500, 600, 700, 800).map { w ->
+            Font(R.font.google_sans_flex, FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(w)))
+        },
+    )
+
+/** GNOME's monospace font, Adwaita Mono (Iosevka made to match Inter, SIL OFL 1.1): terminal output and widgets. */
+val AdwaitaMono = FontFamily(Font(R.font.adwaita_mono, FontWeight.Normal))
+
+/**
+ * A theme's colors, parsed once when it's applied rather than on every read. The launcher
+ * looks like a GNOME app (libadwaita): Adwaita's window, card and text colors, light or dark
+ * as the theme is, around the theme's accent. The theme's own colors stay in [named].
+ */
 @Immutable
 class ThemePalette(
     colors: Map<String, String>,
@@ -42,22 +65,48 @@ class ThemePalette(
     /** Every color from the theme's colors.toml by name (accent, red, yellow, ...). */
     val named: Map<String, Color> = colors.mapNotNull { (k, v) -> hexColor(v)?.let { k to it } }.toMap()
 
-    private fun color(
-        key: String,
-        fallback: Long,
-    ) = named[key] ?: Color(fallback)
-
     val isLight = colors["mode"] == "light"
-    val background = color("background", 0xFF1A1B26)
-    val surface = color("lighter_background", 0xFF24283B)
+
+    // Neutral greys, nearly black, as minimal launchers draw themselves; laid out as libadwaita's window, cards and popovers.
+
+    /** The window. */
+    val background = if (isLight) Color(0xFFF5F5F5) else Color(0xFF101010)
+
+    /** Cards, fields, buttons and lists on the window, opaque. */
+    val surface = if (isLight) Color(0xFFFFFFFF) else Color(0xFF1A1A1A)
+
+    /** Menus and dialogs, which float above everything. */
+    val popover = if (isLight) Color(0xFFFFFFFF) else Color(0xFF1F1F1F)
     val overlay = background.copy(alpha = 0.9f)
-    val foreground = color("foreground", 0xFFC0CAF5)
-    val muted = color("dark_foreground", 0xFF565F89)
-    val accent = color("accent", 0xFF7AA2F7)
-    val border = color("muted", 0xFF414868)
-    val red = color("red", 0xFFF7768E)
-    val green = color("green", 0xFF9ECE6A)
-    val mono = TextStyle(fontFamily = FontFamily.Monospace, fontSize = TextSize.Body, color = foreground)
+    val foreground = if (isLight) Color(0xFF1A1A1A) else Color(0xFFF2F2F2)
+
+    /** Secondary text, as GNOME's dim labels: the foreground at 55%. */
+    val muted = foreground.copy(alpha = 0.55f)
+
+    /** GNOME's accent color is the theme's. */
+    val accent = named["accent"] ?: Color(0xFF3584E4)
+
+    /** Text and icons on an [accent] fill. */
+    val onAccent = if (accent.luminance() > 0.5f) Color(0xCC000006) else Color.White
+
+    /**
+     * The main action's fill (a PrimaryButton): the accent, or the foreground when the accent is a grey, as
+     * monochrome themes' are (Vantablack's), where a grey pill would read as disabled. Text on it is [background].
+     */
+    val primary = if (maxOf(accent.red, accent.green, accent.blue) - minOf(accent.red, accent.green, accent.blue) < 0.08f) foreground else accent
+
+    /** Separators and the hairline edges of cards. */
+    val border = if (isLight) Color(0xFFE2E2E2) else Color(0xFF2A2A2A)
+
+    /** Destructive actions and errors. */
+    val red = if (isLight) Color(0xFFE01B24) else Color(0xFFFF7B63)
+    val green = if (isLight) Color(0xFF26A269) else Color(0xFF2EC27E)
+
+    /** The interface's text: Adwaita Sans. */
+    val sans = TextStyle(fontFamily = GoogleSans, fontSize = TextSize.Body, color = foreground)
+
+    /** Terminal output, code and widgets: Adwaita Mono. */
+    val mono = TextStyle(fontFamily = AdwaitaMono, fontSize = TextSize.Body, color = foreground)
 }
 
 /**
@@ -79,13 +128,25 @@ object Palette {
 
     fun named(name: String): Color? = current.named[name]
 
+    /** Text drawn straight on Android's wallpaper (with no theme), as dark or light as the wallpaper asks; null with a theme. */
+    var onWallpaper by mutableStateOf<Color?>(null)
+
+    /** Home's clock and week, on the wallpaper: the theme's foreground, whose wallpapers it suits, or [onWallpaper]. */
+    val wallpaperText get() = onWallpaper ?: foreground
+
     val isLight get() = current.isLight
     val background get() = current.background
     val surface get() = current.surface
+    val popover get() = current.popover
     val overlay get() = current.overlay
     val foreground get() = current.foreground
     val muted get() = current.muted
     val accent get() = current.accent
+    val onAccent get() = current.onAccent
+    val primary get() = current.primary
+
+    /** The accent tinted into the surface: selected or highlighted things and secondary buttons (docs/DESIGN.md). */
+    val tonal get() = androidx.compose.ui.graphics.lerp(current.surface, current.accent, 0.22f)
     val border get() = current.border
     val red get() = current.red
     val green get() = current.green
@@ -95,20 +156,18 @@ object Palette {
 }
 
 /**
- * How the launcher draws itself, independent of the theme's colors: the
- * current [Style], which StyleStore sets, read where it's drawn.
+ * How the launcher draws itself, independent of the theme's colors, read where it's drawn: the current
+ * [Style] from style.toml, which StyleStore sets, then what ThemeStore keeps in preferences (home, the app
+ * list, gestures).
  */
 object LauncherStyle {
     var style by mutableStateOf(Style())
 
-    /** App icons as silhouettes in the accent color (Omarchy) rather than their own colors. */
+    /** App icons as silhouettes in the accent color rather than their own colors. */
     val monochromeIcons get() = style[Style.MONOCHROME_ICONS]
 
     /** Home screen apps as bare icons on the wallpaper instead of framed tiles. */
     val bareAppIcons get() = !style[Style.APP_TILES]
-
-    /** The strip of recently used apps above the bar on home. */
-    val recentApps get() = style[Style.RECENT_APPS]
 
     /** The outline of tiles, the prompt bar and the rails. */
     val tileBorder: Color get() = color(style[Style.TILE_BORDER], Palette.border)
@@ -116,7 +175,7 @@ object LauncherStyle {
     /** The outline of the tile in use or being arranged. */
     val focusBorder: Color get() = color(style[Style.TILE_BORDER_FOCUSED], Palette.accent)
 
-    /** How thick tiles' outlines are; 0 for none. */
+    /** How thick tiles' outlines are; 0 for none. [frame] draws any but the accent's as a hairline at most. */
     val borderWidth: Dp get() = style[Style.TILE_BORDER_WIDTH].toFloat().dp
 
     /** How thick full-screen panels' outlines are; 0 for none. */
@@ -125,11 +184,11 @@ object LauncherStyle {
     /** How thick the focused tile's outline is: never so thin it can't be told apart. */
     val focusWidth: Dp get() = maxOf(borderWidth, 2.dp)
 
-    /** What frames multiply their corner radius by; 0 is square. */
-    val cornerScale get() = style[Style.CORNER_SCALE].toFloat()
-
-    /** The shape frames use: square, or [radius] scaled by the corner style. */
-    fun shape(radius: Dp = 16.dp): Shape = cornerScale.let { if (it == 0f) RectangleShape else RoundedCornerShape(radius * it) }
+    /**
+     * What widgets multiply their corner radius by (owl's `corners`): 1, as the launcher's frames are always
+     * round (docs/DESIGN.md).
+     */
+    const val cornerScale = 1f
 
     /** [bar]'s band on home, or null without one. */
     fun barFill(bar: Style.Bar): Color? {
@@ -158,36 +217,219 @@ object LauncherStyle {
             spec.startsWith("#") -> hexColor(spec) ?: theme
             else -> Palette.named(spec) ?: theme
         }
+
+    /** What home shows above the bar. */
+    var home by mutableStateOf(HomeLayout.Pages)
+
+    /** The app list as names, with an A–Z index, instead of icons. */
+    var textAppList by mutableStateOf(true)
+
+    /** How many home pages there are; 0 grows them as tiles need room. */
+    var pageCount by mutableIntStateOf(0)
+
+    /** How much of home shows through the open app list, and how blurred the wallpaper is behind it. */
+    var drawerTransparency by mutableStateOf(Transparency.None)
+    var drawerBlur by mutableStateOf(Blur.Strong)
+
+    /** Whether home shows the large clock, the date and this week above the pages. */
+    var homeClock by mutableStateOf(true)
+
+    /** How the large clock draws the time. */
+    var clockStyle by mutableStateOf(ClockStyle.of(null))
+
+    /** How much darker home draws the wallpaper, in percent, so what's on it reads better. */
+    var wallpaperDim by mutableIntStateOf(0)
+
+    /** Android's status bar over home; hidden, a swipe down from the top edge brings it back for a moment. */
+    var statusBar by mutableStateOf(true)
+
+    /** Searcho's card above the bar: the date, battery, music and quick toggles, swiped through. */
+    var glanceCard by mutableStateOf(true)
+
+    /**
+     * What the minimal and search homes show (HomeHero): [HERO_TERMINAL], [HERO_CLOCK] or a widget's file name; and
+     * whether it sits low, above the glance card, rather than high.
+     */
+    var hero by mutableStateOf(HERO_TERMINAL)
+    var heroLow by mutableStateOf(false)
+
+    /** Every glance card page, in the order settings put them; [glanceHidden] are off. */
+    var glanceOrder by mutableStateOf(GlancePage.entries.toList())
+    var glanceHidden by mutableStateOf(emptySet<GlancePage>())
+
+    /** The glance card's pages that show, in order. */
+    val glancePages get() = glanceOrder - glanceHidden
+
+    /** How many tools the row atop the app list holds while [toolRow] isn't set (settings before it); 0 hides it. */
+    var toolsShown by mutableIntStateOf(4)
+
+    /** The tools in the row atop the app list, by file name, in order (settings › app list); empty hides it, null takes the first [toolsShown]. */
+    var toolRow by mutableStateOf<List<String>?>(null)
+
+    /** Where the bar sends what's typed: a search engine, in the default browser (Google unless picked); null for the agent. */
+    var searchEngine by mutableStateOf<SearchEngine?>(SearchEngine.Google)
+
+    /** The app list opens the app by itself once what's typed matches only that one. */
+    var openSingleMatch by mutableStateOf(false)
+
+    /** What a swipe down and a double tap on empty home do. */
+    var swipeDown by mutableStateOf(Gesture.Notifications)
+
+    /**
+     * What a swipe up opens: the app list to browse, the keyboard down so more apps show ([Gesture.Apps]), or search
+     * with the keyboard up to type ([Gesture.Search]). A tap on the bar always types.
+     */
+    var swipeUp by mutableStateOf(Gesture.Apps)
+    var doubleTap by mutableStateOf(Gesture.None)
+    var longPress by mutableStateOf(Gesture.Menu)
+
+    /** The shape frames use: GNOME rounds everything, [radius] at the corners. */
+    fun shape(radius: Dp = 12.dp): Shape = RoundedCornerShape(radius)
 }
 
-/** The Style menu's corner presets, from Omarchy's sharp edges to stock Android's round shapes; [scale] multiplies each frame's radius. */
-enum class Corners(
-    /** What launchers before style.toml saved. */
+/** What the home screen shows above the bar. */
+enum class HomeLayout(
+    /** Saved in preferences: never rename. */
     val id: String,
     val label: String,
-    val scale: Float,
 ) {
-    Edge("edge", "edge", 0f),
-    Soft("soft", "soft", 0.5f),
-    Round("round", "round", 1f),
+    /** The clock over pages full of widgets and pinned apps: the home for making and using widgets. */
+    Pages("pages", "pages"),
+
+    /** The clock, what's playing and the apps opened most, by name; no widgets. */
+    Minimal("minimal", "minimal"),
+
+    /** Nothing but the bar: every app, contact and answer is a few letters away. */
+    Bar("bar", "search"),
     ;
 
     companion object {
-        /** Also takes the enum names ("Round") launchers before versioning saved. */
-        fun of(id: String?) = entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: Edge
+        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: Pages
     }
 }
 
-/** A framed surface in the user's corner style: clipped, filled, then outlined with one shape. */
+/** How much of home shows through the open app list. */
+enum class Transparency(
+    /** Saved in preferences: never rename. */
+    val id: String,
+    val label: String,
+    val alpha: Float,
+) {
+    None("none", "off", 1f),
+    Low("low", "low", 0.82f),
+    Medium("medium", "medium", 0.66f),
+    High("high", "high", 0.5f),
+    ;
+
+    companion object {
+        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: None
+    }
+}
+
+/** How blurred the wallpaper is behind the open app list. */
+enum class Blur(
+    /** Saved in preferences: never rename. */
+    val id: String,
+    val label: String,
+    val radius: Dp,
+) {
+    Off("off", "off", 0.dp),
+    Light("light", "light", 20.dp),
+    Medium("medium", "medium", 40.dp),
+    Strong("strong", "strong", 72.dp),
+    ;
+
+    companion object {
+        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: Strong
+    }
+}
+
+/** A web search engine the bar can search with, in the default browser. */
+enum class SearchEngine(
+    /** Saved in preferences: never rename. */
+    val id: String,
+    val label: String,
+    val url: String,
+) {
+    Google("google", "Google", "https://www.google.com/search?q="),
+    DuckDuckGo("duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q="),
+    Brave("brave", "Brave Search", "https://search.brave.com/search?q="),
+    Bing("bing", "Bing", "https://www.bing.com/search?q="),
+    Startpage("startpage", "Startpage", "https://www.startpage.com/do/search?q="),
+    Perplexity("perplexity", "Perplexity", "https://www.perplexity.ai/search?q="),
+    ;
+
+    companion object {
+        /** Saved as the engine's id, or [AGENT] for the agent. */
+        const val AGENT = "agent"
+
+        fun of(id: String?) = entries.firstOrNull { it.id == id }
+    }
+}
+
+/** How home's large clock draws the time. */
+enum class ClockStyle(
+    /** Saved in preferences: never rename. */
+    val id: String,
+    val label: String,
+) {
+    Light("light", "light"),
+    Bold("bold", "bold"),
+    Stacked("stacked", "stacked"),
+    Analog("analog", "analog"),
+
+    /** The hours and the minutes on two pills of round, heavy numerals, the hours' in the accent, the date on a chip under them. */
+    Pills("pills", "pills"),
+
+    /** The hours over the minutes in round, heavy numerals, the hours on an accent shape. */
+    Rounded("rounded", "rounded"),
+    ;
+
+    companion object {
+        /** Pills unless one was picked, so a pick (Light included) stays. */
+        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: Pills
+    }
+}
+
+/** What a gesture on empty home space does. */
+enum class Gesture(
+    /** Saved in preferences: never rename. */
+    val id: String,
+    val label: String,
+) {
+    None("none", "nothing"),
+    Notifications("notifications", "notifications"),
+    Lock("lock", "lock screen"),
+    Search("search", "search"),
+    Apps("apps", "app list"),
+    Settings("settings", "launcher settings"),
+
+    /** A menu as stock launchers have on a long press: wallpaper and style, widgets, settings. */
+    Menu("menu", "home menu"),
+    ;
+
+    companion object {
+        fun of(
+            id: String?,
+            default: Gesture,
+        ) = entries.firstOrNull { it.id == id } ?: default
+    }
+}
+
+/**
+ * A card, field or panel in GNOME's style: clipped and filled in [radius]. Only the accent draws a
+ * full outline (focus, selection); any other [color] is a hairline edge, as libadwaita's cards have.
+ */
 fun Modifier.frame(
     width: Dp,
     color: Color,
     fill: Color = Color.Transparent,
-    radius: Dp = 16.dp,
+    radius: Dp = 12.dp,
 ): Modifier {
     val shape = LauncherStyle.shape(radius)
+    val stroke = if (color == Palette.accent) width else minOf(width, 1.dp)
     // 0.dp is Compose's hairline, which border() still draws.
-    return clip(shape).background(fill, shape).then(if (width > 0.dp) Modifier.border(width, color, shape) else Modifier)
+    return clip(shape).background(fill, shape).then(if (stroke > 0.dp) Modifier.border(stroke, color, shape) else Modifier)
 }
 
 /**
@@ -214,8 +456,14 @@ fun Modifier.tile(focused: Boolean = false): Modifier =
         Palette.glass,
     )
 
-/** The launcher's text style in the theme's foreground color. */
-val Mono get() = Palette.current.mono
+/**
+ * The launcher's text style in the theme's foreground color: Adwaita Sans, as GNOME apps write.
+ * (Named from before the launcher was GNOME's; [Code] is the monospace one.)
+ */
+val Mono get() = Palette.current.sans
+
+/** Monospace text, for terminal output, commands and package names: Adwaita Mono. */
+val Code get() = Palette.current.mono
 
 /**
  * The launcher's text sizes. Nothing is smaller than [Small], which is still
@@ -237,6 +485,10 @@ object TextSize {
     /** Screen and dialog titles. */
     val Title = 18.sp
 }
+
+
+/** Sentence case, for every title, button and label (docs/DESIGN.md): only the first letter, if it's lower case. */
+fun sentenceCase(text: String): String = if (text.firstOrNull()?.isLowerCase() == true) text.replaceFirstChar { it.uppercase() } else text
 
 /**
  * The few Nerd Font glyphs omarchy uses that Android lacks: weather (U+E300–E3E3, see
@@ -277,3 +529,7 @@ fun applySystemBars(
         }
     activity.enableEdgeToEdge(style, style)
 }
+
+/** The minimal and search homes' terminal and clock, as [LauncherStyle.hero] names them; widgets go by file name. */
+const val HERO_TERMINAL = "terminal"
+const val HERO_CLOCK = "clock"

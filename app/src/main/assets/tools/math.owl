@@ -1,0 +1,77 @@
+widget "math" {
+  meta { owl: 8; icon: "math"; description: "A calculator with a keypad and a tape of what you worked out. Quick sums also work right in the search bar."; version: "2.0"; license: "MIT"; category: "productivity" }
+
+  // A keypad calculator: the display, the number before the operator, and the operator.
+  state shown = "0"
+  state acc = null
+  state op = ""
+  state fresh = true             // the next digit starts a new number
+  state tape = [] persist        // what was worked out, newest first
+
+  let value = num(shown, 0)
+  let result = acc == null || op == "" ? value : op == "+" ? acc + value : op == "−" ? acc - value : op == "×" ? acc * value : value == 0 ? 0 : acc / value
+  let out = str(round(result, 10))
+
+  // Each key: [label, kind]. Digits type, operators take the number so far, the rest edit.
+  let keys = [
+    ["C", "clear"], ["±", "sign"], ["⌫", "back"], ["÷", "op"],
+    ["7", "digit"], ["8", "digit"], ["9", "digit"], ["×", "op"],
+    ["4", "digit"], ["5", "digit"], ["6", "digit"], ["−", "op"],
+    ["1", "digit"], ["2", "digit"], ["3", "digit"], ["+", "op"],
+    ["0", "digit"], [".", "dot"], ["%", "percent"], ["=", "equals"]
+  ]
+
+  // On home, a glance: the last thing worked out. A tap opens the keypad.
+  Column {
+    gap: 4
+    fill: true
+    justify: end
+    Text { text: "MATH"; style: label; color: muted }
+    Spacer { weight: 1 }
+    Text { text: len(tape) > 0 ? sub(tape[0], 0, len(tape[0]) - len(last(split(tape[0], "= "))) - 2) : "tap to calculate"; style: small; color: muted; align: end; fill: width; maxLines: 1 }
+    Text { text: len(tape) > 0 ? last(split(tape[0], "= ")) : "0"; style: huge; font: sans; align: end; fill: width; maxLines: 1 }
+  }
+
+  // The whole tool: what opens from the app list, or from a tap on its tile.
+  screen {
+    title: "math"
+    Column {
+      gap: 12
+      fill: true
+      padding: [0, 4, 0, 24]
+      Column {
+        gap: 6
+        weight: 1
+        scroll: true
+        justify: end
+        for t in tape.take(8).reverse() { Text { text: t; style: muted; align: end; fill: width; onTap: { shown = last(split(t, "= ")); fresh = true } } }
+      }
+      Text { text: op == "" || fresh ? "" : "${round(acc, 10)} ${op}"; style: muted; align: end; fill: width }
+      Text { text: shown; fontSize: 56; align: end; fill: width; font: sans }
+      Grid {
+        columns: 4
+        gap: 12
+        for k in keys {
+          Box {
+            height: 68; radius: 34; align: center
+            background: k[1] == "op" ? accent : k[1] == "equals" ? foreground : surface
+            onTap: {
+              tape = k[1] == "equals" && !fresh && op != "" ? (["${round(acc, 10)} ${op} ${shown} = ${out}"] + tape).take(50) : k[1] == "clear" && shown == "0" ? [] : tape
+              shown = k[1] == "digit" ? (fresh || shown == "0" ? k[0] : shown + k[0])
+                : k[1] == "dot" ? (fresh ? "0." : contains(shown, ".") ? shown : shown + ".")
+                : k[1] == "clear" ? "0"
+                : k[1] == "sign" ? (startsWith(shown, "-") ? sub(shown, 1, len(shown)) : shown == "0" ? "0" : "-" + shown)
+                : k[1] == "back" ? (fresh || len(shown) <= 1 ? "0" : sub(shown, 0, len(shown) - 1))
+                : k[1] == "percent" ? str(round(value / 100, 10))
+                : fresh ? shown : out
+              acc = k[1] == "op" ? num(shown, 0) : k[1] == "equals" || k[1] == "clear" ? null : acc
+              op = k[1] == "op" ? k[0] : k[1] == "equals" || k[1] == "clear" ? "" : op
+              fresh = k[1] == "op" || k[1] == "equals" || k[1] == "clear"
+            }
+            Text { text: k[0]; fontSize: 26; font: sans; align: center; color: k[1] == "op" || k[1] == "equals" ? background : k[1] == "clear" ? red : foreground }
+          }
+        }
+      }
+    }
+  }
+}

@@ -15,20 +15,40 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
+import android.content.Context
+import dev.omalauncher.GestureService
 
 /** App panel position (above the bar): 0 = closed, 1 = open. Follows the finger while dragging. */
 class LauncherState {
     val drawer = Animatable(0f)
     var styleOpen by mutableStateOf(false)
-
-    /** The community themes, from the home menu's theme strip or over the style screen. */
-    var themeBrowserOpen by mutableStateOf(false)
     var agentsOpen by mutableStateOf(false)
     var storeOpen by mutableStateOf(false)
+
+
+    /** Asking what a new widget or tool should do, before an agent makes it. */
+    var describing by mutableStateOf(false)
+
+    /** Asking what a new Linux app should do, before an agent builds it. */
+    var describingApp by mutableStateOf(false)
     var settingsOpen by mutableStateOf(false)
+
+    /** The long press menu on home (wallpaper and style, widgets, settings), as stock launchers have. */
+    var homeMenuOpen by mutableStateOf(false)
+
+    /** Home's pages to add or remove (see PagesSheet), from the long press menu. */
+    var pagesOpen by mutableStateOf(false)
+
+    /** The settings category open over settings' top page; null for the top page. Back returns to the top. */
+    var settingsPage by mutableStateOf<SettingsPage?>(null)
     var packagesOpen by mutableStateOf(false)
     var licensesOpen by mutableStateOf(false)
-    var gesturesOpen by mutableStateOf(false)
+
+    /** Settings › hidden apps: the apps taken out of the drawer, to bring back. */
+    var hiddenAppsOpen by mutableStateOf(false)
+
+    /** Settings › permissions: what the welcome asked for, for anything skipped there. */
+    var permissionsOpen by mutableStateOf(false)
 
     /** The Linux sheet: install, progress, remove. Opened by anything that needs Linux. */
     var linuxOpen by mutableStateOf(false)
@@ -39,25 +59,27 @@ class LauncherState {
     /** A widget link that was opened (scanned from a QR code), waiting for the user to read it and add it. */
     var shared by mutableStateOf<String?>(null)
 
-    /** The menu from long-pressing empty home space. */
-    var homeMenuOpen by mutableStateOf(false)
 
     /** The open drawer or a full-screen panel hides the home screen; animated widgets stop ticking under it. */
     val homeCovered: Boolean
-        get() = drawer.value > 0.99f || settingsOpen || styleOpen || themeBrowserOpen || agentsOpen || storeOpen || packagesOpen || linuxOpen || licensesOpen || gesturesOpen || shared != null || sharing != null
+        get() =
+            drawer.value > 0.99f || settingsOpen || styleOpen || agentsOpen || storeOpen || packagesOpen || linuxOpen || licensesOpen ||
+                hiddenAppsOpen || permissionsOpen || shared != null || sharing != null
 
     /** Closes every overlay screen (settings and what it opens). */
     fun closeScreens() {
         styleOpen = false
-        themeBrowserOpen = false
         agentsOpen = false
         storeOpen = false
         packagesOpen = false
         linuxOpen = false
         licensesOpen = false
-        gesturesOpen = false
+        hiddenAppsOpen = false
+        permissionsOpen = false
+        settingsPage = null
         settingsOpen = false
         homeMenuOpen = false
+        pagesOpen = false
         shared = null
         sharing = null
     }
@@ -73,6 +95,9 @@ class LauncherState {
      * system font makes it taller than [PromptBarHeight]; home ends its grid above what it really takes.
      */
     var barHeight by mutableIntStateOf(0)
+
+    /** The glance card's height above the bar, with its gap, in pixels; 0 while it isn't shown. */
+    var cardHeight by mutableIntStateOf(0)
 
     /** Home page currently showing (1-based); the drawer pins apps there. */
     var currentPage by mutableStateOf(1)
@@ -95,6 +120,9 @@ class LauncherState {
 
     /** Asks the prompt bar to start typing (Super+A) or to send (the ask row); consumed by the bar. */
     var promptRequest by mutableStateOf<PromptRequest?>(null)
+
+    /** The chat shown full screen now; set when it's opened, cleared on Back (the session in Runtime.chat lives on). */
+    var chatOpen by mutableStateOf<dev.omalauncher.ui.AgentSession?>(null)
 
     /** Home page to scroll to (e.g. from Super+number); consumed by the pager. */
     var requestedPage by mutableStateOf<Int?>(null)
@@ -127,6 +155,28 @@ class LauncherState {
     fun closeNow() = scope.launch { drawer.snapTo(0f) }
 
     fun toggle() = if (drawer.targetValue > 0.5f) close() else open()
+
+    /** Does what the user set for a gesture on empty home space. */
+    fun perform(
+        gesture: Gesture,
+        context: Context,
+    ) {
+        when (gesture) {
+            Gesture.None -> {}
+            Gesture.Notifications -> GestureService.notifications(context)
+            Gesture.Lock -> GestureService.lock(context)
+            Gesture.Search -> promptRequest = PromptRequest.Type
+            Gesture.Apps -> open()
+            Gesture.Settings -> settingsOpen = true
+            Gesture.Menu -> homeMenuOpen = true
+        }
+    }
+
+    /** A drag on home let go: a fling down is the swipe-down gesture, anything else opens or closes the apps. */
+    fun release(
+        velocity: Float,
+        context: Context,
+    ) = if (velocity > 1500f && drawer.value < 0.05f) perform(LauncherStyle.swipeDown, context) else settle(velocity)
 
     /** Direction of the most recent drag step; a fallback when no fling velocity is reported. */
     private var lastDragUp = false

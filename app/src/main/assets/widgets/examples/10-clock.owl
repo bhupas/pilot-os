@@ -1,4 +1,5 @@
 widget "clock" {
+  meta { owl: 8; description: "The time and date in big type, with the Omarchy theme's name. Tap it for the seconds, the week, UTC and the style screen." }
   page: 1
   order: 1
   size: 6x3
@@ -6,14 +7,77 @@ widget "clock" {
 
   // clock ticks inside the launcher: no shell command needed
   source now = clock every 1s
-  source theme = cmd('cat ~/.local/state/omarchy/current/theme.name 2>/dev/null || echo tokyo-night') every 60s
+  // The theme's name comes from Linux; without it the clock still works (and the store can preview it).
+  source theme = cmd('cat ~/.local/state/omarchy/current/theme.name 2>/dev/null || echo tokyo-night') every 60s optional
 
-  onTap: launcher("themes")
+  // The phone's offset from UTC ("+02:00"), for the time in UTC.
+  let offset = match(fmtTime(now, "xxx"), "([+-])(\\d\\d):(\\d\\d)")
+  let utc = now - (offset[0] == "-" ? -1 : 1) * (num(offset[1]) * 3600 + num(offset[2]) * 60)
+
+  onTap: screen()
+
+  component Heading(label) {
+    Text { text: label; fontSize: 14; bold: true; color: accent; padding: [4, 8, 0, 0] }
+  }
+
+  component Item(label, value) {
+    Row {
+      gap: 16
+      align: center
+      padding: [20, 16]
+      Text { text: label; fontSize: 16; maxLines: 1 }
+      Text { text: value; fontSize: 16; color: muted; align: end; weight: 1; maxLines: 1 }
+    }
+  }
+
+  component Rule() {
+    Spacer { height: 1; fill: width; background: border }
+  }
 
   Column {
-    Text { text: fmtTime(now, "HH:mm"); style: huge; color: accent }
-    Text { text: fmtTime(now, "EEEE, d MMMM"); style: title }
-    Spacer { size: 8 }
-    Text { text: "omarchy · ${theme}"; style: muted }
+    Text { text: fmtTime(now, "HH:mm"); style: huge; fontSize: (rows ?? 3) >= 4 && (cols ?? 6) >= 4 ? 72 : 44; color: accent }
+    Text { text: fmtTime(now, (cols ?? 6) >= 5 ? "EEEE, d MMMM" : "EEE d MMM"); style: title }
+    // Two rows only fit the time and date.
+    if (rows ?? 3) >= 3 && theme != null {
+      Spacer { size: 8 }
+      Text { text: "omarchy · ${theme}"; style: muted }
+    }
+  }
+
+  screen {
+    title: "clock"
+    Column {
+      scroll: true
+      gap: 12
+      padding: [0, 4, 0, 24]
+      Column {
+        gap: 0
+        Text { text: fmtTime(now, "HH:mm:ss"); fontSize: 64; bold: true; color: accent; maxLines: 1 }
+        Text { text: fmtTime(now, "EEEE d MMMM yyyy"); fontSize: 16; color: muted; maxLines: 1 }
+      }
+      Heading { label: "Today" }
+      Column {
+        gap: 0
+        background: surface
+        radius: 28
+        clip: true
+        Item { label: "Week"; value: fmtTime(now, "w") }
+        Rule { }
+        Item { label: "Day of the year"; value: fmtTime(now, "D") }
+        Rule { }
+        Item { label: "Time zone"; value: "${fmtTime(now, "zzz")} · UTC${fmtTime(now, "xxx")}" }
+        Rule { }
+        Item { label: "UTC"; value: fmtTime(utc, "HH:mm") }
+      }
+      Heading { label: "Theme" }
+      Column {
+        gap: 0
+        background: surface
+        radius: 28
+        clip: true
+        Item { label: "Omarchy theme"; value: theme ?? "Comes with Linux" }
+      }
+      Text { text: "Change the style"; fontSize: 16; bold: true; align: center; fill: width; background: accent; color: background; radius: 24; padding: [24, 14]; onTap: launcher("style") }
+    }
   }
 }

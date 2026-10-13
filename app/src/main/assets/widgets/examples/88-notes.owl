@@ -4,15 +4,17 @@ widget "notes" {
   size: 3x4
   minSize: 2x2
 
-  meta { owl: 4; description: "Quick notes typed on the home screen; tap a note to remove it."; version: "1.0"; license: "MIT"; category: "productivity" }
+  meta { owl: 8; description: "Quick notes typed on the home screen; tap a note to remove it. Tap the tile to read them in full."; version: "1.0"; license: "MIT"; category: "productivity" }
 
   // Kept by the launcher across restarts; no file, no shell.
   state notes = [] persist
 
+  onTap: screen()
+
   Column {
     gap: 6
     fill: true
-    Text { text: "notes"; style: muted }
+    Text { text: "NOTES"; style: label; color: muted }
     Input { placeholder: "add a note"; clear: true; onSubmit: notes = value == "" ? notes : ([value] + notes).take(50) }
     Column {
       gap: 4
@@ -21,6 +23,45 @@ widget "notes" {
       for note, i in notes {
         Text { text: "- ${note}"; style: small; onTap: notes = notes.take(i) + notes.drop(i + 1) }
       }
+    }
+  }
+
+  screen {
+    title: "notes"
+    Column {
+      scroll: true
+      gap: 12
+      padding: [0, 4, 0, 24]
+      Column {
+        gap: 0
+        Text { text: "${len(notes)}"; fontSize: 48; bold: true; maxLines: 1 }
+        Text { text: len(notes) == 1 ? "note · tap it to copy" : "notes, newest first · tap one to copy it"; fontSize: 16; color: muted; maxLines: 1 }
+      }
+      Input { placeholder: "Add a note"; clear: true; fontSize: 16; onSubmit: notes = value == "" ? notes : ([value] + notes).take(50) }
+      Column {
+        gap: 0
+        background: surface
+        radius: 28
+        clip: true
+        visible: len(notes) > 0
+        for note, i in notes {
+          Spacer { height: 1; fill: width; background: border; visible: i > 0 }
+          Row {
+            gap: 8
+            align: center
+            padding: [20, 6, 8, 6]
+            Text { text: note; fontSize: 16; weight: 1; padding: [0, 10]; onTap: copy(note) }
+            Box {
+              size: 48
+              radius: 24
+              align: center
+              onTap: notes = notes.take(i) + notes.drop(i + 1)
+              Text { text: "×"; fontSize: 20; color: muted; align: center }
+            }
+          }
+        }
+      }
+      if len(notes) == 0 { Text { text: "Notes you add show up here, in full."; fontSize: 16; color: muted; align: center; fill: width; padding: [0, 24] } }
     }
   }
 }

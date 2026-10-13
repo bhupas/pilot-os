@@ -10,7 +10,7 @@ import org.junit.Test
 import java.io.File
 
 class ExamplesTest {
-    private val examples = File("src/main/assets/widgets").walkTopDown().filter { it.extension == "owl" }.sortedBy { it.name }.toList()
+    private val examples = listOf("src/main/assets/widgets", "src/main/assets/tools").flatMap { d -> File(d).walkTopDown().filter { it.extension == "owl" } }.sortedBy { it.name }.toList()
 
     private fun compile(
         name: String,
@@ -31,7 +31,8 @@ class ExamplesTest {
     @Test fun agentWidgetsCompile() {
         for (agent in dev.omalauncher.linux.AGENTS) {
             val p = compile(agent.bin, agentWidget(agent))
-            assertEquals(listOf("cd ~ && ${agent.bin}; exec bash"), p.commands)
+            // The tile's terminal, and the same in a full-screen window (and Claude Code's continue).
+            assertTrue("${dev.omalauncher.linux.inAgentHome(agent.bin)}; exec bash" in p.commands)
         }
     }
 

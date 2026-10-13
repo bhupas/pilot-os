@@ -1,0 +1,116 @@
+widget "notifications" {
+  page: 3
+  order: 4
+  size: 6x2
+  minSize: 3x2
+
+  meta { owl: 8; description: "The phone's notifications: tap one to open it, x to clear it. Tap the tile to read them in full."; version: "1.0"; license: "MIT"; category: "productivity" }
+
+  // Android's notification shade, updated as notifications come and go. No shell involved.
+  source n = android.notifications
+
+  onTap: screen()
+
+  if !n.available {
+    Column {
+      justify: center
+      fill: true
+      Text { text: "NOTIFICATIONS"; style: label; color: muted }
+      Text { text: "needs notification access"; style: small }
+      // Without access, any notification(...) opens the setting that grants it.
+      Button { text: "allow"; onTap: notification("open", "") }
+    }
+  } else {
+    Column {
+      gap: 6
+      fill: true
+      Row {
+        padding: [0, 0, 18, 0]   // the launcher's ↗ sits top right
+        Text { text: "NOTIFICATIONS"; style: label; color: muted; weight: 1 }
+        Text { text: n.count; style: muted; width: 40; align: end }
+      }
+      if n.count == 0 {
+        Text { text: "all clear"; style: small }
+      }
+      Column {
+        gap: 8
+        weight: 1
+        scroll: true
+        for item in n.items key item.key {
+          Row {
+            gap: 8
+            align: top
+            Column {
+              gap: 0
+              weight: 1
+              onTap: notification("open", item.key)
+              Text { text: "${item.app} · ${fmtTime(item.time, "HH:mm")}"; style: label; maxLines: 1 }
+              Text { text: item.title; bold: true; maxLines: 1 }
+              if item.text != "" {
+                Text { text: item.text; style: small; maxLines: 2 }
+              }
+            }
+            if item.clearable {
+              Button { text: "x"; color: muted; onTap: notification("dismiss", item.key) }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  screen {
+    title: "notifications"
+    Column {
+      scroll: true
+      gap: 12
+      padding: [0, 4, 0, 24]
+      if !n.available {
+        Text { text: "Nothing to show yet"; fontSize: 32; bold: true }
+        Text { text: "To list your notifications here, let the launcher read them."; fontSize: 16; color: muted }
+        // Without access, any notification(...) opens the setting that grants it.
+        Text { text: "Allow"; fontSize: 16; bold: true; align: center; fill: width; background: accent; color: background; radius: 24; padding: [24, 14]; onTap: notification("open", "") }
+      } else {
+        Column {
+          gap: 0
+          Text { text: "${n.count}"; fontSize: 48; bold: true; maxLines: 1 }
+          Text { text: n.count == 0 ? "All clear" : "tap one to open it, × to clear it"; fontSize: 16; color: muted; maxLines: 1 }
+        }
+        Column {
+          gap: 0
+          background: surface
+          radius: 28
+          clip: true
+          visible: n.count > 0
+          for item, i in n.items key item.key {
+            Spacer { height: 1; fill: width; background: border; visible: i > 0 }
+            Row {
+              gap: 8
+              align: center
+              padding: [20, 12, 8, 12]
+              Column {
+                gap: 2
+                weight: 1
+                onTap: notification("open", item.key)
+                Text { text: "${item.app} · ${fmtTime(item.time, "HH:mm")}"; fontSize: 13; color: muted; maxLines: 1 }
+                Text { text: item.title; fontSize: 16; bold: true; maxLines: 2 }
+                if item.text != "" {
+                  Text { text: item.text; fontSize: 14 }
+                }
+              }
+              if item.clearable {
+                Box {
+                  size: 48
+                  radius: 24
+                  align: center
+                  onTap: notification("dismiss", item.key)
+                  Text { text: "×"; fontSize: 20; color: muted; align: center }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -25,6 +25,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import dev.omalauncher.ui.WidgetScreenPanel
 import dev.omalauncher.ui.WidgetTile
 import androidx.compose.runtime.Composable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -64,6 +65,8 @@ internal class Previews(
                 install = null,
                 onInstall = {},
                 onFix = {},
+                // As on home, so an agent sees what the mark covers.
+                opens = spec.program?.screen != null,
             )
         }
 
@@ -128,6 +131,9 @@ internal class Previews(
             tmp.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             bitmap.recycle()
             return tmp.renameTo(out)
+        } catch (e: CancellationException) {
+            // The caller left (a store entry scrolled away); not a failure to remember.
+            throw e
         } catch (e: Exception) {
             Log.w("widgets", "preview of ${spec.file.name} failed", e)
             return false

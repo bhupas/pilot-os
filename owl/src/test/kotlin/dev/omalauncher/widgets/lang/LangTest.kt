@@ -342,7 +342,7 @@ class LangTest {
         val dir = java.io.File("../app/src/main/assets/widgets")
         fun bundled(name: String) = Compiler.compile(java.io.File(dir, name).readText()).needsLinux
         assertEquals(false, bundled("10-today.owl"))
-        assertEquals(false, bundled("20-fetch.owl"))
+        assertEquals(false, bundled("examples/20-fetch.owl"))
         assertEquals(true, bundled("45-terminal.owl"))
     }
 
@@ -613,6 +613,15 @@ class LangTest {
     @Test fun constantFoldingBudgetIsPerCompile() {
         val src = "widget { Text { text: len([${List(1000) { "str(1)" }.joinToString(", ")}]) } }"
         repeat(250) { Compiler.compile(src) }
+    }
+
+    @Test fun parseTimeIsFmtTimeBackwards() {
+        val owl8 = "meta { owl: 8 }"
+        assertEquals("2026-12-25 00:00", text("fmtTime(parseTime(\"2026-12-25\", \"yyyy-MM-dd\"), \"yyyy-MM-dd HH:mm\")", owl8))
+        assertEquals("09:30", text("fmtTime(parseTime(\"2026-12-25 09:30\", \"yyyy-MM-dd HH:mm\"), \"HH:mm\")", owl8))
+        assertEquals("null", text("parseTime(\"soon\", \"yyyy-MM-dd\")", owl8))
+        assertTrue(compileError("widget \"t\" {\nmeta { owl: 7 }\nText { text: parseTime(\"2026-12-25\", \"yyyy-MM-dd\") }\n}").contains("parseTime needs owl 8"))
+        assertTrue(compileError("widget {\n meta { owl: 7 }\n source c = android.calendar\n Text { text: 1 } }").contains("android.calendar needs owl 8"))
     }
 
     @Test fun padWidthIsCapped() {

@@ -3,7 +3,7 @@ widget "now playing" {
   order: 20
   size: 6x2
   minSize: 3x2
-  meta { description: "What's playing on your phone, from any music or podcast app: album art, track, progress and play, pause and skip. Tap the tile to open the app"; version: "1.1"; license: "MIT"; category: "fun"; owl: 5 }
+  meta { owl: 8; description: "What's playing on your phone, from any music or podcast app: album art, track, progress and play, pause and skip. Tap it for big album art and the controls."; version: "1.1"; license: "MIT"; category: "fun" }
 
   // {available, playing, title, artist, album, app, package, position, duration, art}.
   // Android only shares other apps' sessions with notification access; without it, available is false.
@@ -20,24 +20,25 @@ widget "now playing" {
   let tall = tileWidth != null && tileHeight != null && tileHeight > tileWidth * 1.3
   let tallArt = tall ? clamp(min(tileWidth - 26, tileHeight * 0.45), 40, 240) : 0
 
-  onTap: media("open")
+  onTap: screen()
 
   component Clock(s) {
     Text { text: s == null ? "" : "${floor(s / 60)}:${pad(floor(s % 60), 2, "0")}"; style: label; color: muted; font: mono; maxLines: 1; width: len("${floor(s / 60)}") * 7 + 22 }
   }
 
-  // Drawn, not glyphs: the launcher's icon font only carries weather symbols. Paths need an
-  // explicit fill: to be filled. Play/pause is a solid disc with the glyph in the background color.
+  // Round buttons with drawn icons (the launcher's icon font only carries weather symbols; paths
+  // need an explicit fill: to be filled): play or pause on the accent, previous and next tonal.
   component Control(kind, big = false) {
     Box {
       size: big ? 38 : 32
+      radius: big ? 19 : 16
+      background: kind == "toggle" ? accent : mix(surface, accent, 0.22)
       onTap: media(kind)
       Canvas {
         let cx = width / 2
         let cy = height / 2
         let d = min(width, height)
         if kind == "toggle" {
-          circle(cx, cy, d / 2, fill: foreground)
           if m.playing == true {
             rect(cx - d * 0.15, cy - d * 0.18, d * 0.11, d * 0.36, radius: d * 0.03, fill: background)
             rect(cx + d * 0.04, cy - d * 0.18, d * 0.11, d * 0.36, radius: d * 0.03, fill: background)
@@ -66,42 +67,49 @@ widget "now playing" {
     }
   }
 
+  // The cover on a rounded square, or a note on a tonal one while there's none.
   component Art(src, d) {
     Box {
       size: d
-      radius: 8
+      radius: 18
       clip: true
+      background: mix(surface, accent, 0.22)
       align: center
       if src != null {
         Image { src: src; fit: cover; fill: true }
       } else {
-        // Gradients only fill inside a Canvas, not as a background.
         Canvas {
-          rect(0, 0, width, height, fill: linear(0, 0, width, height, [alpha(accent, 0.55), alpha(magenta, 0.35)]))
-          text("♪", width / 2, height / 2, size: d * 0.45, align: center, color: alpha(foreground, 0.85))
+          size: 24
+          circle(7, 18, 5, fill: accent)
+          rect(9.5, 2, 2.5, 16, fill: accent)
+          path([[12, 2], [22, 5], [22, 9], [12, 6]], closed: true, fill: accent)
         }
       }
     }
   }
 
-  // The source app, with a live equalizer while it plays.
+  // The tile's label: the source app, with a live equalizer while it plays.
   component AppLine() {
     Row {
       align: center
       gap: 6
+      padding: [0, 0, 18, 0]   // the launcher's ↗ sits top right
       if m.playing == true {
         Bars { }
       }
-      Text { text: lower(m.app ?? ""); style: label; color: m.playing == true ? accent : muted; maxLines: 1; weight: 1 }
+      Text { text: upper(m.app ?? "now playing"); style: label; color: m.playing == true ? accent : muted; maxLines: 1; weight: 1 }
     }
   }
 
   if !allowed {
     Column {
-      justify: center
-      gap: 6
-      Text { text: "now playing"; style: muted }
-      Text { text: "Allow notification access so the launcher can see what's playing. Tap to open the setting."; style: small; maxLines: 3 }
+      gap: 4
+      fill: true
+      Text { text: "NOW PLAYING"; style: label; color: muted; padding: [0, 0, 18, 0] }
+      Text { text: "Allow notification access to see what's playing"; style: small; color: muted; maxLines: 2 }
+      Spacer { weight: 1 }
+      // media(...) opens the setting that grants access while there's none.
+      Text { text: "Allow"; bold: true; align: center; fill: width; background: mix(surface, accent, 0.22); radius: 24; padding: [16, 8]; onTap: media("toggle") }
     }
   } else {
     if !has {
@@ -109,19 +117,20 @@ widget "now playing" {
         Column {
           gap: 10
           Art { src: null; d: tallArt }
-          Text { text: "nothing playing"; style: body; color: muted }
-          Text { text: "start music in any app"; style: small; color: muted; maxLines: 2 }
+          Text { text: "Nothing playing"; fontSize: 16; bold: true }
+          Text { text: "Play something in any app"; style: small; color: muted; maxLines: 2 }
         }
       } else {
         Row {
           align: center
           gap: 12
+          padding: [0, 0, 18, 0]
           Art { src: null; d: art }
           Column {
             weight: 1
-            gap: 2
-            Text { text: "nothing playing"; style: body; color: muted }
-            Text { text: "start music in any app"; style: small; color: muted; maxLines: 1 }
+            gap: 0
+            Text { text: "Nothing playing"; fontSize: 16; bold: true; maxLines: 1 }
+            Text { text: "Play something in any app"; style: small; color: muted; maxLines: 1 }
           }
         }
       }
@@ -133,13 +142,13 @@ widget "now playing" {
           Column {
             gap: 2
             AppLine { }
-            Text { text: m.title; style: body; bold: true; maxLines: 3 }
+            Text { text: m.title; fontSize: 16; bold: true; maxLines: 3 }
             Text { text: m.artist ?? ""; style: small; color: muted; maxLines: 2 }
             Text { text: m.album ?? ""; style: small; color: muted; maxLines: 1 }
           }
           Spacer { weight: 1 }
           if dur > 0 {
-            Progress { value: pos; max: dur; color: accent; track: alpha(muted, 0.2); animate value: tween(900ms, "linear") }
+            Progress { value: pos; max: dur; color: accent; track: alpha(muted, 0.2); height: 4; animate value: tween(900ms, "linear") }
             Row {
               align: center
               gap: 4
@@ -150,7 +159,7 @@ widget "now playing" {
           }
           Row {
             align: center
-            gap: 4
+            gap: 8
             Spacer { weight: 1 }
             Control { kind: "previous" }
             Control { kind: "toggle"; big: true }
@@ -169,15 +178,15 @@ widget "now playing" {
             weight: 1
             gap: 2
             AppLine { }
-            Text { text: m.title; style: body; bold: true; maxLines: narrow ? 2 : 1 }
+            Text { text: m.title; fontSize: 16; bold: true; maxLines: narrow ? 2 : 1 }
             Text { text: [m.artist, narrow ? null : m.album].filter(x => x != null).join(" · "); style: small; color: muted; maxLines: 1 }
             Spacer { weight: 1 }
             if dur > 0 {
-              Progress { value: pos; max: dur; color: accent; track: alpha(muted, 0.2); animate value: tween(900ms, "linear") }
+              Progress { value: pos; max: dur; color: accent; track: alpha(muted, 0.2); height: 4; animate value: tween(900ms, "linear") }
             }
             Row {
               align: center
-              gap: 4
+              gap: 6
               if dur > 0 {
                 Clock { s: pos }
                 Text { text: "/"; style: label; color: alpha(muted, 0.5); width: 8 }
@@ -190,6 +199,50 @@ widget "now playing" {
             }
           }
         }
+      }
+    }
+  }
+
+  screen {
+    title: "now playing"
+    Column {
+      scroll: true
+      gap: 16
+      padding: [0, 4, 0, 24]
+      if !allowed {
+        Text { text: "Nothing to show yet"; fontSize: 32; bold: true }
+        Text { text: "To see what's playing in any app, let the launcher read notifications."; fontSize: 16; color: muted }
+        Text { text: "Allow"; fontSize: 16; bold: true; align: center; fill: width; background: accent; color: background; radius: 24; padding: [24, 14]; onTap: media("toggle") }
+      } else if !has {
+        Text { text: "Nothing playing"; fontSize: 32; bold: true }
+        Text { text: "Start music or a podcast in any app and it shows up here."; fontSize: 16; color: muted }
+      } else {
+        if m.art != null {
+          Box { fill: width; align: center; Image { src: m.art; fit: cover; size: min((screenWidth ?? 360) - 16, 360); radius: 28; clip: true } }
+        }
+        Column {
+          gap: 2
+          Text { text: m.title; fontSize: 28; bold: true; maxLines: 2 }
+          Text { text: m.artist ?? m.app; fontSize: 16; color: muted; maxLines: 1 }
+          Text { text: m.album ?? ""; fontSize: 16; color: muted; maxLines: 1; visible: (m.album ?? "") != "" }
+        }
+        if dur > 0 {
+          Column {
+            gap: 6
+            Progress { value: pos; max: dur; fill: width; height: 6; animate value: tween(900ms, "linear") }
+            Row {
+              Text { text: fmtDuration(pos); fontSize: 13; color: muted; weight: 1 }
+              Text { text: fmtDuration(dur); fontSize: 13; color: muted; weight: 1; align: end }
+            }
+          }
+        }
+        Row {
+          gap: 12
+          Text { text: "Previous"; fontSize: 16; align: center; weight: 1; background: surface; color: foreground; radius: 24; padding: [8, 14]; maxLines: 1; onTap: media("previous") }
+          Text { text: m.playing ? "Pause" : "Play"; fontSize: 16; bold: true; align: center; weight: 1; background: accent; color: background; radius: 24; padding: [8, 14]; maxLines: 1; onTap: media("toggle") }
+          Text { text: "Next"; fontSize: 16; align: center; weight: 1; background: surface; color: foreground; radius: 24; padding: [8, 14]; maxLines: 1; onTap: media("next") }
+        }
+        Text { text: "Open ${m.app ?? "the player"}"; fontSize: 16; align: center; fill: width; background: surface; color: foreground; radius: 24; padding: [24, 14]; maxLines: 1; onTap: media("open") }
       }
     }
   }

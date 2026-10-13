@@ -5,15 +5,19 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -22,18 +26,23 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.omalauncher.Runtime
 import dev.omalauncher.linux.AGENTS
 import dev.omalauncher.linux.JobState
 import dev.omalauncher.linux.LinuxState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -45,8 +54,8 @@ import java.nio.file.attribute.BasicFileAttributes
 
 /**
  * Everything about the optional Linux system in one place: what it adds and
- * an install button, the install's progress, or, once installed, its size
- * and a way to remove it. Every feature that needs Linux opens this.
+ * an install button, the install's progress, or, once installed, its size,
+ * updates and GPU, and a way to remove it. Every feature that needs Linux opens this.
  */
 @Composable
 fun LinuxScreen(
@@ -54,14 +63,16 @@ fun LinuxScreen(
     onDismiss: () -> Unit,
 ) {
     val state by runtime.bootstrap.state.collectAsState()
-    OverlayPanel("linux", onDismiss, contentWidth = ReadingWidth) {
+    // The install's progress is a setup page with its own headline (LinuxProgress), so no title above it.
+    val progress = state is LinuxState.Installing || state is LinuxState.Failed
+    OverlayPanel(if (progress) "" else "linux", onDismiss, contentWidth = ReadingWidth, largeTitle = !progress) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
             when (val s = state) {
                 LinuxState.Checking -> {}
                 LinuxState.NotInstalled -> InstallOffer(runtime)
                 is LinuxState.Installing, is LinuxState.Failed -> LinuxProgress(s, runtime.bootstrap.chosenAgents, runtime::retryLinux)
                 LinuxState.Installed -> Installed(runtime)
-                LinuxState.Removing -> BasicText("removing linux…", style = Mono.copy(color = Palette.accent))
+                LinuxState.Removing -> BasicText("Removing Linux…", style = Mono.copy(color = Palette.muted))
             }
         }
     }
@@ -70,8 +81,7 @@ fun LinuxScreen(
 /**
  * Starts the Linux install and asks (Android 13+) to post notifications: the foreground
  * service's notification shows the install's progress and that Linux is running.
- * The install doesn't wait for the answer, which may never come back: on the welcome
- * screen, becoming the home app moves home to a new task, away from the dialog.
+ * The install doesn't wait for the answer. The welcome asks with its other permissions instead.
  */
 @Composable
 fun rememberLinuxInstall(runtime: Runtime): (List<String>) -> Unit {
@@ -91,95 +101,154 @@ fun rememberLinuxInstall(runtime: Runtime): (List<String>) -> Unit {
 private fun InstallOffer(runtime: Runtime) {
     var picked by rememberSaveable { mutableStateOf(listOf(AGENTS.first().bin)) }
     val install = rememberLinuxInstall(runtime)
-    BasicText("arch linux, optional", style = Mono.copy(fontSize = TextSize.Large))
+    BasicText("Linux and the AI assistant", style = Mono.copy(fontSize = TextSize.Title, fontWeight = FontWeight.SemiBold))
     Spacer(Modifier.height(8.dp))
     BasicText(
-        "Linux apps, terminal widgets, coding agents, pacman and Files. About 1 GB to download; installs in the background.",
-        style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
+        "A small Linux system for the terminal, Linux apps and widgets, with an AI assistant that builds things for you. " +
+            "About 1 GB to download, best on Wi-Fi; it installs in the background.",
+        style = Mono.copy(color = Palette.muted, lineHeight = 20.sp),
     )
-    Spacer(Modifier.height(16.dp))
+    Spacer(Modifier.height(20.dp))
     // Above the agent list, so it's in reach without scrolling.
-    PrimaryButton(if (picked.isEmpty()) "install linux" else "install linux and ${picked.size} agent${if (picked.size == 1) "" else "s"}") {
-        install(picked)
-    }
-    Spacer(Modifier.height(24.dp))
-    AgentPicker(picked) { bin -> picked = if (bin in picked) picked - bin else picked + bin }
+    val agents = AGENTS.filter { it.bin in picked }
+    PrimaryButton(
+        when (agents.size) {
+            0 -> "Install Linux"
+            1 -> "Install Linux and ${agents[0].name}"
+            else -> "Install Linux and ${agents.size} assistants"
+        },
+    ) { install(picked) }
+    Spacer(Modifier.height(16.dp))
+    AgentPicker(picked) { bin -> picked = if (bin !in picked) picked + bin else if (picked.size > 1) picked - bin else picked }
 }
 
+/**
+ * Linux once it's there, as a Google settings page: a status header (ready, and how much room it takes), the
+ * system's settings grouped below it, and removing it last, in red, behind a yes/no.
+ */
 @Composable
 private fun Installed(runtime: Runtime) {
-    var size by remember { mutableStateOf<Long?>(null) }
-    LaunchedEffect(Unit) { size = withContext(Dispatchers.IO) { diskUsage(runtime.proot.rootfs) } }
+    var used by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(Unit) { used = withContext(Dispatchers.IO) { diskUsage(runtime.proot.rootfs) } }
+    // At most every few hours on its own (SystemUpdates), so the updates row has something to say.
+    LaunchedEffect(Unit) { runtime.updates.check() }
     var confirm by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().clip(LauncherStyle.shape(12.dp)).background(Palette.surface).padding(14.dp),
+        Modifier.fillMaxWidth().clip(LauncherStyle.shape(28.dp)).background(Palette.surface).padding(20.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
-            BasicText("arch linux", style = Mono.copy(fontSize = TextSize.Item))
+        Box(Modifier.size(56.dp).clip(CircleShape).background(Palette.tonal), contentAlignment = Alignment.Center) {
+            Image(Icons.Terminal, null, Modifier.size(28.dp), colorFilter = ColorFilter.tint(Palette.foreground))
+        }
+        Column(Modifier.weight(1f).padding(start = 16.dp)) {
+            BasicText("Linux is ready", style = Mono.copy(fontSize = 22.sp, fontWeight = FontWeight.SemiBold))
             BasicText(
-                "installed · " + (size?.let(::formatSize) ?: "measuring…"),
+                "Arch Linux · " + (used?.let { "${formatSize(it)} on this phone" } ?: "measuring…"),
                 style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
             )
         }
     }
-    if (runtime.gpu.supported) {
-        Spacer(Modifier.height(8.dp))
-        GpuRow(runtime)
-    }
-    Spacer(Modifier.height(16.dp))
-    if (!confirm) {
-        BracketAction("remove linux", Palette.red) { confirm = true }
-    } else {
-        Column(
-            Modifier.fillMaxWidth().clip(LauncherStyle.shape(12.dp)).background(Palette.surface).padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+    GroupTitle("system")
+    if (runtime.gpu.supported) GroupCard({ UpdatesRow(runtime) }, { GpuRow(runtime) }) else GroupCard({ UpdatesRow(runtime) })
+    Spacer(Modifier.height(12.dp))
+    GroupCard({
+        Row(
+            Modifier.fillMaxWidth().clickable { confirm = true }.padding(start = 14.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            BasicText("remove linux?", style = Mono.copy(color = Palette.red))
-            BasicText(
-                "Deletes Linux apps, coding agents, packages and everything in /root, like Downloads. " +
-                    "Themes, wallpapers, widgets and your home screen stay.",
-                style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
-            )
-            Row {
-                BracketAction("remove", Palette.red, runtime::removeLinux)
-                BracketAction("cancel", Palette.muted) { confirm = false }
+            Box(Modifier.padding(end = 14.dp).size(36.dp).clip(CircleShape).background(Palette.red.copy(alpha = 0.1f)), contentAlignment = Alignment.Center) {
+                Image(Icons.Delete, null, Modifier.size(18.dp), colorFilter = ColorFilter.tint(Palette.red))
             }
+            Column(Modifier.weight(1f)) {
+                BasicText("Remove Linux", style = Mono.copy(color = Palette.red, fontSize = TextSize.Item))
+                BasicText(used?.let { "Frees ${formatSize(it)}; you can install it again later" } ?: "You can install it again later", style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
+            }
+        }
+    })
+    Spacer(Modifier.height(24.dp))
+    if (confirm) {
+        ConfirmDialog(
+            "Remove Linux?",
+            "Deletes Linux apps, assistants, packages and everything in /root, like Downloads. " +
+                "Themes, wallpapers, widgets and your home screen stay.",
+            "remove",
+            onDismiss = { confirm = false },
+        ) {
+            confirm = false
+            runtime.removeLinux()
         }
     }
 }
 
-/** Opt-in GPU acceleration for Linux apps; see [dev.omalauncher.linux.Gpu]. */
+/** Pending pacman and agent updates from the last check, as settings shows them; "update all" runs them as one job. */
+@Composable
+private fun UpdatesRow(runtime: Runtime) {
+    val updates = runtime.updates
+    val pending = updates.pending
+    val job = updates.job
+    val error = pending?.error
+    val scope = rememberCoroutineScope()
+    val status =
+        when {
+            job is JobState.Working -> "Updating…"
+            updates.checking -> "Checking…"
+            pending == null -> "Not checked yet"
+            error != null -> sentenceCase(error)
+            pending.count == 0 -> "Up to date"
+            else ->
+                listOfNotNull(
+                    pending.packages.size.takeIf { it > 0 }?.let { "$it package${if (it == 1) "" else "s"}" },
+                    pending.tools.takeIf { it.isNotEmpty() }?.joinToString { it.name },
+                ).joinToString(" · ") + " to update"
+        }
+    Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 12.dp, top = 12.dp, bottom = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RowIcon(Icons.Refresh)
+            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                BasicText("System updates", style = Mono.copy(fontSize = TextSize.Item))
+                BasicText(status, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small), maxLines = 3)
+            }
+            when {
+                job is JobState.Working || updates.checking -> {}
+                (pending?.count ?: 0) > 0 -> ActionButton("update all", Palette.accent, runtime::updateSystem)
+                else -> ActionButton("check", Palette.muted) { scope.launch { updates.check(force = true) } }
+            }
+        }
+        JobLog(job)
+    }
+}
+
+/** Opt-in GPU acceleration for Linux apps, as a switch row; see [dev.omalauncher.linux.Gpu]. */
 @Composable
 private fun GpuRow(runtime: Runtime) {
     val gpu = runtime.gpu
     val state = gpu.state
+    val working = state is JobState.Working
     val status =
         when {
-            state is JobState.Working -> "${state.action}…"
-            gpu.active -> "on · ${gpu.device ?: "GPU"} · for apps opened from now on"
-            gpu.wanted && state is JobState.Failed -> "off: the GPU failed its check after a system update"
-            gpu.wanted -> "on · waiting for its check"
-            state is JobState.Failed -> "the GPU failed its check; apps stay in software"
-            else -> "experimental · faster OpenGL and Vulkan apps and games; terminal apps don't change"
+            state is JobState.Working -> sentenceCase("${state.action}…")
+            gpu.active -> "On · ${gpu.device ?: "GPU"} · for apps opened from now on"
+            gpu.wanted && state is JobState.Failed -> "Off: the GPU failed its check after a system update"
+            gpu.wanted -> "On · waiting for its check"
+            state is JobState.Failed -> "The GPU failed its check; apps stay in software"
+            else -> "Experimental · faster OpenGL and Vulkan apps and games; terminal apps don't change"
         }
-    Column(Modifier.fillMaxWidth().clip(LauncherStyle.shape(12.dp)).background(Palette.surface).padding(14.dp)) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clickable(enabled = !working) { runtime.setGpu(!gpu.wanted) }
+            .padding(start = 14.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                BasicText("gpu acceleration", style = Mono.copy(fontSize = TextSize.Item))
-                BasicText(
-                    status,
-                    style = Mono.copy(color = if (gpu.active) Palette.green else Palette.muted, fontSize = TextSize.Small),
-                )
+            RowIcon(Icons.Bolt)
+            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                BasicText("GPU acceleration", style = Mono.copy(fontSize = TextSize.Item))
+                BasicText(status, style = Mono.copy(color = if (gpu.active) Palette.green else Palette.muted, fontSize = TextSize.Small))
             }
-            when {
-                state is JobState.Working -> {}
-                gpu.wanted -> {
-                    if (state is JobState.Failed) BracketAction("retry", Palette.accent) { runtime.setGpu(true) }
-                    BracketAction("turn off", Palette.red) { runtime.setGpu(false) }
-                }
-                else -> BracketAction("turn on", Palette.accent) { runtime.setGpu(true) }
-            }
+            Switch(gpu.wanted)
+        }
+        if (gpu.wanted && state is JobState.Failed) {
+            Row(Modifier.padding(start = 50.dp, top = 8.dp)) { ActionButton("retry", Palette.accent) { runtime.setGpu(true) } }
         }
         JobLog(state)
     }

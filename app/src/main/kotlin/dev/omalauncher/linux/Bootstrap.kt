@@ -25,6 +25,14 @@ private const val TAG = "bootstrap"
 private const val ROOTFS_URL = "http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz"
 private const val TARBALL = "ArchLinuxARM-aarch64-latest.tar.gz"
 
+/**
+ * x86_64 Arch Linux, for emulators (debug builds ship an x86_64 proot): its last bootstrap in gzip, as later
+ * ones are zstd, which we can't unpack. The packages step refreshes the keyring and brings it up to date.
+ */
+private const val X86_ROOTFS_URL = "https://archive.archlinux.org/iso/2024.04.01/archlinux-bootstrap-x86_64.tar.gz"
+private const val X86_TARBALL = "archlinux-bootstrap-2024.04.01-x86_64.tar.gz"
+private val X86_MIRRORS = listOf("geo.mirror.pkgbuild.com", "mirrors.kernel.org/archlinux", "mirror.rackspace.com/archlinux")
+
 /** Attempts per network step before setup (or an update) reports a failure. */
 private const val NETWORK_TRIES = 3
 
@@ -40,9 +48,16 @@ private val PACKAGES =
         "man-db", "less", "dua-cli", "inxi", "whois", "git", "bash-completion", "pulseaudio", "pulseaudio-alsa", "micro",
     )
 
+/**
+ * What agents reach for when they build something: Python for scripts, Node.js to run and check web apps'
+ * JavaScript (they need no npm), unzip and which for what they download. Changing this list needs a new id
+ * for the devtools step.
+ */
+private val DEV_PACKAGES = listOf("python", "nodejs", "unzip", "which")
+
 /** Omarchy's Winamp-style player; not in Arch's ARM repos, but upstream ships an arm64 build. */
 private const val CLIAMP_VERSION = "v2.3.0"
-private const val CLIAMP_URL = "https://github.com/bjarneo/cliamp/releases/download/$CLIAMP_VERSION/cliamp-linux-arm64"
+private const val CLIAMP_URL = "https://github.com/bjarneo/cliamp/releases/download/$CLIAMP_VERSION/cliamp-linux-"
 
 private val MIRRORS =
     listOf(
@@ -53,21 +68,24 @@ private val MIRRORS =
         "mirror.archlinuxarm.org",
     )
 
-/** Firmware and kernel modules are useless under proot; pacman never unpacks them. */
-private const val NO_EXTRACT = "NoExtract = usr/lib/firmware/* usr/lib/modules/*"
+/**
+ * Firmware and kernel modules are useless under proot; pacman never unpacks them. Nor bwrap: the launcher binds
+ * its shim there, and bubblewrap (which GTK 4 apps pull in) would otherwise fail on the file in its way.
+ */
+private const val NO_EXTRACT = "NoExtract = usr/lib/firmware/* usr/lib/modules/* usr/bin/bwrap"
 
 /** What the bootstrap installs; the packages screen doesn't offer to remove these. */
-val CORE_PACKAGES = PACKAGES.toSet()
+val CORE_PACKAGES = (PACKAGES + DEV_PACKAGES).toSet()
 
-/** The phases of a fresh install, in order, as the setup screen lists them. */
+/** The phases of a fresh install, in order: the setup screen's "step 2 of 5" and its label. */
 enum class Stage(
     val label: String,
 ) {
-    Download("download arch linux"),
-    Extract("unpack the system"),
-    Configure("configure pacman"),
-    Packages("install omarchy's apps"),
-    Agents("install coding agents"),
+    Download("downloading Linux"),
+    Extract("unpacking Linux"),
+    Configure("getting Linux ready"),
+    Packages("installing apps and tools"),
+    Agents("installing coding agents"),
 }
 
 /** Where the optional Linux system stands. The launcher works in every state; Linux features only when [Installed]. */
@@ -132,6 +150,9 @@ class Bootstrap(
 
     val isInstalled get() = _state.value == LinuxState.Installed
 
+    /** A fresh install is under way, not an update of an installed system. */
+    val settingUp get() = !journal.setupComplete && choiceFile.exists()
+
     /** An install was started (and may still need to finish), or one finished. */
     val wanted get() = journal.setupComplete || choiceFile.exists() || File(proot.filesDir, "rootfs-ready").exists()
 
@@ -157,20 +178,37 @@ class Bootstrap(
     private var stage = Stage.Download
     private var step = ""
 
+    /** The proot we ship for this device is x86_64 (an emulator): x86_64 Arch Linux, not Arch Linux ARM. */
+    private val x86 = File(context.applicationInfo.nativeLibraryDir).name == "x86_64"
+    private val tarballName = if (x86) X86_TARBALL else TARBALL
+
     private val steps =
         listOf(
-            Step("rootfs", Stage.Download, "Downloading Arch Linux ARM", network = true) { installRootfs() },
-            Step("etc-2", Stage.Configure, "Configuring the system", network = false) { configure() },
-            Step("keyring-1", Stage.Configure, "Initializing pacman keyring", network = false) {
-                guest("pacman-key --init && pacman-key --populate archlinuxarm")
+            Step("rootfs", Stage.Download, "Downloading Linux", network = true) { installRootfs() },
+            Step("etc-2", Stage.Configure, "Writing its settings", network = false) { configure() },
+            Step("keyring-1", Stage.Configure, "Setting up package signing keys", network = false) {
+                guest("pacman-key --init && pacman-key --populate ${if (x86) "archlinux" else "archlinuxarm"}")
             },
             // The ALARM image ships a kernel and firmware (~1 GB, split into sub-packages) we can't use.
-            Step("no-kernel-1", Stage.Configure, "Removing kernel packages", network = false) {
+            Step("no-kernel-1", Stage.Configure, "Removing parts a phone doesn't use", network = false) {
                 guest("pacman -Rdd --noconfirm linux-aarch64 \$(pacman -Qq | grep ^linux-firmware); true")
             },
-            Step("packages-1", Stage.Packages, "Installing packages", network = true) { guest(pacmanInstall(PACKAGES, refresh = true)) },
-            Step("keymap-1", Stage.Packages, "Compiling keymap", network = false, isDone = { proot.keymap.exists() }) { compileKeymap() },
-            Step("cliamp-$CLIAMP_VERSION", Stage.Packages, "Installing cliamp", network = true) { installCliamp() },
+            // Systems set up before bwrap joined NoExtract: add it, so GTK 4 apps install. Listed with the other
+            // configuring, so a fresh install's progress never steps back.
+            Step("noextract-bwrap-1", Stage.Configure, "Configuring packages", network = false) { noExtractBwrap() },
+            Step("packages-1", Stage.Packages, "Installing the terminal and its apps", network = true) {
+                // The x86_64 bootstrap is from 2024: today's packages are signed by keys it doesn't have yet.
+                guest((if (x86) "pacman -Sy --noconfirm archlinux-keyring && " else "") + pacmanInstall(PACKAGES, refresh = true))
+            },
+            Step("keymap-1", Stage.Packages, "Setting up the keyboard", network = false, isDone = { proot.keymap.exists() }) { compileKeymap() },
+            Step("cliamp-$CLIAMP_VERSION", Stage.Packages, "Installing the music player", network = true) { installCliamp() },
+            // Before the agents, so they can build things from their first session; installed systems get it in the background.
+            Step("devtools-1", Stage.Packages, "Installing Python and Node.js", network = true, optional = true) { guest(pacmanInstall(DEV_PACKAGES)) },
+            // The packages apps are built from (see omalauncher-new-app), so the first app an agent makes needn't wait for them.
+            Step("apptemplate-1", Stage.Packages, "Getting app building ready", network = true, optional = true) {
+                provisioner.sync()
+                guest("omalauncher-new-app --prepare")
+            },
             // Omarchy's themes were a step here ("omarchy-<ref>") until Linux became optional; ThemeStore fetches them now.
         )
 
@@ -257,7 +295,7 @@ class Bootstrap(
                 provisioner.forgetAll()
                 choiceFile.delete()
                 proot.keymap.delete()
-                context.cacheDir.listFiles { f -> f.name.startsWith(TARBALL) }?.forEach { it.delete() }
+                context.cacheDir.listFiles { f -> f.name.startsWith(tarballName) }?.forEach { it.delete() }
                 log.clear()
             }
             _state.value = LinuxState.NotInstalled
@@ -384,14 +422,14 @@ class Bootstrap(
      * still the same one (If-Range): "latest" moves, and two versions mustn't be spliced.
      */
     private fun obtainTarball(): File {
-        val external = context.getExternalFilesDir(null)?.let { File(it, TARBALL) }
+        val external = context.getExternalFilesDir(null)?.let { File(it, tarballName) }
         if (external != null && external.exists()) return external
-        val target = File(context.cacheDir, TARBALL)
+        val target = File(context.cacheDir, tarballName)
         if (target.exists()) return target
-        val partial = File(context.cacheDir, "$TARBALL.part")
-        val validator = File(context.cacheDir, "$TARBALL.version")
-        report(Stage.Download, "Downloading Arch Linux ARM", 0f)
-        val conn = URL(ROOTFS_URL).openConnection() as HttpURLConnection
+        val partial = File(context.cacheDir, "$tarballName.part")
+        val validator = File(context.cacheDir, "$tarballName.version")
+        report(Stage.Download, "Downloading Linux", 0f)
+        val conn = URL(if (x86) X86_ROOTFS_URL else ROOTFS_URL).openConnection() as HttpURLConnection
         conn.connectTimeout = 15_000
         conn.readTimeout = 30_000
         val have = if (partial.exists() && validator.exists()) partial.length() else 0L
@@ -403,6 +441,7 @@ class Bootstrap(
         if (conn.responseCode !in 200..299) error("download failed: HTTP ${conn.responseCode}")
         val start = if (resumed) have else 0L
         val total = conn.contentLengthLong.let { if (it > 0) it + start else -1L }
+        val began = System.nanoTime()
         (conn.getHeaderField("ETag") ?: conn.getHeaderField("Last-Modified"))?.let(validator::writeText) ?: validator.delete()
         conn.inputStream.use { input ->
             java.io.FileOutputStream(partial, resumed).use { out ->
@@ -416,9 +455,10 @@ class Bootstrap(
                     done += n
                     if (done - lastReport > 4 shl 20) {
                         lastReport = done
+                        val left = if (total > 0) timeLeft(done - start, total - done, (System.nanoTime() - began) / 1_000_000) else null
                         report(
                             Stage.Download,
-                            if (total > 0) "${done shr 20} of ${total shr 20} MB" else "${done shr 20} MB",
+                            listOfNotNull(if (total > 0) "${done shr 20} of ${total shr 20} MB" else "${done shr 20} MB", left).joinToString(" · "),
                             if (total > 0) done.toFloat() / total else null,
                         )
                     }
@@ -434,6 +474,7 @@ class Bootstrap(
 
     private fun extract(tarball: File) {
         report(Stage.Extract, "Starting", 0f)
+        val began = System.nanoTime()
         val root = proot.rootfs
         LauncherData.deleteTree(root)
         root.mkdirs()
@@ -446,7 +487,8 @@ class Bootstrap(
             var count = 0
             while (true) {
                 val entry = tar.nextEntry ?: break
-                val name = entry.name.removePrefix("./").trimEnd('/')
+                // Arch's x86_64 bootstrap has everything under root.x86_64/.
+                val name = entry.name.removePrefix("./").removePrefix("root.x86_64/").removePrefix("root.x86_64").trimEnd('/')
                 if (name.isEmpty() || skipEntry(name)) continue
                 val file = File(root, name)
                 file.parentFile?.mkdirs()
@@ -458,7 +500,7 @@ class Bootstrap(
                     }
                     // Hard links aren't allowed in app storage; copy the target instead.
                     entry.isLink -> {
-                        val target = File(root, entry.linkName.removePrefix("./"))
+                        val target = File(root, entry.linkName.removePrefix("./").removePrefix("root.x86_64/"))
                         if (target.exists()) target.copyTo(file, overwrite = true)
                     }
                     entry.isFile -> file.outputStream().use { tar.copyTo(it) }
@@ -466,7 +508,8 @@ class Bootstrap(
                 }
                 if (!entry.isSymbolicLink) runCatching { Os.chmod(file.path, entry.mode and 0x1ff or 0x180) }
                 if (++count % 500 == 0) {
-                    report(Stage.Extract, "$count files", counter.count.toFloat() / total)
+                    val left = timeLeft(counter.count, total - counter.count, (System.nanoTime() - began) / 1_000_000)
+                    report(Stage.Extract, listOfNotNull("$count files", left).joinToString(" · "), counter.count.toFloat() / total)
                 }
             }
         }
@@ -488,7 +531,9 @@ class Bootstrap(
         File(root, "etc/hosts").writeText("127.0.0.1 localhost\n::1 localhost\n")
         File(root, "etc/locale.conf").writeText("LANG=C.UTF-8\n")
         // The geo-balanced default mirror often lags behind; pacman falls through this list on 404s.
-        File(root, "etc/pacman.d/mirrorlist").writeText(MIRRORS.joinToString("") { "Server = http://$it/\$arch/\$repo\n" })
+        File(root, "etc/pacman.d/mirrorlist").writeText(
+            if (x86) X86_MIRRORS.joinToString("") { "Server = https://$it/\$repo/os/\$arch\n" } else MIRRORS.joinToString("") { "Server = http://$it/\$arch/\$repo\n" },
+        )
         // pacman drops privileges and uses Landlock for downloads; neither works under proot.
         // Its low-speed timeout aborts big packages on slow phone connections, every retry.
         val conf = File(root, "etc/pacman.conf")
@@ -498,6 +543,13 @@ class Bootstrap(
                 .replace(Regex("(?m)^(DownloadUser|CheckSpace|DisableSandbox|DisableDownloadTimeout|NoExtract)\\b.*\n"), "")
                 .replaceFirst("[options]", "[options]\nDisableSandbox\nDisableDownloadTimeout\n$NO_EXTRACT"),
         )
+    }
+
+    private fun noExtractBwrap() {
+        val conf = File(proot.rootfs, "etc/pacman.conf")
+        val text = conf.readText()
+        if ("usr/bin/bwrap" in text) return
+        conf.writeText(text.replace(Regex("(?m)^NoExtract = (.*)$")) { "NoExtract = ${it.groupValues[1]} usr/bin/bwrap" })
     }
 
     private fun compileKeymap() {
@@ -510,13 +562,18 @@ class Bootstrap(
     }
 
     private fun installCliamp() {
-        val bytes = URL(CLIAMP_URL).openStream().use { it.readBytes() }
+        val bytes = URL(CLIAMP_URL + if (x86) "amd64" else "arm64").openStream().use { it.readBytes() }
         writeAtomically(File(proot.rootfs, "usr/local/bin/cliamp"), bytes, executable = true)
     }
 
     private fun guest(script: String) {
         log.add("$ $script")
-        val code = proot.run(script) { line -> if (log.add(line)) report(stage, step) }
+        val pacman = PacmanProgress()
+        val code =
+            proot.run(script) { line ->
+                val progress = pacman.read(line)
+                if (log.add(line)) report(stage, step, progress)
+            }
         check(code == 0) { "`${script.take(60)}` failed (exit $code)" }
     }
 }
@@ -535,3 +592,49 @@ private class CountingInputStream(
         len: Int,
     ): Int = super.read(b, off, len).also { if (it > 0) count += it }
 }
+
+/**
+ * A guess at how long the rest takes at the pace so far: [done] units took [elapsedMs], [left] remain.
+ * Null for the first seconds, while the pace is still settling.
+ */
+internal fun timeLeft(
+    done: Long,
+    left: Long,
+    elapsedMs: Long,
+): String? {
+    if (done <= 0 || elapsedMs < 10_000) return null
+    val minutes = (left * elapsedMs / done + 59_999) / 60_000
+    return if (minutes <= 1) "about a minute left" else "about $minutes min left"
+}
+
+/**
+ * How far a pacman transaction got, from its output without a terminal: "Packages (N)" names how many,
+ * then each is downloaded (" name downloading...", the first half) and installed or removed ("installing
+ * name...", the second). Null until pacman said how many; other commands' output never says it.
+ */
+internal class PacmanProgress {
+    private var total = 0
+    private var downloaded = 0
+    private var installed = 0
+
+    fun read(raw: String): Float? {
+        val line = raw.substringAfterLast('\r').trim()
+        PACMAN_TOTAL.find(line)?.let {
+            total = it.groupValues[1].toInt()
+            downloaded = 0
+            installed = 0
+        }
+        if (total == 0) return null
+        when {
+            PACMAN_INSTALL.matches(line) -> installed++
+            PACMAN_DOWNLOAD.matches(line) -> downloaded++
+        }
+        // Cached packages aren't downloaded again, so the second half starts with the first install.
+        val done = if (installed > 0) 0.5f + 0.5f * installed / total else 0.5f * downloaded / total
+        return done.coerceAtMost(1f)
+    }
+}
+
+private val PACMAN_TOTAL = Regex("""^Packages \((\d+)\)""")
+private val PACMAN_DOWNLOAD = Regex("""^\S+ downloading\.\.\.$""")
+private val PACMAN_INSTALL = Regex("""^(installing|upgrading|reinstalling|downgrading|removing) \S+\.\.\.$""")

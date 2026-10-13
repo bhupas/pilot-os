@@ -1,0 +1,116 @@
+widget "AI usage" {
+  meta { owl: 8; description: "Today's tokens for Claude Code and Codex, read from their own session logs, with Claude's day by the hour. Tap it for sessions and what's running." }
+  page: 2
+  order: 3
+  size: 6x2
+  minSize: 3x2
+
+  requires { pacman: ["jq", "procps-ng", "findutils"] }
+
+  // Today's tokens (UTC day) from the agents' own session logs, so no API keys are needed.
+  // Claude Code: input + output + cache writes per message, messages counted once.
+  // Codex: each of today's sessions reports a running total; its last one counts.
+  source ai = cmd("""
+    d=$(date -u +%F)
+    claude=$(find ~/.claude/projects -name '*.jsonl' -newermt "$d" 2>/dev/null | xargs grep -h "\"timestamp\":\"$d" 2>/dev/null | jq -sc '
+      [.[] | select(.type == "assistant" and .message.usage != null)] | unique_by((.message.id // "") + (.requestId // "")) |
+      {tokens: (map(.message.usage | (.input_tokens // 0) + (.output_tokens // 0) + (.cache_creation_input_tokens // 0)) | add // 0),
+       sessions: (map(.sessionId) | unique | length),
+       hours: [range(24) as $h | map(select((.timestamp[11:13] | tonumber) == $h) | .message.usage.output_tokens // 0) | add // 0]}')
+    codex=$(ls ~/.codex/sessions/$(date +%Y/%m/%d)/*.jsonl 2>/dev/null | while read -r f; do grep '"token_count"' "$f" | tail -1; done | jq -sc '
+      {tokens: (map(.payload.info.total_token_usage.total_tokens // 0) | add // 0), sessions: length}')
+    printf '{"claude":%s,"codex":%s,"running":{"claude":%s,"codex":%s}}\n' "$claude" "$codex" "$(pgrep -x claude | wc -l)" "$(pgrep -x codex | wc -l)"
+  """) every 2m json timeout 30s
+
+  component Agent(name, tokens, sessions, running) {
+    Column {
+      gap: 0
+      Row {
+        gap: 6
+        align: center
+        Text { text: name; style: label; weight: 1 }
+        if running > 0 { Text { text: "● ${running}"; fontSize: 11; color: green; width: 32; align: end } }
+      }
+      Text {
+        text: tokens == null ? "…" : tokens >= 1000000 ? "${round(tokens / 1000000, 1)}M" : tokens >= 1000 ? "${round(tokens / 1000)}k" : "${tokens}"
+        style: title
+        color: tokens > 0 ? foreground : muted
+      }
+      Text { text: sessions == 1 ? "1 session" : "${sessions ?? 0} sessions"; style: small; color: muted }
+    }
+  }
+
+  // Tokens as 1.2M, 34k or 512: today's total, then Claude's and Codex's.
+  let short = [(ai.claude.tokens ?? 0) + (ai.codex.tokens ?? 0), ai.claude.tokens, ai.codex.tokens]
+    .map(t => t == null ? "…" : t >= 1000000 ? "${round(t / 1000000, 1)}M" : t >= 1000 ? "${round(t / 1000)}k" : "${t}")
+
+  onTap: screen()
+
+  component Item(label, value) {
+    Row {
+      gap: 16
+      align: center
+      padding: [20, 16]
+      Text { text: label; fontSize: 16; maxLines: 1 }
+      Text { text: value; fontSize: 16; color: muted; align: end; weight: 1; maxLines: 1 }
+    }
+  }
+
+  component Usage(tokens, sessions, running) {
+    Column {
+      gap: 0
+      background: surface
+      radius: 28
+      clip: true
+      Item { label: "Tokens"; value: tokens }
+      Spacer { height: 1; fill: width; background: border }
+      Item { label: "Sessions"; value: "${sessions ?? 0}" }
+      Spacer { height: 1; fill: width; background: border }
+      Item { label: "Running now"; value: "${running ?? 0}" }
+    }
+  }
+
+  Column {
+    gap: 6
+    Text { text: "AI TOKENS TODAY"; style: label; color: muted }
+    Row {
+      gap: 12
+      Agent { name: "claude"; tokens: ai.claude.tokens; sessions: ai.claude.sessions; running: ai.running.claude; weight: 1 }
+      Agent { name: "codex"; tokens: ai.codex.tokens; sessions: ai.codex.sessions; running: ai.running.codex; weight: 1 }
+    }
+    // Claude's output tokens per hour of the day.
+    Sparkline { values: ai.claude.hours; color: accent; area: true; fill: width; weight: 1 }
+  }
+
+  screen {
+    title: "AI usage"
+    Column {
+      scroll: true
+      gap: 12
+      padding: [0, 4, 0, 24]
+      Column {
+        gap: 0
+        Text { text: ai == null ? "…" : short[0]; fontSize: 48; bold: true; maxLines: 1 }
+        Text { text: "tokens today (UTC) in ${(ai.claude.sessions ?? 0) + (ai.codex.sessions ?? 0)} sessions"; fontSize: 16; color: muted; maxLines: 1 }
+      }
+      Text { text: "Claude Code"; fontSize: 14; bold: true; color: accent; padding: [4, 8, 0, 0] }
+      Usage { tokens: short[1]; sessions: ai.claude.sessions; running: ai.running.claude }
+      Text { text: "Codex"; fontSize: 14; bold: true; color: accent; padding: [4, 8, 0, 0] }
+      Usage { tokens: short[2]; sessions: ai.codex.sessions; running: ai.running.codex }
+      Text { text: "Claude's output by the hour"; fontSize: 14; bold: true; color: accent; padding: [4, 8, 0, 0] }
+      Column {
+        gap: 8
+        background: surface
+        radius: 28
+        padding: 20
+        Sparkline { values: ai.claude.hours; min: 0; color: accent; area: true; fill: width; height: 120 }
+        Row {
+          Text { text: "00:00"; fontSize: 13; color: muted; weight: 1 }
+          Text { text: "12:00"; fontSize: 13; color: muted; weight: 1; align: center }
+          Text { text: "23:00 UTC"; fontSize: 13; color: muted; weight: 1; align: end }
+        }
+      }
+      Text { text: "Manage agents"; fontSize: 16; bold: true; align: center; fill: width; background: accent; color: background; radius: 24; padding: [24, 14]; onTap: launcher("agents") }
+    }
+  }
+}

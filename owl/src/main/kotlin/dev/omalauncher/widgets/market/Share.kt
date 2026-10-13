@@ -16,7 +16,7 @@ import java.util.zip.Inflater
 /**
  * A whole widget file in a link, to pass on as a QR code:
  *
- *     https://simonschubert.github.io/omarchy-widgets/w#owl1.<data>
+ *     https://bhupas.github.io/omarchy-widgets/w#owl1.<data>
  *
  * `<data>` is the file's UTF-8 bytes, raw DEFLATE-compressed (no zlib or gzip
  * header), in unpadded base64url. It sits after the `#`, so it never reaches a
@@ -28,8 +28,11 @@ import java.util.zip.Inflater
  */
 object Share {
     const val PREFIX = "owl1."
-    const val LINK = "https://simonschubert.github.io/omarchy-widgets/w#"
-    const val HOST = "simonschubert.github.io"
+    const val LINK = "https://bhupas.github.io/omarchy-widgets/w#"
+    const val HOST = "bhupas.github.io"
+
+    /** Where shared links point: this store's site, and the one it was forked from, whose links are still around. */
+    val HOSTS = setOf(HOST, "simonschubert.github.io")
     const val PATH = "/omarchy-widgets/w"
 
     /** What a version 40 QR code holds in byte mode at error correction L. */

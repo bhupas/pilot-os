@@ -1,4 +1,5 @@
 widget "weather" {
+  meta { owl: 8; description: "The temperature and sky where you are, from wttr.in. Tap it for humidity, wind, rain, pressure, UV and the sun." }
   page: 2
   order: 1
   size: 6x2
@@ -6,13 +7,72 @@ widget "weather" {
 
   // Straight from Android: no curl, no shell.
   source now = http("https://wttr.in/?format=%t+%C") every 30m timeout 8s status
-  source place = http("https://wttr.in/?format=%l") every 30m timeout 8s
+  // The place, then humidity, wind, rain, pressure, UV, sunrise and sunset, separated by ;
+  source place = http("https://wttr.in/?format=%l;%h;%w;%p;%P;%u;%S;%s") every 30m timeout 8s
+  let info = split(place ?? "", ";")
 
-  onTap: url("https://wttr.in")
+  onTap: screen()
+
+  component Item(label, value) {
+    Row {
+      gap: 16
+      align: center
+      padding: [20, 16]
+      Text { text: label; fontSize: 16; maxLines: 1 }
+      Text { text: value; fontSize: 16; color: muted; align: end; weight: 1; maxLines: 1 }
+    }
+  }
+
+  // "+12°C Partly cloudy" fits one line from 5 columns; narrower, the sky gets its own.
+  let wide = (cols ?? 6) >= 5
 
   Column {
-    Text { text: "weather"; style: muted }
-    Text { text: now == null ? null : now.ok ? now.out : "offline"; style: title; color: cyan }
-    Text { text: place; style: small }
+    Text { text: "WEATHER"; style: label; color: muted }
+    Text { text: now == null ? null : !now.ok ? "offline" : wide ? now.out : words(now.out)[0]; style: title; color: cyan }
+    if !wide && now.ok {
+      Text { text: join(words(now.out).drop(1), " "); style: small; maxLines: 1 }
+    }
+    Text { text: place == null ? null : info[0]; style: small; maxLines: 1 }
+  }
+
+  screen {
+    title: "weather"
+    Column {
+      scroll: true
+      gap: 12
+      padding: [0, 4, 0, 24]
+      Column {
+        gap: 0
+        Text { text: now == null ? null : now.ok ? words(now.out)[0] : "Offline"; fontSize: 48; bold: true; color: cyan; maxLines: 1 }
+        Text { text: now == null ? "Loading…" : now.ok ? "${join(words(now.out).drop(1), " ")} · ${info[0]}" : "wttr.in can't be reached"; fontSize: 16; color: muted; maxLines: 2 }
+      }
+      Text { text: "Right now"; fontSize: 14; bold: true; color: accent; padding: [4, 8, 0, 0] }
+      Column {
+        gap: 0
+        background: surface
+        radius: 28
+        clip: true
+        Item { label: "Humidity"; value: info[1] }
+        Spacer { height: 1; fill: width; background: border }
+        Item { label: "Wind"; value: info[2] }
+        Spacer { height: 1; fill: width; background: border }
+        Item { label: "Rain, 3 hours"; value: info[3] }
+        Spacer { height: 1; fill: width; background: border }
+        Item { label: "Pressure"; value: info[4] }
+        Spacer { height: 1; fill: width; background: border }
+        Item { label: "UV index"; value: info[5] }
+      }
+      Text { text: "Sun"; fontSize: 14; bold: true; color: accent; padding: [4, 8, 0, 0] }
+      Column {
+        gap: 0
+        background: surface
+        radius: 28
+        clip: true
+        Item { label: "Sunrise"; value: sub(info[6], 0, 5) }
+        Spacer { height: 1; fill: width; background: border }
+        Item { label: "Sunset"; value: sub(info[7], 0, 5) }
+      }
+      Text { text: "Open the forecast"; fontSize: 16; bold: true; align: center; fill: width; background: accent; color: background; radius: 24; padding: [24, 14]; onTap: url("https://wttr.in") }
+    }
   }
 }

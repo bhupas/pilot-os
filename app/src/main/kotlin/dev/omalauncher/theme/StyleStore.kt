@@ -7,7 +7,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.omalauncher.LauncherData
 import dev.omalauncher.linux.TerminalText
-import dev.omalauncher.ui.Corners
 import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.upgrade.Managed
 import dev.omalauncher.upgrade.Policy
@@ -257,14 +256,12 @@ class StyleStore(
             themes.getString("background", null)?.let { s = s.with(Style.BACKGROUND, it) }
             s = s.with(Style.MONOCHROME_ICONS, themes.getBoolean("mono_icons", false))
             s = s.with(Style.APP_TILES, !themes.getBoolean("bare_app_icons", false))
-            s = s.with(Style.RECENT_APPS, themes.getBoolean("recent_apps", true))
             // Framed was the default then; it's written out, as it no longer is.
             // Only a choice made in the Style menu: unset, the bars take today's default.
             if (themes.contains("framed_system_bars")) {
                 val framed = themes.getBoolean("framed_system_bars", false)
                 s = s.with(Style.STATUS_BAR.framed, framed).with(Style.NAVIGATION_BAR.framed, framed)
             }
-            s = s.with(Style.CORNER_SCALE, Corners.of(themes.getString("corners", null)).scale.toDouble())
             launcher.getString("terminal_font", null)?.let { s = s.with(Style.TERMINAL_FONT, it) }
             s = s.with(Style.TERMINAL_TEXT, TerminalText.of(launcher.getString("terminal_text", null)).em.toDouble())
             return s

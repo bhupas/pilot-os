@@ -1,0 +1,68 @@
+widget "processes" {
+  meta { owl: 8; description: "The Linux processes using the most memory. Tap it for the top twenty and btop." }
+  page: 3
+  order: 2
+  size: 3x2
+  minSize: 3x2
+
+  requires { pacman: ["procps-ng", "btop"] }
+
+  source top = cmd('ps -eo rss=,comm= --sort=-rss | head -20') every 10s
+  // "  81234 firefox" -> {mem: bytes, name: "firefox"}
+  let procs = lines(top).map(l => { mem: num(words(l)[0]) * 1024, name: words(l)[1] })
+  let biggest = max(procs.map(p => p.mem))
+
+  onTap: screen()
+
+  Column {
+    gap: 6
+    Text { text: "TOP MEMORY"; style: label; color: muted }
+    // About two fit per row of tile: 2 on 2 rows, 4 on 3, 6 from 4 (the screen has the rest).
+    for p in procs.take(min((rows ?? 5) * 2 - 2, 6)) key p.name {
+      Column {
+        gap: 2
+        Row {
+          Text { text: p.name; fontSize: 12; maxLines: 1; weight: 1 }
+          Text { text: fmtBytes(p.mem); fontSize: 12; color: muted; width: 48; align: end }
+        }
+        Progress { value: p.mem; max: biggest; height: 2; fill: width; animate value: spring() }
+      }
+    }
+  }
+
+  screen {
+    title: "processes"
+    Column {
+      scroll: true
+      gap: 12
+      padding: [0, 4, 0, 24]
+      Column {
+        gap: 0
+        Text { text: fmtBytes(procs[0].mem); fontSize: 48; bold: true; maxLines: 1 }
+        Text { text: top == null ? null : "${procs[0].name} uses the most memory"; fontSize: 16; color: muted; maxLines: 1 }
+      }
+      Text { text: "Top ${len(procs)} by memory"; fontSize: 14; bold: true; color: accent; padding: [4, 8, 0, 0] }
+      Column {
+        gap: 0
+        background: surface
+        radius: 28
+        clip: true
+        for p, i in procs {
+          Spacer { height: 1; fill: width; background: border; visible: i > 0 }
+          Column {
+            gap: 6
+            padding: [20, 14]
+            Row {
+              gap: 16
+              align: center
+              Text { text: p.name; fontSize: 16; weight: 1; maxLines: 1 }
+              Text { text: fmtBytes(p.mem); fontSize: 16; color: muted; width: 72; align: end }
+            }
+            Progress { value: p.mem; max: biggest; fill: width; height: 4 }
+          }
+        }
+      }
+      Text { text: "Open btop"; fontSize: 16; bold: true; align: center; fill: width; background: accent; color: background; radius: 24; padding: [24, 14]; onTap: terminal("btop") }
+    }
+  }
+}

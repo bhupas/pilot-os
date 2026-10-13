@@ -1,0 +1,874 @@
+package dev.omalauncher.ui
+
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import dev.omalauncher.Runtime
+import dev.omalauncher.ScheduledAsk
+import dev.omalauncher.linux.AGENTS
+import dev.omalauncher.linux.AGENT_HOME
+import dev.omalauncher.linux.Agent
+import dev.omalauncher.linux.AndroidBridge
+import dev.omalauncher.linux.inAgentHome
+import dev.omalauncher.linux.shellQuote
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.Writer
+import java.util.concurrent.Executors
+import kotlin.concurrent.thread
+
+private const val TAG = "agent-session"
+private const val NOTIFY_DONE = "chat_notify_done"
+private const val RETURN_WHEN_DONE = "chat_return_when_done"
+
+/** What an agent says when its sign-in is gone or was never there. */
+private val SIGN_IN =
+    Regex("failed to authenticate|oauth token|invalid api key|please run /login|please log in|not logged in|401 unauthorized|missing bearer", RegexOption.IGNORE_CASE)
+
+/** Agents the launcher's own chat can run: Claude Code over its protocol, Codex once per message. The others use a terminal. */
+val CHAT_AGENTS = setOf("claude", "codex")
+
+/** The agent the chat runs: the default one if the chat can run it ([CHAT_AGENTS]), else an installed one that it can. */
+fun Runtime.chatAgent(): Agent =
+    agents.default?.takeIf { it.bin in CHAT_AGENTS }
+        ?: agents.installed.firstOrNull { it.bin in CHAT_AGENTS }
+        ?: AGENTS.first { it.bin == "claude" }
+
+/**
+ * The chat with [chatAgent], made on first use and kept by [Runtime], so it outlives the screen and alarms reach it.
+ * Picking another agent starts a chat with that one.
+ */
+fun Runtime.chatSession(): AgentSession {
+    val agent = chatAgent()
+    chat?.takeIf { it.agent.bin == agent.bin }?.let { return it }
+    chat?.close()
+    return AgentSession(this, agent).also { chat = it }
+}
+
+/** One line in the chat with an agent. */
+sealed interface ChatEntry {
+    val id: Long
+
+    /** What the user typed. */
+    data class User(override val id: Long, val text: String) : ChatEntry
+
+    /** The agent's prose. Its [text] grows as the turn streams in. */
+    data class Assistant(override val id: Long, var text: String) : ChatEntry
+
+    /** A tool the agent ran, named plainly ("ran a command", "edited water.owl"); [detail] is a short result. */
+    data class Work(override val id: Long, val label: String, var detail: String? = null, var failed: Boolean = false) : ChatEntry
+
+    /** The agent using the phone (the `android` command), shown apart so the user sees it act. */
+    data class Phone(override val id: Long, val action: String, var result: String? = null) : ChatEntry
+
+    /** The pictures the agent looked at in its turn (a widget's previews, an app's screenshot), by their files on the phone. */
+    data class Preview(override val id: Long, val files: List<String>) : ChatEntry
+
+    /** Something went wrong (the process died, a bad line). */
+    data class Problem(override val id: Long, val text: String) : ChatEntry
+}
+
+/** A message for the agent at a set time ([dev.omalauncher.ScheduledAsk]), maybe [daily]; [request] tells its alarm apart. */
+data class Scheduled(
+    val request: Int,
+    val text: String,
+    val at: Long,
+    val daily: Boolean = false,
+)
+
+/** One of the agent's connectors (an MCP server) and how it's doing: connected, needs-auth, failed, pending or disabled. */
+data class Connector(
+    val name: String,
+    val status: String,
+) {
+    /** Its name without where it comes from ("plugin:sales:slack" -> "slack", "claude.ai Gmail" -> "Gmail"). */
+    val label get() = name.substringAfterLast(':').removePrefix("claude.ai ").trim()
+}
+
+/** An earlier conversation with the agent: its id, its first message, and when it was last written. */
+data class PastChat(
+    val id: String,
+    val title: String,
+    val at: Long,
+)
+
+/** A choice the agent is waiting on (its AskUserQuestion), rendered as tappable options. */
+class Ask(
+    val requestId: String,
+    val input: JSONObject,
+    val questions: List<Question>,
+) {
+    class Question(
+        val header: String,
+        val text: String,
+        val multi: Boolean,
+        val options: List<String>,
+    )
+}
+
+/**
+ * A chat with a coding agent, in the launcher's own UI instead of a terminal. It drives Claude Code over its
+ * stream-json protocol: the user's lines go in as messages, the agent's prose, tool use and questions come back
+ * as [entries]. Tool use is allowed without asking (the guest is sandboxed, and phone actions confirm on the
+ * phone), except the agent's questions, which become tappable options. Codex has no such protocol: each message
+ * runs `codex exec --json` on the same conversation ([codexEvent]). If a process dies, the next message starts it
+ * again on the same conversation.
+ */
+class AgentSession(
+    private val runtime: Runtime,
+    val agent: Agent,
+) {
+    /** Claude Code, which talks a two-way protocol; the other chat agent (Codex) runs once per message instead. */
+    val isClaude = agent.bin == "claude"
+
+    /** What signs the agent in, in a terminal. */
+    val signInCommand = if (isClaude) "claude auth login" else "${agent.bin} login"
+
+    private val main = Handler(Looper.getMainLooper())
+    private val io = Executors.newSingleThreadExecutor { Thread(it, "agent-stdin") }
+    private var writer: Writer? = null
+    private var process: Process? = null
+    private var nextId = 1L
+
+    /** Claude Code's id for the conversation, to resume it after its process died or in a terminal. */
+    var sessionId: String? = null
+        private set
+
+    /** Whether this turn used the phone, so the overlay says when it's done. */
+    private var usedPhone = false
+
+    /** Pictures the agent read this turn, by their host paths; shown under its reply when the turn ends. */
+    private val looked = LinkedHashSet<String>()
+
+    val entries = mutableStateListOf<ChatEntry>()
+
+    /** The agent is working (a turn is in flight). */
+    var thinking by mutableStateOf(false)
+        private set
+
+    /** The question the agent is waiting on, if any. */
+    var ask by mutableStateOf<Ask?>(null)
+        private set
+
+    /** The phone action in flight, for the overlay; null when the agent isn't using the phone. */
+    var phoneAction by mutableStateOf<ChatEntry.Phone?>(null)
+        private set
+
+    /** What the agent is doing now (its newest tool, "editing notes.md"); null while it's thinking. */
+    var step by mutableStateOf<String?>(null)
+        private set
+
+    /** When the current turn started ([SystemClock.elapsedRealtime]), for the time it's taken. */
+    var since by mutableStateOf(0L)
+        private set
+
+    /** The agent's own slash commands (name without the slash, and what it does), from its startup; for the chat's "/" menu. */
+    var commands by mutableStateOf<List<Pair<String, String>>>(emptyList())
+        private set
+
+    /** The agent's last answer was that it needs signing in again; the chat offers to. */
+    var needsSignIn by mutableStateOf(false)
+        private set
+
+    /** How much of the model's context the conversation fills, in tokens, as of the last reply. */
+    var contextTokens by mutableStateOf(0)
+        private set
+
+    /** The model's context window, from Claude Code's turn results. */
+    var contextWindow by mutableStateOf(200_000)
+        private set
+
+    /** What's typed in the chat's bar and not sent yet; kept while the chat is closed, and filled by a share. */
+    var draft by mutableStateOf("")
+
+    /** Files to go with the next message, by their path in Linux (see [attach]). */
+    val attachments = mutableStateListOf<String>()
+
+    /**
+     * Copies [uri] (a photo, a PDF, anything shared or picked) into Linux for the agent to read, and adds it to
+     * [attachments]. Blocking: call it off the main thread; it hands the path to the main thread itself.
+     */
+    fun attach(uri: android.net.Uri) {
+        val resolver = runtime.context.contentResolver
+        val shown =
+            runCatching {
+                resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+            }.getOrNull() ?: "file"
+        val name = System.currentTimeMillis().toString(36) + "-" + shown.replace(Regex("[^A-Za-z0-9._-]"), "_").takeLast(60)
+        val file = runtime.proot.hostFile("$AGENT_HOME/attachments/$name").also { it.parentFile?.mkdirs() }
+        val copied = runCatching { resolver.openInputStream(uri)?.use { input -> file.outputStream().use { input.copyTo(it) } } != null }.getOrDefault(false)
+        if (copied) main.post { attachments += "$AGENT_HOME/attachments/$name" }
+    }
+
+    /** The agent's connectors as of the last [refreshConnectors]; null until it answers. */
+    var connectors by mutableStateOf<List<Connector>?>(null)
+        private set
+
+    /** Where Claude Code keeps the transcripts of conversations started in the agent's folder. */
+    private val transcripts get() = java.io.File(runtime.proot.home, ".claude/projects/" + AGENT_HOME.replace('/', '-'))
+
+    /** Earlier conversations, newest first, each titled by its first message. Blocking: reads the transcripts. */
+    fun pastChats(): List<PastChat> =
+        if (!isClaude) emptyList() else transcripts.listFiles { f -> f.extension == "jsonl" }.orEmpty().sortedByDescending { it.lastModified() }.take(40).mapNotNull { f ->
+            val first = runCatching { f.useLines { lines -> lines.mapNotNull(::userText).firstOrNull() } }.getOrNull() ?: return@mapNotNull null
+            PastChat(f.nameWithoutExtension, first.lineSequence().first().take(80), f.lastModified())
+        }
+
+    /** What the user typed in a transcript line, or null for anything else (tool results, the agent's own notes). */
+    private fun userText(line: String): String? {
+        val o = runCatching { JSONObject(line) }.getOrNull() ?: return null
+        if (o.optString("type") != "user" || o.optBoolean("isMeta")) return null
+        val content = o.optJSONObject("message")?.opt("content")
+        val text =
+            when (content) {
+                is String -> content
+                is JSONArray -> (0 until content.length()).mapNotNull { content.optJSONObject(it)?.takeIf { b -> b.optString("type") == "text" }?.optString("text") }.joinToString("\n")
+                else -> null
+            }
+        // Slash commands and reminders are wrapped in tags; they aren't what the user said.
+        return text?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("<") }
+    }
+
+    /** Opens conversation [id]: its messages on screen, and the next message carries it on. Blocking: call off the main thread. */
+    fun resume(id: String) {
+        val lines = runCatching { java.io.File(transcripts, "$id.jsonl").readLines() }.getOrDefault(emptyList())
+        main.post {
+            clear()
+            for (line in lines) {
+                userText(line)?.let { entries += ChatEntry.User(nextId++, it) }
+                val o = runCatching { JSONObject(line) }.getOrNull() ?: continue
+                if (o.optString("type") != "assistant") continue
+                val content = o.optJSONObject("message")?.optJSONArray("content") ?: continue
+                for (i in 0 until content.length()) {
+                    val b = content.optJSONObject(i) ?: continue
+                    when (b.optString("type")) {
+                        "text" -> b.optString("text").takeIf { it.isNotBlank() }?.let { entries += ChatEntry.Assistant(nextId++, it) }
+                        "tool_use" -> if (b.optString("name") != "AskUserQuestion") entries += ChatEntry.Work(nextId++, toolLabel(b.optString("name"), b.optJSONObject("input") ?: JSONObject()))
+                    }
+                }
+            }
+            sessionId = id
+        }
+    }
+
+    /** Asks the agent for its connectors (starting it if needed); [connectors] follows. */
+    fun refreshConnectors() {
+        if (!isClaude) return
+        if (process == null) start()
+        write(JSONObject().put("type", "control_request").put("request_id", "mcp-${nextId++}").put("request", JSONObject().put("subtype", "mcp_status")))
+    }
+
+    /** Whether the chat is on screen now; while it isn't, a finished turn or a question comes as a notification. */
+    var watched = false
+
+    private val prefs = runtime.context.getSharedPreferences("launcher", android.content.Context.MODE_PRIVATE)
+
+    /** Tell the user when a turn ends while they're elsewhere (the chat's settings). */
+    var notifyDone by mutableStateOf(prefs.getBoolean(NOTIFY_DONE, true))
+        private set
+
+    fun notifyDone(on: Boolean) {
+        notifyDone = on
+        prefs.edit().putBoolean(NOTIFY_DONE, on).apply()
+    }
+
+    /** Come back to the chat when a turn that used the phone ends (the chat's settings). */
+    var returnWhenDone by mutableStateOf(prefs.getBoolean(RETURN_WHEN_DONE, true))
+        private set
+
+    fun returnWhenDone(on: Boolean) {
+        returnWhenDone = on
+        prefs.edit().putBoolean(RETURN_WHEN_DONE, on).apply()
+    }
+
+    /** Messages waiting for their time; see [dev.omalauncher.ScheduledAsk]. */
+    val scheduled = mutableStateListOf<Scheduled>().apply { addAll(ScheduledAsk.saved(runtime.context)) }
+
+    /** Turn results still to come: one per message sent. Only the last ends the turn, so a late one can't end the next. */
+    private var pending = 0
+
+    /** Bumped by each [stop], so a stop's fallback only acts on its own turn. */
+    private var stops = 0
+
+    /** Holds the CPU awake through a turn nobody's watching start (a scheduled task); see [keepAwake]. */
+    private var awake: android.os.PowerManager.WakeLock? = null
+
+    /** Keeps the phone from sleeping until this turn ends (at most ten minutes), for a scheduled task with the screen off. */
+    fun keepAwake() {
+        if (awake?.isHeld == true) return
+        awake =
+            runtime.context.getSystemService(android.os.PowerManager::class.java)
+                .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "omalauncher:agent-turn")
+                .apply { acquire(10 * 60 * 1000L) }
+    }
+
+    /** The assistant line the current turn is streaming into. */
+    private var streaming: ChatEntry.Assistant? = null
+
+    /** Sends [text] as the user's message; false if it can't go now (empty, or a question is waiting). */
+    fun send(text: String): Boolean {
+        val t = text.trim()
+        if ((t.isEmpty() && attachments.isEmpty()) || ask != null) return false
+        // Codex takes one message per run: another waits until this one is done.
+        if (!isClaude && thinking) return false
+        // Attached files go as their paths in Linux, for the agent to open (images and PDFs it can see).
+        val files = attachments.toList()
+        attachments.clear()
+        entries += ChatEntry.User(nextId++, (listOf(t) + files.map { "Attached: " + it.substringAfterLast('/').substringAfter('-') }).filter { it.isNotEmpty() }.joinToString("\n"))
+        streaming = null
+        startTurn()
+        val content = if (files.isEmpty()) t else (t.ifEmpty { "Have a look at these." } + "\n\nAttached files (read them): " + files.joinToString(", "))
+        if (!isClaude) {
+            runCodex(content)
+            return true
+        }
+        if (process == null) start()
+        pending++
+        write(JSONObject().put("type", "user").put("message", JSONObject().put("role", "user").put("content", content)))
+        return true
+    }
+
+    private fun startTurn() {
+        if (!thinking) since = SystemClock.elapsedRealtime()
+        thinking = true
+        step = null
+    }
+
+    /** Stops the turn in flight, a question it's waiting on included; the conversation stays. */
+    fun stop() {
+        if ((!thinking && ask == null) || process == null) return
+        if (!isClaude) {
+            entries += ChatEntry.Work(nextId++, "stopped")
+            close()
+            return
+        }
+        write(JSONObject().put("type", "control_request").put("request_id", "stop-${nextId++}").put("request", JSONObject().put("subtype", "interrupt")))
+        entries += ChatEntry.Work(nextId++, "stopped")
+        step = "stopping"
+        ask = null
+        AndroidBridge.screen?.dismissAsk()
+        // The interrupted turn's result ends it. A command or a step on the phone can keep the agent going past an
+        // interrupt: then its process ends, so it really stops, and the next message resumes the conversation.
+        val stop = ++stops
+        main.postDelayed({ if (thinking && stops == stop) close() }, 2000)
+    }
+
+    /**
+     * After the agent asked to be signed in again: asks it whether it is now (the user may have signed in in a terminal
+     * since), and if so drops the banner and restarts it, since a process started before the sign-in keeps failing.
+     */
+    fun checkSignIn() {
+        if (!needsSignIn) return
+        val command = if (isClaude) "claude auth status --json" else "${agent.bin} login status"
+        thread(name = "sign-in-check", isDaemon = true) {
+            val out = guestOutput(runtime, inAgentHome(command))
+            val signedIn = if (isClaude) Regex("\"loggedIn\"\\s*:\\s*true").containsMatchIn(out) else out.lineSequence().any { it.trim().startsWith("Logged in") }
+            if (!signedIn) return@thread
+            main.post {
+                if (!needsSignIn) return@post
+                needsSignIn = false
+                if (!thinking) {
+                    close()
+                    warm()
+                }
+            }
+        }
+    }
+
+    /** Starts the agent before the first message, so the reply doesn't also wait for it to start (a few seconds in proot). */
+    fun warm() {
+        if (isClaude && process == null) start()
+    }
+
+    /** Has the agent summarize the conversation so far and carry on from the summary, freeing its context. */
+    fun compact() {
+        if (!isClaude || thinking || ask != null) return
+        entries += ChatEntry.Work(nextId++, "compacting the conversation")
+        startTurn()
+        if (process == null) start()
+        pending++
+        write(JSONObject().put("type", "user").put("message", JSONObject().put("role", "user").put("content", "/compact")))
+    }
+
+    /** Starts over: a new conversation, with nothing on screen. Scheduled messages stay. */
+    fun clear() {
+        AndroidBridge.screen?.dismissAsk()
+        close()
+        entries.clear()
+        ask = null
+        sessionId = null
+        lastTool = null
+        contextTokens = 0
+        needsSignIn = false
+        looked.clear()
+        turnEnded()
+    }
+
+    /** Answers the agent's question with the picked option labels per question. */
+    fun answer(selections: List<List<String>>) {
+        val a = ask ?: return
+        ask = null
+        AndroidBridge.screen?.dismissAsk()
+        startTurn()
+        val answers = JSONObject()
+        a.questions.forEachIndexed { i, q -> answers.put(q.text, selections.getOrElse(i) { emptyList() }.joinToString(", ")) }
+        val updated = JSONObject(a.input.toString()).put("answers", answers)
+        control(a.requestId, JSONObject().put("behavior", "allow").put("updatedInput", updated))
+    }
+
+    /** Ends the agent's process; the conversation goes on with the next message (resumed). A turn in flight ends. */
+    fun close() {
+        val w = writer
+        io.execute { runCatching { w?.close() } }
+        process?.destroy()
+        process = null
+        writer = null
+        ask = null
+        pending = 0
+        if (thinking) turnEnded()
+    }
+
+    private fun start() {
+        // Manual mode so the agent's questions reach us as can_use_tool with requires_user_interaction; we allow
+        // every other tool at once, so it doesn't stop to ask. stream-json both ways makes it a back-and-forth.
+        val cmd =
+            "mkdir -p $AGENT_HOME && cd $AGENT_HOME && exec ${agent.bin} -p --input-format stream-json " +
+                "--output-format stream-json --verbose --permission-mode manual --permission-prompt-tool stdio" +
+                // A phone chat wants quick answers: Sonnet, with less deliberation per turn than Claude Code's default.
+                " --model sonnet --settings " + shellQuote("{\"effortLevel\":\"low\"}") +
+                (sessionId?.let { " --resume " + shellQuote(it) } ?: "") +
+ " --append-system-prompt " + shellQuote(listOfNotNull(runtime.userName.takeIf { it.isNotBlank() }?.let { "The user's name is $it." }, MEMORY_PROMPT).joinToString(" "))
+        val p = runtime.proot.process(cmd).start()
+        process = p
+        writer = p.outputStream.bufferedWriter()
+        // The handshake, then each user message; replies stream back on stdout.
+        write(JSONObject().put("type", "control_request").put("request_id", "init").put("request", JSONObject().put("subtype", "initialize")))
+        thread(name = "agent-stdout", isDaemon = true) { read(p) }
+    }
+
+    private fun write(obj: JSONObject) {
+        val line = obj.toString()
+        // This process's stdin, as of now: a write still queued when a new process starts mustn't land in it.
+        val w = writer
+        io.execute {
+            runCatching {
+                w?.apply {
+                    write(line)
+                    write("\n")
+                    flush()
+                }
+            }.onFailure { Log.w(TAG, "write failed", it) }
+        }
+    }
+
+    private fun control(
+        requestId: String,
+        response: JSONObject,
+    ) = write(
+        JSONObject().put("type", "control_response").put(
+            "response",
+            JSONObject().put("subtype", "success").put("request_id", requestId).put("response", response),
+        ),
+    )
+
+    private fun read(p: Process) {
+        try {
+            p.inputStream.bufferedReader().forEachLine { line ->
+                val o = runCatching { JSONObject(line) }.getOrNull() ?: return@forEachLine
+                main.post { if (process === p) handle(o) }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "read stopped", e)
+        }
+        main.post {
+            // Closed on purpose (a new chat) or already replaced: nothing to say.
+            if (process !== p) return@post
+            process = null
+            writer = null
+            if (thinking || ask != null) entries += ChatEntry.Problem(nextId++, "${agent.name} stopped unexpectedly. Send a message to pick up where it left off.")
+            ask = null
+            AndroidBridge.screen?.dismissAsk()
+            turnEnded()
+        }
+    }
+
+    private fun handle(o: JSONObject) {
+        // A subagent's own messages (from the Task tool) aren't the conversation; its result comes back as a tool result.
+        if (o.opt("parent_tool_use_id") is String) return
+        when (o.optString("type")) {
+            "system" -> {
+                o.optString("session_id").takeIf { it.isNotEmpty() }?.let { sessionId = it }
+                if (commands.isEmpty()) o.optJSONArray("slash_commands")?.let { a -> commands = (0 until a.length()).map { a.optString(it).removePrefix("/") to "" }.filter { it.first.isNotBlank() } }
+                if (o.optString("subtype") == "compact_boundary") contextTokens = 0
+            }
+            "assistant" -> assistant(o.optJSONObject("message"))
+            "control_request" -> request(o)
+            "control_response" -> {
+                val r = o.optJSONObject("response")
+                val id = r?.optString("request_id").orEmpty()
+                r?.optJSONObject("response")?.let { body ->
+                    if (id.startsWith("mcp-")) {
+                        body.optJSONArray("mcpServers")?.let { a -> connectors = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { Connector(it.optString("name"), it.optString("status")) } }
+                    }
+                    // The handshake's answer lists the agent's commands, with what each does.
+                    if (id == "init") {
+                        body.optJSONArray("commands")?.let { a ->
+                            commands = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { it.optString("name").removePrefix("/") to it.optString("description") }.filter { it.first.isNotBlank() }
+                        }
+                    }
+                }
+            }
+            "result" -> {
+                o.optJSONObject("modelUsage")?.let { m -> m.keys().asSequence().mapNotNull { m.optJSONObject(it)?.optInt("contextWindow") }.maxOrNull()?.takeIf { it > 0 }?.let { contextWindow = it } }
+                needsSignIn = o.optBoolean("is_error") && SIGN_IN.containsMatchIn(o.optString("result") + " " + (entries.lastOrNull() as? ChatEntry.Assistant)?.text.orEmpty())
+                // The sign-in banner says it plainly; the raw auth error would only repeat it.
+                if (needsSignIn && (entries.lastOrNull() as? ChatEntry.Assistant)?.text?.let { SIGN_IN.containsMatchIn(it) } == true) entries.removeAt(entries.lastIndex)
+                // More messages were sent during this turn: it goes on with them.
+                pending = (pending - 1).coerceAtLeast(0)
+                if (pending > 0) return
+                finishTurn()
+            }
+            "user" -> toolResult(o.optJSONObject("message"))
+        }
+    }
+
+    /** A turn's end: its previews, then back to the chat, or a notification while the user is elsewhere. */
+    private fun finishTurn() {
+                val phone = usedPhone
+                if (looked.isNotEmpty()) entries += ChatEntry.Preview(nextId++, looked.toList().takeLast(4))
+                looked.clear()
+                turnEnded()
+                val reply = (entries.lastOrNull { it is ChatEntry.Assistant } as ChatEntry.Assistant?)?.text?.lineSequence()?.firstOrNull { it.isNotBlank() }
+                when {
+                    watched -> {}
+                    // It was in another app for the user: back to the chat, where its reply is.
+                    phone && returnWhenDone ->
+                        runCatching {
+                            runtime.context.startActivity(
+                                android.content.Intent(runtime.context, dev.omalauncher.MainActivity::class.java)
+                                    .putExtra(ScheduledAsk.OPEN_CHAT, true)
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    notifyDone -> ScheduledAsk.notify(runtime.context, "${agent.name} is done", reply ?: "Open the chat to see what it did")
+                }
+    }
+
+    /** Runs one Codex turn on [prompt], resuming the conversation; its events come back through [codex]. */
+    private fun runCodex(prompt: String) {
+        val memory = runCatching { memoryEntries(memoryFile(runtime).readText()) }.getOrDefault(emptyList())
+        val instructions =
+            listOfNotNull(
+                runtime.userName.takeIf { it.isNotBlank() }?.let { "The user's name is $it." },
+                MEMORY_PROMPT,
+                memory.takeIf { it.isNotEmpty() }?.joinToString("\n", "What you know about the user:\n") { "- $it" },
+            ).joinToString("\n")
+        // A TOML string for -c; JSON's escapes are TOML's, but for the slash JSON may escape.
+        val toml = JSONObject.quote(instructions).replace("\\/", "/")
+        val cmd =
+            "mkdir -p $AGENT_HOME && cd $AGENT_HOME && exec codex exec --json --skip-git-repo-check " +
+                // The guest is the sandbox: Codex's own needs kernel features proot doesn't have.
+                "--dangerously-bypass-approvals-and-sandbox -c " + shellQuote("developer_instructions=$toml") +
+                (sessionId?.let { " resume " + shellQuote(it) } ?: "") +
+                " " + shellQuote(if (prompt.startsWith("-")) " $prompt" else prompt) + " < /dev/null"
+        val p =
+            runCatching { runtime.proot.process(cmd).start() }.getOrElse {
+                entries += ChatEntry.Problem(nextId++, "${agent.name} couldn't start: ${it.message}")
+                turnEnded()
+                return
+            }
+        process = p
+        codexSteps.clear()
+        thread(name = "codex-stdout", isDaemon = true) {
+            var lastError: String? = null
+            try {
+                p.inputStream.bufferedReader().forEachLine { line ->
+                    val o = runCatching { JSONObject(line) }.getOrNull() ?: return@forEachLine
+                    if (o.optString("type") == "error") lastError = o.optString("message")
+                    val e = codexEvent(o) ?: return@forEachLine
+                    main.post { if (process === p) codex(e) }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "codex read stopped", e)
+            }
+            val error = lastError
+            main.post {
+                if (process !== p) return@post
+                process = null
+                // Gone without saying the turn is over: what it said last is the best why.
+                if (thinking) codex(CodexEvent.Failed(error ?: "${agent.name} stopped unexpectedly. Send a message to try again."))
+            }
+        }
+    }
+
+    /** Codex's step ids to their lines in the chat, for this turn. */
+    private val codexSteps = HashMap<String, Long>()
+
+    private fun codex(e: CodexEvent) {
+        when (e) {
+            is CodexEvent.Started -> sessionId = e.threadId
+            is CodexEvent.Reply -> {
+                entries += ChatEntry.Assistant(nextId++, e.text)
+                step = null
+            }
+            is CodexEvent.Step -> {
+                val command = e.label.removePrefix("running ").removePrefix("ran ")
+                val phone = command != e.label && command.trimStart().startsWith("android ")
+                val idx = codexSteps[e.id]?.let { id -> entries.indexOfFirst { it.id == id } } ?: -1
+                when {
+                    idx < 0 && phone -> {
+                        val entry = ChatEntry.Phone(nextId++, phoneAction(command))
+                        entries += entry
+                        codexSteps[e.id] = entry.id
+                        phoneAction = entry.takeIf { e.running }
+                        usedPhone = true
+                        step = entry.action
+                    }
+                    idx < 0 -> {
+                        val entry = ChatEntry.Work(nextId++, e.label, failed = e.failed)
+                        entries += entry
+                        codexSteps[e.id] = entry.id
+                        if (e.running) step = e.label
+                    }
+                    !e.running -> {
+                        when (val old = entries[idx]) {
+                            is ChatEntry.Work -> entries[idx] = old.copy(label = e.label, failed = e.failed)
+                            is ChatEntry.Phone -> phoneAction = null
+                            else -> {}
+                        }
+                    }
+                }
+            }
+            is CodexEvent.Done -> {
+                e.tokens?.let { contextTokens = it }
+                needsSignIn = false
+                finishTurn()
+            }
+            is CodexEvent.Failed -> {
+                needsSignIn = SIGN_IN.containsMatchIn(e.message)
+                if (!needsSignIn) entries += ChatEntry.Problem(nextId++, e.message)
+                finishTurn()
+            }
+        }
+    }
+
+    private fun turnEnded() {
+        awake?.takeIf { it.isHeld }?.release()
+        awake = null
+        thinking = false
+        streaming = null
+        phoneAction = null
+        step = null
+        if (usedPhone) AndroidBridge.screen?.status("Done · tap to see", fade = true)
+        usedPhone = false
+    }
+
+    private fun assistant(message: JSONObject?) {
+        // Each reply's prompt is the whole conversation so far: its size is how full the context is.
+        message?.optJSONObject("usage")?.let { u ->
+            contextTokens = u.optInt("input_tokens") + u.optInt("cache_creation_input_tokens") + u.optInt("cache_read_input_tokens")
+        }
+        val content = message?.optJSONArray("content") ?: return
+        for (i in 0 until content.length()) {
+            val b = content.optJSONObject(i) ?: continue
+            when (b.optString("type")) {
+                "text" -> {
+                    val text = b.optString("text")
+                    if (text.isBlank()) continue
+                    val s = streaming
+                    if (s == null) {
+                        val entry = ChatEntry.Assistant(nextId++, text)
+                        streaming = entry
+                        entries += entry
+                    } else {
+                        // Re-emitted whole each chunk; replace, and refresh the list so Compose sees it.
+                        val idx = entries.indexOf(s)
+                        if (idx >= 0) entries[idx] = ChatEntry.Assistant(s.id, text)
+                        streaming = entries[idx] as ChatEntry.Assistant
+                    }
+                }
+                "tool_use" -> tool(b)
+            }
+        }
+    }
+
+    private fun tool(b: JSONObject) {
+        streaming = null
+        val name = b.optString("name")
+        // Its question shows as options; a line for it too would be noise.
+        if (name == "AskUserQuestion") {
+            lastTool = null
+            return
+        }
+        val input = b.optJSONObject("input") ?: JSONObject()
+        val command = input.optString("command")
+        // What it checks its work against is what the user wants to see too.
+        input.optString("file_path").takeIf { name == "Read" && it.substringAfterLast('.').lowercase() in setOf("png", "jpg", "jpeg", "webp") }?.let {
+            val host = runtime.proot.hostFile(it).path
+            looked.remove(host)
+            looked += host
+        }
+        when {
+            name == "Bash" && command.trimStart().startsWith("android ") -> {
+                val action = phoneAction(command)
+                val entry = ChatEntry.Phone(nextId++, action)
+                entries += entry
+                phoneAction = entry
+                lastTool = entry
+                usedPhone = true
+                step = action
+            }
+            else -> {
+                val entry = ChatEntry.Work(nextId++, toolLabel(name, input))
+                entries += entry
+                lastTool = entry
+                step = entry.label
+            }
+        }
+    }
+
+    /** The newest tool entry, so its result lands on it. */
+    private var lastTool: ChatEntry? = null
+
+    private fun toolResult(message: JSONObject?) {
+        val content = message?.optJSONArray("content") ?: return
+        for (i in 0 until content.length()) {
+            val b = content.optJSONObject(i) ?: continue
+            if (b.optString("type") != "tool_result") continue
+            val text = resultText(b.opt("content")).trim()
+            val err = b.optBoolean("is_error")
+            when (val t = lastTool) {
+                is ChatEntry.Phone -> replace(t) { phoneDone(it, text) }.also { phoneAction = null }
+                is ChatEntry.Work -> replace(t) { it.copy(detail = text.lineSequence().firstOrNull { l -> l.isNotBlank() }?.take(120), failed = err) }
+                else -> {}
+            }
+        }
+    }
+
+    private inline fun <reified T : ChatEntry> replace(
+        entry: T,
+        change: (T) -> ChatEntry,
+    ) {
+        val idx = entries.indexOf(entry)
+        if (idx >= 0) {
+            val next = change(entry)
+            entries[idx] = next
+            lastTool = next
+        }
+    }
+
+    private fun request(o: JSONObject) {
+        val req = o.optJSONObject("request") ?: return
+        val requestId = o.optString("request_id")
+        if (req.optString("subtype") != "can_use_tool") return
+        val tool = req.optString("tool_name")
+        val input = req.optJSONObject("input") ?: JSONObject()
+        if (tool == "AskUserQuestion") {
+            thinking = false
+            val a = parseAsk(requestId, input)
+            ask = a
+            if (!watched) away(a)
+        } else {
+            // Everything else runs without asking (sandboxed; phone actions confirm on the phone).
+            control(requestId, JSONObject().put("behavior", "allow").put("updatedInput", input))
+        }
+    }
+
+    /**
+     * A question while the user is elsewhere, likely in the app the agent was using: over that app, with its options to
+     * tap when it's one plain question; otherwise a notification.
+     */
+    private fun away(a: Ask) {
+        val q = a.questions.first()
+        val simple = a.questions.size == 1 && !q.multi
+        if (usedPhone) AndroidBridge.screen?.status("waiting for your answer…")
+        val shown =
+            AndroidBridge.screen?.ask("${agent.name} asks", q.text.ifBlank { q.header }, if (simple) q.options else emptyList()) { pick ->
+                main.post { if (pick != null && ask === a) answer(listOf(listOf(pick))) }
+            } == true
+        if (!shown && notifyDone) ScheduledAsk.notify(runtime.context, "${agent.name} has a question", q.text.ifBlank { "Open the chat to answer it" })
+    }
+
+    private fun parseAsk(
+        requestId: String,
+        input: JSONObject,
+    ): Ask {
+        val qs = input.optJSONArray("questions") ?: JSONArray()
+        val questions =
+            (0 until qs.length()).map { i ->
+                val q = qs.optJSONObject(i) ?: JSONObject()
+                val opts = q.optJSONArray("options") ?: JSONArray()
+                Ask.Question(
+                    header = q.optString("header").ifBlank { "Choose" },
+                    text = q.optString("question"),
+                    multi = q.optBoolean("multiSelect"),
+                    options = (0 until opts.length()).map { opts.optJSONObject(it)?.optString("label").orEmpty() }.filter { it.isNotEmpty() },
+                )
+            }
+        return Ask(requestId, input, questions)
+    }
+
+    private fun resultText(content: Any?): String =
+        when (content) {
+            is String -> content
+            is JSONArray -> (0 until content.length()).joinToString("\n") { content.optJSONObject(it)?.optString("text").orEmpty() }
+            else -> content?.toString().orEmpty()
+        }
+
+    /**
+     * A phone step once it's done: what it did, in the bridge's words ('tapped "Stopwatch"', not "tapping 20"), or its
+     * result next to it. The screen listings and the screenshot note are for the agent, not the user.
+     */
+    private fun phoneDone(
+        p: ChatEntry.Phone,
+        result: String,
+    ): ChatEntry.Phone {
+        val first = result.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(120) ?: return p
+        return when {
+            first.matches(Regex("^(tapped|typed|opened|pressed|swiped|scrolled) .*")) -> p.copy(action = first, result = null)
+            first.startsWith("app: ") || first.startsWith("saved the screen") -> p
+            else -> p.copy(result = first)
+        }
+    }
+
+    private fun phoneAction(command: String): String {
+        // The last `android <verb> ...` in the command, said plainly.
+        val part = command.substringAfterLast("android ").trim()
+        val verb = part.substringBefore(' ')
+        val rest = part.substringAfter(' ', "").substringBefore("&&").substringBefore(';').trim().take(40)
+        return when (verb) {
+            "open" -> "opening $rest"
+            "tap" -> "tapping $rest"
+            "type" -> "typing"
+            "swipe" -> "swiping $rest"
+            "key" -> "pressing $rest"
+            "screen" -> "reading the screen"
+            "screenshot" -> "looking at the screen"
+            "apps" -> "listing apps"
+            else -> "using the phone"
+        }
+    }
+
+    private fun toolLabel(
+        name: String,
+        input: JSONObject,
+    ): String =
+        when (name) {
+            "Bash" -> input.optString("description").ifBlank { "running a command" }
+            "Write" -> "writing ${file(input)}"
+            "Edit", "NotebookEdit" -> "editing ${file(input)}"
+            "Read" -> "reading ${file(input)}"
+            "WebSearch" -> "searching the web"
+            "WebFetch" -> "reading a page"
+            "Skill" -> "using the ${input.optString("skill")} skill"
+            "Task" -> "working in the background"
+            else -> name
+        }
+
+    private fun file(input: JSONObject) = input.optString("file_path").substringAfterLast('/').ifBlank { "a file" }
+}

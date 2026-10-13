@@ -1,0 +1,145 @@
+widget "pomo" {
+  meta { owl: 8; icon: "timer"; description: "Pomodoro: focus, then a short break, and a long one every fourth. Lengths and auto-start are yours to set."; version: "3.0"; license: "MIT"; category: "productivity" }
+
+  source now = clock every 1s
+  state endsAt = 0 persist            // an absolute time, so a restart picks up where it was
+  state phase = "focus" persist       // focus, break or long
+  state rounds = 0 persist            // focus sessions finished on [day]
+  state day = "" persist
+  state work = 25 persist             // minutes
+  state short = 5 persist
+  state long = 15 persist
+  state auto = false persist          // the next phase starts by itself
+  state tab = "timer"
+
+  let today = fmtTime(now, "yyyy-MM-dd")
+  let doneToday = day == today ? rounds : 0
+  let length = (phase == "focus" ? work : phase == "break" ? short : long) * 60
+  let left = endsAt > now ? endsAt - now : 0
+  let running = left > 0
+  let shown = running ? left : length
+  let clock = "${pad(floor(shown / 60), 2, "0")}:${pad(shown % 60, 2, "0")}"
+  let label = phase == "long" ? "long break" : phase
+  let next = phase != "focus" ? "focus" : (doneToday + 1) % 4 == 0 ? "long" : "break"
+  let nextLength = (next == "focus" ? work : next == "break" ? short : long) * 60
+
+  at endsAt {
+    notify("pomo", phase == "focus" ? "Focus done: take a break" : "Break's over: back to it")
+    rounds = phase == "focus" ? doneToday + 1 : doneToday
+    day = today
+    endsAt = auto ? endsAt + nextLength : 0
+    phase = next
+  }
+
+  // The tile: the ring and the time, and start or stop; bigger tiles add the phase and today's count.
+  Column {
+    gap: 8
+    align: center
+    fill: true
+    Box {
+      weight: 1
+      fill: width
+      align: center
+      Ring { visible: (rows ?? 3) >= 3; fill: true; thickness: 6; value: running ? left / length : 1; color: running ? accent : muted; animate value: tween(900ms, "linear") }
+      Column {
+        gap: 0
+        align: center
+        Text { text: clock; style: title; align: center; fill: width }
+        Text { text: running ? upper(label) : "POMO"; style: label; color: muted; align: center; fill: width; visible: (rows ?? 3) >= 3 }
+      }
+    }
+    Text {
+      text: running ? "stop" : "start"; bold: true; align: center; fill: width
+      background: running ? surface : accent; color: running ? foreground : background; radius: 14; padding: [0, 6]
+      onTap: endsAt = running ? 0 : now + length
+    }
+  }
+
+  // The whole tool.
+  screen {
+    title: "pomo"
+    Column {
+      gap: 20
+      fill: true
+      padding: [0, 4, 0, 24]
+      Row {
+        gap: 6
+        for t in [["timer", "Timer"], ["settings", "Settings"]] {
+          Text { text: t[1]; fontSize: 16; weight: 1; align: center; maxLines: 1; color: foreground; background: tab == t[0] ? mix(surface, accent, 0.22) : surface; radius: 24; padding: [0, 14]; onTap: tab = t[0] }
+        }
+      }
+      if tab == "timer" {
+        Row {
+          gap: 6
+          for p in [["focus", "Focus"], ["break", "Break"], ["long", "Long break"]] {
+            Text { text: p[1]; fontSize: 16; weight: 1; align: center; maxLines: 1; color: phase == p[0] ? foreground : muted; background: phase == p[0] ? mix(surface, accent, 0.22) : transparent; border: 1; borderColor: phase == p[0] ? transparent : border; radius: 24; padding: [0, 13]; onTap: { phase = p[0]; endsAt = 0 } }
+          }
+        }
+        Box {
+          weight: 1
+          fill: width
+          align: center
+          Ring { size: min((screenWidth ?? 360) - 64, 300); thickness: 10; value: running ? left / length : 1; color: running ? accent : border; animate value: tween(900ms, "linear") }
+          Column {
+            gap: 2
+            align: center
+            Text { text: clock; fontSize: 60; bold: true; align: center; fill: width }
+            Text { text: running ? upper(sub(label, 0, 1)) + sub(label, 1) : "Ready"; fontSize: 16; color: muted; align: center; fill: width }
+          }
+        }
+        Row {
+          gap: 8
+          justify: center
+          for n in range(4) { Box { size: 10; radius: 5; background: n < doneToday % 4 ? accent : border } }
+        }
+        Text { text: "${doneToday} focus session${doneToday == 1 ? "" : "s"} today · ${doneToday * work} min"; fontSize: 16; color: muted; align: center; fill: width }
+        Row {
+          gap: 12
+          Text { text: running ? "Stop" : "Start"; fontSize: 16; bold: true; align: center; weight: 2; background: accent; color: background; radius: 24; padding: [0, 14]; onTap: endsAt = running ? 0 : now + length }
+          Text { text: "Skip"; fontSize: 16; align: center; weight: 1; background: surface; color: foreground; radius: 24; padding: [0, 14]; onTap: endsAt = running ? now : endsAt }
+        }
+      } else {
+        Text { text: "Lengths"; fontSize: 14; bold: true; color: accent; padding: [4, 0, 0, 0] }
+        Column {
+          gap: 0
+          background: surface; radius: 28; clip: true
+          for s, i in [["Focus", "work"], ["Short break", "short"], ["Long break", "long"]] {
+            let v = s[1] == "work" ? work : s[1] == "short" ? short : long
+            Spacer { height: 1; fill: width; background: border; visible: i > 0 }
+            Row {
+              padding: [20, 6, 8, 6]
+              align: center
+              Text { text: s[0]; fontSize: 16; weight: 1 }
+              Text { text: "−"; fontSize: 20; align: center; width: 48; padding: [0, 10]; color: muted; onTap: { work = s[1] == "work" ? max(v - 5, 5) : work; short = s[1] == "short" ? max(v - 1, 1) : short; long = s[1] == "long" ? max(v - 5, 5) : long } }
+              Text { text: "${v} min"; fontSize: 16; width: 72; align: center }
+              Text { text: "+"; fontSize: 20; align: center; width: 48; padding: [0, 10]; color: muted; onTap: { work = s[1] == "work" ? min(v + 5, 90) : work; short = s[1] == "short" ? min(v + 1, 30) : short; long = s[1] == "long" ? min(v + 5, 60) : long } }
+            }
+          }
+        }
+        Text { text: "Behavior"; fontSize: 14; bold: true; color: accent; padding: [4, 0, 0, 0] }
+        Column {
+          gap: 0
+          background: surface; radius: 28; clip: true
+          Row {
+            gap: 16
+            padding: [20, 14]
+            align: center
+            onTap: auto = !auto
+            Column {
+              gap: 0
+              weight: 1
+              Text { text: "Start the next one by itself"; fontSize: 16 }
+              Text { text: "Breaks follow focus, focus follows breaks"; fontSize: 14; color: muted }
+            }
+            Box {
+              width: 52; height: 32; radius: 16; background: auto ? accent : transparent; border: auto ? 0 : 2; borderColor: muted
+              Spacer { size: auto ? 24 : 16; radius: auto ? 12 : 8; background: auto ? background : muted; offset: [auto ? 24 : 8, auto ? 4 : 8] }
+            }
+          }
+        }
+        Spacer { weight: 1 }
+        Text { text: "Reset today's count"; fontSize: 16; align: center; fill: width; background: surface; color: red; radius: 24; padding: [24, 14]; onTap: { rounds = 0; day = today } }
+      }
+    }
+  }
+}

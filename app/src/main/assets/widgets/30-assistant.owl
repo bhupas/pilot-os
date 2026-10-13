@@ -1,0 +1,68 @@
+widget "assistant" {
+  page: 2
+  order: 0
+  size: 6x2
+  minSize: 3x2
+  meta { description: "Your assistant a tap away: ask anything, have it use your phone, or have it make widgets and apps. Shows your last chat"; version: "1.0"; license: "MIT"; category: "productivity"; owl: 8 }
+
+  source now = clock every 1m
+  // The chat agents installed (the chat runs Claude Code or Codex), then the newest chat: when, and its first line.
+  // Base tools only, and optional: without Linux the tile still shows.
+  source ai = cmd("""
+    echo "agents $(ls ~/.local/share/mise/shims 2>/dev/null | grep -xE 'claude|codex' | tr '\n' ' ')"
+    f=$(ls -t ~/.claude/projects/-root-agent/*.jsonl 2>/dev/null | head -1)
+    [ -n "$f" ] || exit 0
+    stat -c %Y "$f"
+    grep -v '"isMeta":true' "$f" | grep -o '"role":"user","content":\("\|\[{"type":"text","text":"\)[^"<\\][^"\\]*' | head -1 | sed 's/.*"//'
+  """) every 2m optional
+
+  let parts = lines(ai ?? "")
+  // Loading counts as ready, so the tile doesn't flash "set up" first.
+  let ready = linux && (ai == null || len(words(parts[0] ?? "")) > 1)
+  let lastAt = num(parts[1], 0)
+  let lastText = parts[2] ?? ""
+  let hasLast = lastText != "" && lastAt > 0
+  let ago = now - lastAt
+  let when = ago < 60 ? "just now" : ago < 3600 ? "${round(ago / 60)} min ago" : ago < 86400 ? "${round(ago / 3600)} h ago" : fmtTime(lastAt, "EEE d MMM")
+  // Something to ask, a new one each minute: the phone, widgets and apps, plain questions.
+  let ideas = ["Set an alarm for 7 tomorrow", "Make a widget that counts my water", "Build an app to split a bill", "Turn on dark mode", "Open Maps and find coffee nearby", "Explain the error in my terminal"]
+  let idea = ideas[floor(now / 60) % len(ideas)]
+  let tall = (rows ?? 2) >= 3
+
+  // The chat; without an assistant yet, where agents are set up.
+  onTap: launcher(ready ? "chat" : "agents")
+
+  Column {
+    gap: 6
+    fill: true
+    Text { text: "ASSISTANT"; style: label; color: muted; maxLines: 1 }
+    if tall {
+      Text { text: ready ? "Ask anything" : "Your assistant"; fontSize: 28; bold: true; maxLines: 1 }
+    }
+    // A bar to ask in, as the search bar: a sparkle on the accent, then an idea of what to ask.
+    Row {
+      gap: 12
+      align: center
+      fill: width
+      height: 48
+      padding: [4, 0, 16, 0]
+      radius: 24
+      background: mix(surface, accent, 0.22)
+      Box {
+        size: 40
+        radius: 20
+        background: accent
+        align: center
+        Canvas {
+          size: 18
+          let c = width / 2
+          let k = width * 0.12
+          path([[c, 0], [c + k, c - k], [width, c], [c + k, c + k], [c, height], [c - k, c + k], [0, c], [c - k, c - k]], closed: true, fill: background)
+        }
+      }
+      Text { text: ready ? idea : linux ? "Set up an assistant" : "Linux is setting up…"; fontSize: 16; color: ready ? foreground : muted; maxLines: 1; weight: 1 }
+    }
+    Spacer { weight: 1 }
+    Text { text: hasLast ? "Last chat, ${when}: ${lastText}" : "Uses your phone · type /widget or /app to make one"; style: small; color: muted; maxLines: 1 }
+  }
+}

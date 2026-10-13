@@ -100,20 +100,14 @@ fun ShareWidgetScreen(
             // What goes out, first: keys or anything personal in it go along. Like the screen that receives it.
             if (text != null) {
                 FlowRow {
-                    BracketAction(if (showSource) "hide the file" else "show the whole file", Palette.accent) { showSource = !showSource }
+                    ActionButton(if (showSource) "hide the file" else "show the whole file", Palette.accent) { showSource = !showSource }
                     // The agent's check comes with your own look, not in place of it.
-                    if (showSource) BracketAction("check for secrets with agent", Palette.accent, onCheck)
+                    if (showSource) ActionButton("check for secrets with your assistant", Palette.accent, onCheck)
                 }
-                if (showSource) {
-                    BasicText(
-                        text,
-                        Modifier.fillMaxWidth().background(Palette.surface).horizontalScroll(rememberScrollState()).padding(6.dp),
-                        style = Mono.copy(fontSize = TextSize.Small),
-                    )
-                }
+                if (showSource) CommandBlock(text)
             }
             when {
-                text == null -> BasicText("can't read ${file.name}", style = Mono.copy(color = Palette.red, fontSize = TextSize.Body))
+                text == null -> BasicText("Can't read ${file.name}", style = Mono.copy(color = Palette.red, fontSize = TextSize.Body))
                 link == null -> BasicText("${file.name} is over ${Review.MAX_BYTES / 1024} KB, more than a launcher takes", style = Mono.copy(color = Palette.red, fontSize = TextSize.Body))
                 else -> {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -127,14 +121,14 @@ fun ShareWidgetScreen(
                                 QrCode(prepared.placeholder!!, Modifier.fillMaxSize().alpha(0.12f), dark = Palette.foreground, light = Color.Transparent)
                                 Column(
                                     Modifier
-                                        .clip(LauncherStyle.shape(8.dp))
+                                        .clip(LauncherStyle.shape(28.dp))
                                         .background(Palette.surface)
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        .padding(horizontal = 20.dp, vertical = 16.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
-                                    BracketAction(if (uploading) "uploading…" else "get QR code", Palette.accent) {
-                                        if (uploading) return@BracketAction
+                                    ActionButton(if (uploading) "uploading…" else "get QR code", Palette.accent) {
+                                        if (uploading) return@ActionButton
                                         uploading = true
                                         uploadError = null
                                         scope.launch {
@@ -146,8 +140,8 @@ fun ShareWidgetScreen(
                                             uploading = false
                                         }
                                     }
-                                    BasicText("uploads it, public, to ${Paste.HOST} for ${Paste.DAYS} days", style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
-                                    uploadError?.let { BasicText("✗ $it", style = Mono.copy(color = Palette.red, fontSize = TextSize.Small)) }
+                                    BasicText("Uploads it, public, to ${Paste.HOST} for ${Paste.DAYS} days", style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
+                                    uploadError?.let { BasicText(sentenceCase(it), style = Mono.copy(color = Palette.red, fontSize = TextSize.Small)) }
                                 }
                             }
                         }
@@ -163,7 +157,7 @@ fun ShareWidgetScreen(
                     )
                     FlowRow {
                         if (code != null) {
-                            BracketAction("share QR code", Palette.accent) {
+                            ActionButton("share QR code", Palette.accent) {
                                 scope.launch {
                                     val uri = withContext(Dispatchers.IO) { qrImage(context, code, Submit.slug(name)) }
                                     val send =
@@ -178,11 +172,11 @@ fun ShareWidgetScreen(
                                 }
                             }
                         }
-                        BracketAction("share link", Palette.accent) {
+                        ActionButton("share link", Palette.accent) {
                             val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link).putExtra(Intent.EXTRA_SUBJECT, "$name widget")
                             context.startActivity(Intent.createChooser(send, "Share $name").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         }
-                        BracketAction(if (copied) "copied" else "copy link", Palette.foreground) {
+                        ActionButton(if (copied) "copied" else "copy link", Palette.foreground) {
                             context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("$name widget", link))
                             copied = true
                         }
@@ -196,14 +190,14 @@ fun ShareWidgetScreen(
 
             if (onPublish != null) {
                 Spacer(Modifier.height(16.dp))
-                BasicText("in the widget store", style = Mono.copy(color = Palette.accent, fontSize = TextSize.Title))
+                GroupTitle("in the widget store")
                 BasicText(
                     "An issue on github.com/${Market.REPO}; once reviewed, anyone can install it.",
                     style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
                 )
                 if (text != null) StoreIssue(spec, text)
-                BasicText("Or a pull request from your agent, which can add a preview too:", style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
-                BracketAction("create pull request with agent", Palette.accent, onPublish)
+                BasicText("Or a pull request from your assistant, which can add a preview too:", style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
+                ActionButton("open a pull request with your assistant", Palette.accent, onPublish)
             }
         }
     }
@@ -248,10 +242,10 @@ private fun StoreIssue(
     var error by remember(text) { mutableStateOf<String?>(null) }
 
     val problems = (review ?: return).errors.filterNot { it.startsWith("widgets go at") }
-    for (p in problems) BasicText("✗ $p", style = Mono.copy(color = Palette.red, fontSize = TextSize.Small))
+    for (p in problems) BasicText(sentenceCase(p), style = Mono.copy(color = Palette.red, fontSize = TextSize.Small))
     if (problems.isNotEmpty()) return
-    BracketAction(if (uploading) "uploading…" else "open GitHub issue", Palette.accent) {
-        if (uploading) return@BracketAction
+    ActionButton(if (uploading) "uploading…" else "open GitHub issue", Palette.accent) {
+        if (uploading) return@ActionButton
         uploading = true
         error = null
         scope.launch {
@@ -263,8 +257,8 @@ private fun StoreIssue(
             uploading = false
         }
     }
-    BasicText("uploads it, public, to ${Paste.HOST} for review", style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
-    error?.let { BasicText("✗ couldn't upload: $it", style = Mono.copy(color = Palette.red, fontSize = TextSize.Small)) }
+    BasicText("Uploads it, public, to ${Paste.HOST} for review", style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
+    error?.let { BasicText("Couldn't upload: $it", style = Mono.copy(color = Palette.red, fontSize = TextSize.Small)) }
 }
 
 /** How the launcher names itself to [Paste]'s host, which asks clients to. */
@@ -289,7 +283,7 @@ private fun qrImage(
     val file = File(dir, "$slug-qr.png")
     file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     bitmap.recycle()
-    return FileProvider.getUriForFile(context, "dev.omalauncher.files", file)
+    return FileProvider.getUriForFile(context, context.packageName + ".files", file)
 }
 
 /** [link] as a QR code at error correction L, the setting [Share.MAX_LINK] is measured for, with a 2-module margin. */

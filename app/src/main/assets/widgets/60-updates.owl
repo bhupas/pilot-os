@@ -1,0 +1,79 @@
+widget "updates" {
+  meta { owl: 8; description: "How many Arch packages have updates, checked hourly without touching pacman's own databases. Tap it for the versions and to update." }
+  page: 3
+  order: 1
+  size: 3x2
+  minSize: 2x2
+
+  // Syncs a private copy of the package databases in /tmp (what checkupdates does, without
+  // fakeroot), so the real ones stay untouched and pacman's lock is never taken.
+  source pending = cmd("""
+    t=/tmp/owl-updates
+    mkdir -p "$t"
+    ln -sfn /var/lib/pacman/local "$t/local"
+    pacman -Sy --dbpath "$t" --logfile /dev/null >/dev/null 2>&1 || { echo error; exit; }
+    pacman -Qu --dbpath "$t"
+  """) every 1h timeout 90s
+  let failed = pending == "error"
+  let list = pending == null || failed ? null : lines(pending).filter(l => l != "").map(l => words(l)[0])
+  // "name old -> new", for the screen.
+  let detail = list == null ? [] : lines(pending).filter(l => l != "").map(l => words(l))
+
+  onTap: screen()
+
+  Column {
+    gap: 2
+    Text { text: "UPDATES"; style: label; color: muted }
+    Text {
+      text: failed ? "offline" : list == null ? "…" : "${len(list)}"
+      style: title
+      color: failed || list == null ? muted : len(list) > 0 ? yellow : green
+    }
+    if list != null && len(list) > 0 && (rows ?? 3) >= 4 {
+      // Tall: one package a line, as many as fit.
+      for p in list.take((rows ?? 3) * 3 - 4) { Text { text: p; style: small; maxLines: 1 } }
+    } else if list != null {
+      Text { text: len(list) == 0 ? "up to date" : join(list.take((cols ?? 3) + 1), " "); style: small; maxLines: 2 }
+    }
+  }
+
+  screen {
+    title: "updates"
+    Column {
+      scroll: true
+      gap: 12
+      padding: [0, 4, 0, 24]
+      Column {
+        gap: 0
+        Text { text: failed ? "Offline" : list == null ? "…" : "${len(list)}"; fontSize: 48; bold: true; maxLines: 1 }
+        Text {
+          text: failed ? "The mirrors can't be reached" : list == null ? "Checking…" : len(list) == 0 ? "Everything is up to date" : len(list) == 1 ? "package has an update" : "packages have updates"
+          fontSize: 16; color: muted; maxLines: 1
+        }
+      }
+      Row {
+        gap: 12
+        Text { text: "Update now"; fontSize: 16; bold: true; align: center; weight: 1; background: accent; color: background; radius: 24; padding: [16, 14]; onTap: terminal("pacman -Syu", "updates") }
+        Text { text: "Check again"; fontSize: 16; align: center; weight: 1; background: surface; color: foreground; radius: 24; padding: [16, 14]; onTap: refresh() }
+      }
+      if len(detail) > 0 {
+        Text { text: "Packages"; fontSize: 14; bold: true; color: accent; padding: [4, 8, 0, 0] }
+        Column {
+          gap: 0
+          background: surface
+          radius: 28
+          clip: true
+          for w, i in detail {
+            Spacer { height: 1; fill: width; background: border; visible: i > 0 }
+            Column {
+              gap: 2
+              padding: [20, 12]
+              Text { text: w[0]; fontSize: 16; maxLines: 1 }
+              Text { text: "${w[1]} → ${w[3]}"; fontSize: 13; font: mono; color: muted; maxLines: 1 }
+            }
+          }
+        }
+      }
+    }
+  }
+}

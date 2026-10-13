@@ -68,6 +68,7 @@ that read it redraw. Properties are separated by newlines or `;`.
 | `source sys = android.system every 5s` | the phone's state, polled: `{kernel, uptime, memory, storage, cpu, display, build, codename, patch, locale, timezone, launcher, theme, apps}`. `uptime` is in seconds; `memory` is `{total, used, available}` and `storage` `{total, used, free}`, in bytes; `cpu` is `{soc, maker, hardware, cores, abi, maxMhz}`; `display` is `{width, height, hz, dpi}`; `patch` is the security patch date, `launcher` this launcher's version, `theme` the Omarchy theme's name and `apps` how many Android apps are installed. See `20-fetch.owl` (owl 5) |
 | `source m = android.media` | what's playing in any app on the phone: `{available, playing, title, artist, album, app, package, position, duration, art}`, updated as it changes (`position` and `duration` in seconds; `art` goes in `Image { src: m.art }`). `available` is false until the user grants notification access; `media(...)` opens that setting then. See `examples/97-now-playing.owl` |
 | `source n = android.notifications` | the phone's notifications, newest first, updated as they come and go: `{available, count, items}`, each item `{key, app, package, profile, icon, title, text, time, clearable}` (`time` in Unix seconds; `profile` is `work` or `clone` for a notification from a work profile or a cloned app, else null; `icon` is the app's icon for `Image { src: i.icon }`, from that profile, owl 7). Ongoing ones (music, downloads) are left out. Needs the same notification access as media. See `examples/98-notifications.owl` (owl 4) |
+| `source c = android.calendar` | the phone's calendar: `{allowed, events}`, the next week's events soonest first, each `{title, start, end, allDay, location, calendar}` (times in Unix seconds), updated as they change. `allowed` is false until the user lets the launcher read the calendar: `launcher("calendar")` asks, and once allowed opens the Cal tool (owl 8) |
 | `source v = android.volume` | the media volume: `{level, muted, steps}` (`level` in percent, `steps` how many the phone has), updated as it changes. Set it with `volume(...)` (owl 4) |
 | `source a = android.alarm` | the next alarm set in any clock app: `{set, time, app}`, updated as it changes. `time` is in Unix seconds (`fmtTime(a.time, "EEE HH:mm")`, or `at a.time`), `app` the clock app's package (`androidApp(a.app)`); both null when no alarm is set (owl 7) |
 | `source m = android.modes` | the phone's modes: `{dnd, saver, ringer, torch}`, updated as they change. `dnd` is Do Not Disturb in any form, `saver` battery saver, `ringer` is `normal`, `vibrate` or `silent`, and `torch` is null on a phone without a flash. Switch the torch with `torch(...)` (owl 7) |
@@ -79,7 +80,7 @@ that read it redraw. Properties are separated by newlines or `;`.
 | `asset logo = base64"iVBOR..."` | an embedded image (under 2 MB) for `Image { src: logo }`, so the widget is one self-contained file |
 | `requires { pacman: ["jq", "curl"] }` | packages the widget's commands need; see Dependencies |
 | `meta { description: "..."; version: "1.0"; license: "MIT"; category: "news" }` | needed to publish to the widget store (see Sharing) |
-| `meta { owl: 7 }` | the language version the widget needs (this launcher has 7; the default is 1). Older launchers say "update the launcher" instead of failing on what they don't know. `Terminal` needs 2, `sprite` 3, triggers, `file`, `Slider`, `Input`, `android.notifications`, `android.volume`, `volume` and `notification` need 4, and `screen { }`, `screen()`, `close()`, `screenWidth` and `screenHeight` need 5, `Input`'s `focus`, `sh()` and `corners` 6, and `android.alarm`, `android.modes`, `torch`, `share` and `haptic` 7; using them without declaring it is an error |
+| `meta { owl: 8 }` | the language version the widget needs (this launcher has 8; the default is 1). Older launchers say "update the launcher" instead of failing on what they don't know. `Terminal` needs 2, `sprite` 3, triggers, `file`, `Slider`, `Input`, `android.notifications`, `android.volume`, `volume` and `notification` need 4, and `screen { }`, `screen()`, `close()`, `screenWidth` and `screenHeight` need 5, `Input`'s `focus`, `sh()` and `corners` 6, `android.alarm`, `android.modes`, `torch`, `share` and `haptic` 7, and `android.calendar` and `parseTime` 8 (from 8, text is Google Sans Flex unless `font: mono`); using them without declaring it is an error |
 | `onTap: ...` | runs when the tile (not a button inside it) is tapped |
 | `screen { ... }` | a full-screen view of the widget, opened with `screen()`; see Screens (owl 5) |
 | `every 10s { ... }`, `at t { ... }`, `when c { ... }`, `on x { ... }` | statements that run without a tap; see Triggers |
@@ -143,13 +144,16 @@ second is held back and reported (one that changes what it watches would otherwi
 - `null` shows as `…` in text, meaning the value hasn't loaded yet. Math and formatting
   functions pass `null` through.
 - Methods are functions: `x.map(f)` is `map(x, f)`. Functions take arrow functions:
-  `procs.filter(p => p.cpu > 1).sortBy(p => -p.cpu).take(5)`.
+  `procs.filter(p => p.cpu > 1).sortBy(p => -p.cpu).take(5)`. There are no functions of your
+  own: `let f = x => ...` can't be called. Work out a value once with `let`, or for every item
+  with `.map(...)`, and reuse it.
 
 | functions | |
 |---|---|
 | numbers | `min max clamp(x, lo, hi) lerp(a, b, t) round(x, digits) floor ceil abs sqrt pow sin cos tan atan2 rad deg sign num(x, default) int` |
 | text | `str len trim upper lower lines words split(s, sep) join(list, sep) replace(s, a, b) contains startsWith endsWith sub(s, from, to) pad(x, width, char) fixed(x, digits)` |
 | format | `fmtBytes(n)` → `1.5G`, `fmtDuration(seconds)` → `2h 5m`, `fmtTime(seconds, "EEE HH:mm")` |
+| dates | `parseTime("2026-12-25", "yyyy-MM-dd")` → Unix seconds (midnight when there's no time), `null` if the text doesn't fit; owl 8. Days until: `round((parseTime(d, "yyyy-MM-dd") - parseTime(fmtTime(now, "yyyy-MM-dd"), "yyyy-MM-dd")) / 86400)` |
 | weather | `weatherIcon(code, night)`: omarchy's weather glyph for a wttr.in `weatherCode` (show it with `font: icon`) |
 | parsing | `match(s, regex)` (groups of the first match), `matchAll(s, regex)`, `parseJson(s)` |
 | lists | `range(n)` or `range(a, b, step)`, `map filter find any all count sum avg sort sortBy reverse take drop first last indexOf unique flatten`, `keys values entries get(obj, key, default)` |
@@ -164,9 +168,26 @@ Unix seconds (`endsAt = now + 25 * 60`), not countdowns, so they're still right 
 
 The tile's size is available as `cols` and `rows` (grid cells) and `tileWidth` and
 `tileHeight` (dp, including the tile padding). They change when the user resizes the
-tile, so a widget can pick a layout to fit (`if cols < 3 { ... } else { ... }`). They're
-`null` for a moment before the tile is laid out. A widget's own declaration named
+tile, so a widget can pick a layout to fit instead of squeezing one: show only the key
+value when it's small, and more when it's big. They're `null` for a moment before the
+tile is laid out, so give them a default (`rows ?? 3`). A widget's own declaration named
 `rows` or `cols` takes precedence.
+
+```owl
+Column {
+  Text { text: "LOAD"; style: label; color: muted; visible: (rows ?? 3) >= 3 }   // 2 rows: the number alone
+  Text { text: "${load}%"; fontSize: (rows ?? 3) >= 4 ? 56 : 40; maxLines: 1 }
+  if (cols ?? 3) >= 5 {
+    Text { text: "of 8 cores"; style: small; color: muted }                  // wide: room for detail
+  }
+}
+```
+
+A cell is about 60–68 dp square on a phone, so a tile has room for about `n × 64 − 30`
+dp of content each way: 2 cells ≈ 95, 3 ≈ 160, 4 ≈ 225, 6 ≈ 350 (more on tablets). A line
+of `small` or `label` text is about 14 dp tall, body 16, `title` 25, `fontSize: 40` 50.
+`owl-check` draws the tile only at its size on the home screen, so work out the smallest
+layout (at `minSize`, which is 1x1 when it isn't set) from these numbers.
 
 `corners` is the user's corner style as a multiplier, not a radius: 0 (edge, square), 0.5
 (soft) or 1 (round). Multiply the radius a shape would have on round by it: `radius: 8 *
@@ -188,7 +209,7 @@ when lists reorder), and `let x = ...` inside any node.
 | `Flow` | a Row that wraps to new lines |
 | `Box` | stacks children on top of each other; `align: center/top/bottom/start/end/topStart/topEnd/bottomStart/bottomEnd` |
 | `Grid` | `columns` (2), `gap`; children fill cells left to right |
-| `Text` | `text`, `style: huge/title/body/small/muted/label`, `color`, `fontSize`, `bold`, `italic`, `font: mono/sans/serif/icon` (`icon` draws the Nerd Font weather glyphs U+E300–E3E3, plus 󰄬 U+F012C and 󰅖 U+F0156), `align: start/center/end`, `maxLines` |
+| `Text` | `text`, `style: huge/title/body/small/muted/label`, `color`, `fontSize`, `bold`, `italic`, `font: mono/sans/serif/icon` (`mono`, the default, is GNOME's Adwaita Mono and `sans` Google Sans Flex; `icon` draws the Nerd Font weather glyphs U+E300–E3E3, plus 󰄬 U+F012C and 󰅖 U+F0156), `align: start/center/end`, `maxLines` |
 | `Button` | `text`, `color`, `onTap` |
 | `Progress` | `value`, `max` (100), `color`, `track` |
 | `Ring` | circular progress: `value`, `max` (1), `color`, `track`, `thickness` (6), `start`/`sweep` (degrees; `start: 225; sweep: 270` makes a gauge). 64 dp unless sized |
@@ -237,7 +258,7 @@ the widget that ran it refreshes its sources; other widgets keep their own inter
 | `share(text)` | opens Android's share sheet with the text (owl 7) |
 | `haptic()` | a short tap of haptic feedback, if the user has touch feedback on (owl 7) |
 | `torch(true)` | turns the torch on or off; also `torch("toggle")`. Does nothing on a phone without a flash, or while the camera app holds it (owl 7) |
-| `launcher("style")` | opens a launcher screen: `style` (theme, background, home screen, terminal; `themes` too), `agents`, `store`, `drawer` or `linux` (the sheet that installs Linux) |
+| `launcher("style")` | opens a launcher screen: `style` (theme, background, home screen, terminal; `themes` too), `agents`, `store`, `drawer`, `chat` (the chat with the assistant), `linux` (the sheet that installs Linux), `calendar` (asks to read the calendar, then opens the Cal tool) or `tool:name`, a tool by its file name (`tool:pomo`) |
 | `refresh()` | re-runs this widget's sources now |
 | `screen()` / `close()` | opens the widget's `screen { }` full screen, or closes it (owl 5) |
 | `media("toggle")` | controls what's playing: `toggle`, `play`, `pause`, `next`, `previous`, or `open` (brings up the player app) |
@@ -285,6 +306,131 @@ widget "weather" {
 
 Screens are for showing more, not for building apps: there's no navigation between screens, no
 lists that load as they scroll, and only the nodes above (no maps, web pages or video).
+
+## Tools
+
+A tool is a small app written in this same language: a timer, a tracker, a converter, a
+checklist. **When the user asks for a widget or a tool, make it as a tool.** That's one file with
+both views, saved in `tools/`. A new one goes on the home page showing as a tile by itself, and
+into the app list. Save tools in `tools/` next to this file, one `.owl` file each; `notes`, `math`,
+`cal` and `pomo` there are the defaults, so read them for patterns. Tools are listed in the
+app list (a row across its top) and found by search. The user can also put one on home as a
+tile, and a tap on that tile opens the tool.
+
+**Two views, both required.** A tool is a widget with:
+
+- **its main body: the tile.** It's a glance with at most one action, like the time left and
+  "start", or today's to-dos. It must read well at 3x3, so keep it to a few lines.
+- **`screen { title: "..." ... }`: the app.** This is what opens from the app list or the tile.
+  It fills a phone screen, with the controls, lists and settings.
+
+Leave out `size`, `minSize` and `page`, and declare `meta { owl: 8 }`.
+
+**Look like Google's apps** (Material 3 Expressive, in the launcher's theme; the same rules as
+the launcher's own screens and agents' web apps, see docs/DESIGN.md in the launcher's source).
+Inside a screen, text is Google Sans Flex unless a Text says `font: mono`. Use mono for code or
+aligned numbers. The launcher draws the screen's title, large at the top left: don't repeat it.
+
+- **Colors.** Use only theme names (`background`, `foreground`, `surface`, `border`, `muted`,
+  `accent`, `red`, `green`...), never hex. Then the widget follows the launcher's theme, light
+  or dark. Selected or highlighted things are tonal: `mix(surface, accent, 0.22)`.
+- **Cards** hold settings and items: `Column { gap: 0; background: surface; radius: 28;
+  clip: true }`. Rows inside are `Row { padding: [20, 14]; align: center }`, separated by
+  `Spacer { height: 1; fill: width; background: border }`.
+- **Section headings** go above cards: `Text { text: "Sessions"; style: label; bold: true; color: accent }`,
+  in sentence case.
+- **Buttons** are pills. A primary one is
+  `Text { text: "Start"; bold: true; align: center; background: accent; color: background; radius: 24; padding: [20, 12] }`
+  with an `onTap`; a secondary one uses `background: mix(surface, accent, 0.22)` (tonal). Plain
+  `Button` is fine in tiles.
+- **Tabs or a toggle group** are a `Row` of `Text`s with `weight: 1; align: center; radius: 20`,
+  the picked one tonal. Switches are a 52x32 `Box` track (`radius: 16`) with a knob moved by
+  `offset`: on, an `accent` track and a 24 dp `background` knob; off, a `muted` outline and a
+  16 dp `muted` knob; see `pomo`.
+- **One big thing per screen**, like the time left or the total, at `fontSize: 48`, bold, with a
+  `muted` line under it. Everything else is body or `small`.
+- **Spacing.** Use `padding` 16 around content, gaps of 12 between cards. Leave room; don't fill
+  the screen edge to edge.
+
+**One look for every tile.** A label in capitals (`style: label; color: muted`) top left, one
+big value (`fontSize: 40`), a line or two of `small` detail, then more only when `rows` allow, as
+`weather` and the tools do. Declare `owl: 8` or later so tiles read in Google Sans Flex too. Don't set a tile
+background: home draws its glass (the wallpaper blurred, as the launcher's settings say).
+
+**Keep tiles from breaking.** In a `Row`, give the main text `weight: 1` so it gets the room
+and ends in "…" when it's too long; other texts take only what they need. Labels,
+big values and dates get `maxLines: 1`, and labels stay one short word, since a tile can be 3
+columns (about 100dp of text) wide. A tile that opens a full view gets the launcher's ↗ over its
+top-right corner: give its header row `padding: [0, 0, 18, 0]`. `align: center` centres a text
+within its own width, so add `fill: width` to centre it in the tile.
+
+**Responsive.** The tile gets `cols` and `rows` (and `tileWidth`/`tileHeight` in dp). Show less
+when it's small: `if (rows ?? 3) < 3 { ... } else { ... }`. The screen gets `screenWidth` and
+`screenHeight`: use two columns when `screenWidth > 600` (tablets, landscape).
+
+- Keep the tool's data with `persist`: it survives restarts. Store times as Unix seconds.
+- `meta { icon: "..." }` picks the icon in the app list: `notes`, `math`, `calendar`,
+  `timer` or `counter`; anything else gets a generic tool icon. Give it a `description`
+  too, which the store shows.
+- Its sources run while it's open or its tile is showing. `at` triggers fire anyway, like a
+  timer's alarm.
+- Handlers can't go on a component's use site. Put taps on plain nodes, or loop over a list
+  of keys (`for k in keys { Box { onTap: ... } }`), as `math` does.
+- The same goes for widgets. Give every widget a `screen { }`, styled the same way: tapping
+  the tile opens it, and it's listed in search too. Put more there than the tile has room for
+  (details, history, the actions the tile only hints at). A tile that opens a full view gets a
+  small mark in its top corner. The panel already pads the sides, so a screen's own padding is
+  `[0, 4, 0, 24]`.
+
+```owl
+widget "water" {
+  meta { owl: 8; icon: "counter"; description: "Glasses of water today, toward 8." }
+  source now = clock every 60s
+  state days = [] persist
+  let today = fmtTime(now, "yyyy-MM-dd")
+  let n = len(days) > 0 && days[0].day == today ? days[0].n : 0
+
+  // The tile: a glance, in every tile's pattern.
+  Column {
+    gap: 2
+    fill: true
+    Row {
+      padding: [0, 0, 18, 0]   // the launcher's ↗ sits top right
+      Text { text: "WATER"; style: label; color: muted; weight: 1; maxLines: 1 }
+    }
+    Text { text: "${n} / 8"; fontSize: 40; maxLines: 1 }
+    Text { text: n >= 8 ? "Done for today" : "${8 - n} glasses to go"; style: small; color: muted; maxLines: 1 }
+    Spacer { weight: 1 }
+    Progress { value: n; max: 8; fill: width }
+  }
+
+  // The app.
+  screen {
+    title: "water"
+    Column {
+      scroll: true; gap: 12; padding: [0, 4, 0, 24]
+      Column {
+        gap: 0
+        Text { text: "${n} of 8"; fontSize: 48; bold: true; maxLines: 1 }
+        Text { text: n >= 8 ? "Done for today" : "${8 - n} glasses to go"; fontSize: 16; color: muted }
+      }
+      Column { background: surface; radius: 28; padding: 20
+        Progress { value: n; max: 8; fill: width; height: 8 }
+      }
+      Text { text: "+ Add a glass"; bold: true; align: center; fill: width; background: accent; color: background; radius: 28; padding: [20, 14]; onTap: days = [{day: today, n: n + 1}] + (n > 0 ? days.drop(1) : days).take(30) }
+      Text { text: "Past days"; fontSize: 14; bold: true; color: accent; padding: [4, 8, 0, 0] }
+      Column { gap: 0; background: surface; radius: 28; clip: true
+        for d in days.drop(1) {
+          Row { padding: [20, 16]
+            Text { text: d.day; weight: 1 }
+            Text { text: "${d.n} / 8"; color: muted }
+          }
+        }
+      }
+    }
+  }
+}
+```
 
 ## Components
 
@@ -463,7 +609,7 @@ widget "grok" {
 ## Sharing
 
 The **widget store** (long-press empty space on the home screen) installs reviewed widgets from
-https://github.com/SimonSchubert/omarchy-widgets. To publish one you made, long-press it and tap
+https://github.com/bhupas/omarchy-widgets. To publish one you made, long-press it and tap
 **publish**: the default agent opens a pull request there with the GitHub CLI (or an issue, if it
 can't). By hand, open a pull request that adds it as `widgets/<github-username>/<name>/widget.owl`.
 The store needs:
@@ -479,7 +625,7 @@ The repo's CI checks the rules and summarizes every command for the reviewer. St
 the page you're on; `page:` and `order:` in the file only apply to widgets you add yourself.
 
 To pass a widget on without the store, share it as a link or QR code: the whole file is in it,
-after the `#` of `https://simonschubert.github.io/omarchy-widgets/w#owl1.<data>` (raw DEFLATE, then
+after the `#` of `https://bhupas.github.io/omarchy-widgets/w#owl1.<data>` (raw DEFLATE, then
 unpadded base64url), so it never reaches a server. One code holds about 2.9 KB of that, which most
 widgets under 6 KB fit. Scanning it opens the launcher, which lists every command the widget runs and
 flags risky ones before it adds it as `shared-<name>.owl`: nobody reviewed it. On Omarchy, the Widgets
@@ -505,5 +651,5 @@ and the message goes to `.errors/`.
 - Look at the example widgets in this folder for patterns: `90-analog-clock` (Canvas),
   `91-focus` (state, buttons and `at`), `92-aurora` (Shader), `93-latency` (stream),
   `88-notes` (Input), `98-notifications` (android.notifications), `99-volume` (Slider),
-  and next to it `10-today` (a weather screen behind the tile), `20-fetch` (fastfetch as a dashboard), `45-terminal` (a live terminal) and
-  `60-owl` (sprites).
+  `20-fetch` (fastfetch as a dashboard) and `60-owl` (sprites), and next to it `10-today` (a weather screen
+  behind the tile) and `45-terminal` (a live terminal); `examples/15-calendar` reads the phone's calendar.

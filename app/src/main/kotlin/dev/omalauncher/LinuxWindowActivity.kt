@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -166,6 +167,12 @@ private fun AppWindow(
     window: XdgToplevel,
 ) {
     var sink by remember { mutableStateOf<KeyboardSink?>(null) }
+    // A tapped text field opens the keyboard, and closes it when it loses focus.
+    DisposableEffect(window, sink) {
+        val s = sink
+        if (s != null) runtime.wm.keyboards[window] = { show -> if (show) s.show() else s.hide() }
+        onDispose { runtime.wm.keyboards.remove(window) }
+    }
     val background = Palette.surface.toArgb()
     Box(
         Modifier
@@ -191,12 +198,12 @@ private fun AppWindow(
                     Modifier
                         .align(Alignment.BottomEnd)
                         .padding(12.dp)
-                        .size(40.dp)
+                        .size(48.dp)
                         .background(Palette.overlay, CircleShape)
                         .clickable { sink?.toggle() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    BasicText("⌨", style = Mono.copy(color = Palette.foreground))
+                    androidx.compose.foundation.Image(dev.omalauncher.ui.Icons.Keyboard, "show or hide the keyboard", Modifier.size(22.dp), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Palette.foreground))
                 }
             }
             // Below the window rather than over it, so the window shrinks and nothing hides behind the keys.

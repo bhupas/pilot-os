@@ -9,6 +9,7 @@ import dev.omalauncher.upgrade.Managed
 import dev.omalauncher.upgrade.Policy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -40,6 +41,15 @@ val AGENTS =
     )
 
 /**
+ * Where agents start, in the guest. Claude Code asks whether to trust a folder before its first session there,
+ * and never remembers a yes for the home folder, so every session in ~ would stop on that question first.
+ */
+const val AGENT_HOME = "/root/agent"
+
+/** [command], run in [AGENT_HOME]. */
+fun inAgentHome(command: String) = "mkdir -p $AGENT_HOME && cd $AGENT_HOME && $command"
+
+/**
  * Starts [agentBin] with a first prompt; OpenCode takes it as --prompt, the others as an argument.
  * [readOnly], for reading something untrusted: Claude Code starts in plan mode, where it can read but not
  * run commands or change files whatever the user's settings say. The others have no flag for that we can
@@ -53,18 +63,26 @@ fun agentInvocation(
     val quoted = shellQuote(prompt)
     return when {
         agentBin == "opencode" -> "$agentBin --prompt $quoted"
-        agentBin == "claude" && readOnly -> "$agentBin --permission-mode plan $quoted"
+        // Sonnet: quick enough on a phone for widgets, apps and questions.
+        agentBin == "claude" && readOnly -> "$agentBin --model sonnet --permission-mode plan $quoted"
+        agentBin == "claude" -> "$agentBin --model sonnet $quoted"
         else -> "$agentBin $quoted"
     }
 }
 
-/** A new-app session in ~/apps: the agent asks what to build, then adds it to the app drawer. */
-fun newAppCommand(agentBin: String): String {
+/**
+ * A new-app session in ~/apps: the user already said what to build ([description]), so the agent builds it, as a web
+ * app the launcher shows as an Android app in its theme unless it's a terminal one, and adds it to the app drawer.
+ */
+fun newAppCommand(
+    agentBin: String,
+    description: String,
+): String {
     val prompt =
-        "Ask me what app to build, then build it in its own directory here. It runs on Arch Linux ARM (aarch64) inside proot " +
-            "on an Android phone, under a Wayland compositor: no systemd, no X11, OpenGL usually in software, a small touch screen. " +
-            "Install what it needs with pacman. When it works, add a desktop entry at ~/.local/share/applications/<name>.desktop " +
-            "(Terminal=true for terminal apps) so it shows up in my app drawer."
+        "Build me this app: \"${description.replace("\"", "'")}\". Follow ~/.claude/skills/omalauncher-apps/SKILL.md: a " +
+            "shadcn/ui web app the launcher shows as an Android app in its theme (start it with omalauncher-new-app), unless it's better in a terminal, with a desktop " +
+            "entry so it shows up in my app list. Don't ask me anything while you build; choose sensible defaults. When it " +
+            "works, tell me in two lines what you built."
     return "mkdir -p ~/apps && cd ~/apps && ${agentInvocation(agentBin, prompt)}; exec bash"
 }
 
@@ -136,11 +154,12 @@ class AgentStore(
                 onChanged()
             }
 
-    /** Drawer entries for the installed agents, with their logos (see [bundledIcons]); each opens in a terminal in the home directory. */
+    /** Drawer entries for the installed agents, with their logos (see [bundledIcons]); each opens in a terminal in [AGENT_HOME]. */
     fun managed(): List<Managed> =
         installed.map { agent ->
+            // Terminal entries run through bash -c, so Exec can change directory first.
             Managed.text(File(proot.applications, "agent-${agent.bin}.desktop"), Policy.Owned) {
-                "[Desktop Entry]\nType=Application\nName=${agent.name}\nTerminal=true\nExec=${agent.bin}\nIcon=${bundledIcon("agent-${agent.bin}")}\n"
+                "[Desktop Entry]\nType=Application\nName=${agent.name}\nTerminal=true\nExec=${inAgentHome("exec ${agent.bin}")}\nIcon=${bundledIcon("agent-${agent.bin}")}\n"
             }
         } + codexConfig()
 
@@ -160,6 +179,25 @@ class AgentStore(
                 },
             )
         }
+
+    /**
+     * Marks [AGENT_HOME] and [also] (the folders the launcher starts agents in to make things) trusted in Claude
+     * Code's settings, so sessions there start at once; leaves a file it can't read alone.
+     */
+    fun trustAgentDirs(vararg also: String) {
+        File(proot.home, AGENT_HOME.removePrefix("/root/")).mkdirs()
+        val config = File(proot.home, ".claude.json")
+        runCatching {
+            val json = if (config.exists()) JSONObject(config.readText()) else JSONObject()
+            val projects = json.optJSONObject("projects") ?: JSONObject().also { json.put("projects", it) }
+            val untrusted = (listOf(AGENT_HOME) + also).filterNot { projects.optJSONObject(it)?.optBoolean("hasTrustDialogAccepted") == true }
+            if (untrusted.isEmpty()) return
+            for (dir in untrusted) (projects.optJSONObject(dir) ?: JSONObject().also { projects.put(dir, it) }).put("hasTrustDialogAccepted", true)
+            val tmp = File(proot.home, ".claude.json.omalauncher")
+            tmp.writeText(json.toString(2))
+            tmp.renameTo(config)
+        }.onFailure { Log.w("agents", "cannot mark the agents' folders trusted for Claude Code", it) }
+    }
 
     private suspend fun run(
         agent: Agent,

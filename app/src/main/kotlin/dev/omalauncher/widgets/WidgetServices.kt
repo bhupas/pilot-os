@@ -23,6 +23,13 @@ import android.view.View
 import androidx.compose.ui.graphics.ImageBitmap
 import dev.omalauncher.BuildConfig
 import android.os.Process
+import kotlinx.coroutines.flow.MutableStateFlow
+import dev.omalauncher.widgets.lang.Lst
+import android.provider.CalendarContract
+import android.database.ContentObserver
+import android.content.pm.PackageManager
+import android.content.ContentUris
+import android.Manifest
 import android.os.SystemClock
 import android.os.UserHandle
 import android.os.UserManager
@@ -134,6 +141,7 @@ class WidgetServices(
             "volume" -> volume.value()
             "alarm" -> alarm.value()
             "modes" -> modes.value()
+            "calendar" -> calendar()
             else -> throw WidgetError("unknown android source $name")
         }
 
@@ -144,6 +152,30 @@ class WidgetServices(
             "volume" -> volume.updates()
             "alarm" -> alarm.updates()
             "modes" -> modes.updates()
+            // Again when an event changes, when access is granted, and every few minutes, as events start and end.
+            "calendar" ->
+                callbackFlow {
+                    val observer =
+                        object : ContentObserver(null) {
+                            override fun onChange(selfChange: Boolean) {
+                                trySend(calendar())
+                            }
+                        }
+                    runCatching { context.contentResolver.registerContentObserver(CalendarContract.CONTENT_URI, true, observer) }
+                    val ticks = launch { calendarAccess.collect { trySend(calendar()) } }
+                    val poll =
+                        launch {
+                            while (true) {
+                                delay(5 * 60_000L)
+                                trySend(calendar())
+                            }
+                        }
+                    awaitClose {
+                        ticks.cancel()
+                        poll.cancel()
+                        context.contentResolver.unregisterContentObserver(observer)
+                    }
+                }.distinctUntilChanged()
             "battery" ->
                 callbackFlow {
                     val receiver =
@@ -268,6 +300,40 @@ class WidgetServices(
     }
 
     /** Android hides the battery from the guest (/sys/class/power_supply), so expose it here. */
+    /**
+     * The next week of events from the phone's calendars, soonest first: `{allowed, events: [{title, start, end,
+     * allDay, location, calendar}]}`, times in Unix seconds. Without calendar access, `allowed` is false.
+     */
+    private fun calendar(): Value {
+        val allowed = context.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
+        if (!allowed) return Obj(mapOf("allowed" to bool(false), "events" to Lst(emptyList())))
+        val now = System.currentTimeMillis()
+        val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().also { ContentUris.appendId(it, now - 12 * 3_600_000L); ContentUris.appendId(it, now + 7 * 86_400_000L) }.build()
+        val columns = arrayOf(CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN, CalendarContract.Instances.END, CalendarContract.Instances.ALL_DAY, CalendarContract.Instances.EVENT_LOCATION, CalendarContract.Instances.CALENDAR_DISPLAY_NAME)
+        val events = ArrayList<Value>()
+        runCatching {
+            context.contentResolver.query(uri, columns, null, null, "${CalendarContract.Instances.BEGIN} ASC")?.use { c ->
+                while (c.moveToNext() && events.size < 50) {
+                    val end = c.getLong(2)
+                    // Over already: only today's past events are any use, and not those.
+                    if (end < now) continue
+                    events +=
+                        Obj(
+                            mapOf(
+                                "title" to Str(c.getString(0) ?: ""),
+                                "start" to Num(c.getLong(1) / 1000.0),
+                                "end" to Num(end / 1000.0),
+                                "allDay" to bool(c.getInt(3) != 0),
+                                "location" to (c.getString(4)?.takeIf { it.isNotBlank() }?.let(::Str) ?: Null),
+                                "calendar" to (c.getString(5)?.let(::Str) ?: Null),
+                            ),
+                        )
+                }
+            }
+        }.onFailure { Log.w("widgets", "cannot read the calendar", it) }
+        return Obj(mapOf("allowed" to bool(true), "events" to Lst(events)))
+    }
+
     private fun battery(): Value {
         val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
@@ -420,6 +486,11 @@ class WidgetServices(
                 .setAutoCancel(true)
                 .build()
         nm.notify(notificationId++, n)
+    }
+
+    companion object {
+        /** Bumped when calendar access is granted, so calendar widgets read the events right away. */
+        val calendarAccess = MutableStateFlow(0)
     }
 }
 

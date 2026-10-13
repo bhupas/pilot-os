@@ -14,8 +14,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
+import dev.omalauncher.ui.HOME_ROLE_ASKED
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.applySystemBars
+import dev.omalauncher.ui.chatSession
 import dev.omalauncher.ui.LauncherRoot
 import dev.omalauncher.ui.LauncherState
 import dev.omalauncher.ui.PromptRequest
@@ -30,28 +32,37 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         applySystemBars(this, Palette.isLight)
         runtime.start()
+        runtime.openChat = {
+            // In front of whatever screen asked for it (settings, assistants), as from a notification.
+            state.closeScreens()
+            state.chatOpen = runtime.chatSession()
+        }
         setContent {
             LauncherRoot(runtime, state)
             LaunchedEffect(Palette.isLight) { applySystemBars(this@MainActivity, Palette.isLight) }
         }
         handleDebugExec(intent)
         handleSharedWidget(intent)
-        // Asked on arriving at the home screen, not over the welcome screen of a fresh install,
-        // and once nothing else is in front: not over the notification permission dialog that
-        // opting into Linux there brings up.
+        // A recreated activity gets its first intent again: a share or "open the chat" is handled once.
+        if (savedInstanceState == null) {
+            handleChat(intent)
+            handleShare(intent)
+        }
+        // Asked on arriving at the home screen when the welcome's permissions didn't (skipped
+        // with "not now"), and once nothing else is in front.
         lifecycleScope.launch {
             snapshotFlow { runtime.launcherReady }.first { it }
             withResumed { requestHomeRole() }
         }
     }
 
-    /** Asks once to become the default home app; Android shows its own chooser. */
+    /** Asks once to become the default home app, unless the welcome's permissions did; Android shows its own chooser. */
     private fun requestHomeRole() {
         val roles = getSystemService(RoleManager::class.java)
         if (!roles.isRoleAvailable(RoleManager.ROLE_HOME) || roles.isRoleHeld(RoleManager.ROLE_HOME)) return
         val prefs = getSharedPreferences("launcher", MODE_PRIVATE)
-        if (prefs.getBoolean("home_role_asked", false)) return
-        prefs.edit().putBoolean("home_role_asked", true).apply()
+        if (prefs.getBoolean(HOME_ROLE_ASKED, false)) return
+        prefs.edit().putBoolean(HOME_ROLE_ASKED, true).apply()
         @Suppress("DEPRECATION")
         startActivityForResult(roles.createRequestRoleIntent(RoleManager.ROLE_HOME), 1)
     }
@@ -81,7 +92,7 @@ class MainActivity : ComponentActivity() {
         val data = intent.data
         val link =
             intent.getStringExtra("widget")
-                ?: data?.takeIf { it.host == Share.HOST && it.path.orEmpty().startsWith(Share.PATH) }?.toString()
+                ?: data?.takeIf { it.host in Share.HOSTS && it.path.orEmpty().startsWith(Share.PATH) }?.toString()
                 ?: return
         state.shared = link
     }
@@ -110,10 +121,40 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         state.close()
         state.closeScreens()
+        // Home goes home from the chat too; a notification or share that's for the chat opens it again below.
+        state.chatOpen = null
         runtime.widgets.openScreen = null
         state.editing = null
         handleDebugExec(intent)
         handleSharedWidget(intent)
+        handleChat(intent)
+        handleShare(intent)
+    }
+
+    /** Something shared to "Ask agent": its text into the chat's draft, its files attached, and the chat open to say what to do. */
+    private fun handleShare(intent: Intent) {
+        if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return
+        val chat = runtime.chatSession()
+        val text = listOfNotNull(intent.getStringExtra(Intent.EXTRA_SUBJECT), intent.getStringExtra(Intent.EXTRA_TEXT)).distinct().joinToString("\n")
+        if (text.isNotBlank()) chat.draft = listOf(chat.draft, text).filter { it.isNotBlank() }.joinToString("\n")
+        // The typed getters are Android 13+; these work back to 10.
+        @Suppress("DEPRECATION")
+        val uris =
+            if (intent.action == Intent.ACTION_SEND) {
+                listOfNotNull(intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM))
+            } else {
+                intent.getParcelableArrayListExtra<android.net.Uri>(Intent.EXTRA_STREAM).orEmpty()
+            }
+        // The read grant lasts as long as this intent's activity: copy now, off the main thread.
+        // Only what the sender grants through a content provider; a file:// path could be any of the launcher's own files.
+        val files = uris.filter { it.scheme == android.content.ContentResolver.SCHEME_CONTENT }
+        if (files.isNotEmpty()) kotlin.concurrent.thread(name = "share-attach") { files.forEach(chat::attach) }
+        runtime.openChat()
+    }
+
+    /** From a notification about the chat (a scheduled message started): the chat, on screen. */
+    private fun handleChat(intent: Intent) {
+        if (intent.getBooleanExtra(ScheduledAsk.OPEN_CHAT, false)) runtime.openChat()
     }
 
     /** Launcher shortcuts (Super+key), then typing into a terminal tile that has the keyboard. Back stays the launcher's. */

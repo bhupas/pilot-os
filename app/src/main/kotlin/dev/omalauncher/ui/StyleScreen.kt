@@ -1,5 +1,9 @@
 package dev.omalauncher.ui
 
+import android.content.Intent
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -11,9 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,7 +27,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
@@ -37,36 +38,36 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.omalauncher.Runtime
 import dev.omalauncher.linux.LinuxState
 import dev.omalauncher.linux.TerminalFont
 import dev.omalauncher.linux.TerminalText
 import dev.omalauncher.theme.OmarchyTheme
-import dev.omalauncher.theme.Setting
 import dev.omalauncher.theme.Style
 import dev.omalauncher.theme.StyleStore
 import dev.omalauncher.theme.ThemeDirs
 import dev.omalauncher.theme.ThemeDownload
+import dev.omalauncher.theme.ThemeInstall
 import dev.omalauncher.theme.ThemeStore
-import dev.omalauncher.theme.Toml
-import java.io.File
-import kotlin.math.ceil
-import kotlin.math.floor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * Omarchy's Style menu: the theme, its background, how the home screen
@@ -76,51 +77,43 @@ import kotlinx.coroutines.withContext
 fun StyleScreen(
     runtime: Runtime,
     onDismiss: () -> Unit,
-    /** Opens the community themes over this screen. */
-    onBrowse: () -> Unit,
 ) {
     val store = runtime.themes
     val scope = rememberCoroutineScope()
-    RescanThemes(store)
+    // Themes added in Linux since the launcher started.
+    LaunchedEffect(Unit) { if (store.loaded) store.rescan() }
     var installOpen by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<OmarchyTheme?>(null) }
     val linux by runtime.bootstrap.state.collectAsState()
-    OverlayPanel("style", onDismiss) {
+    // One thing at a time, as the phone's own Wallpaper & style: the theme, its wallpapers, the terminal's font.
+    // Picking a theme goes on to its wallpapers.
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val tabs = listOfNotNull("theme", "wallpaper", "font".takeIf { linux == LinuxState.Installed })
+    OverlayPanel("wallpaper and themes", onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            ThemeSection(
-                store,
-                onBrowse = onBrowse,
-                onInstall = {
-                    store.clearInstallError()
-                    installOpen = true
-                },
-                onRemove = { removing = it },
-            )
-            store.current?.let { BackgroundSection(store, it) }
-            // Style choices don't depend on a theme, so they're offered before themes are downloaded too.
-            Heading("home screen")
-            val style = runtime.style
-            Flag("icons", "monochrome", "colored", style, Style.MONOCHROME_ICONS)
-            Flag("home apps", "boxed", "icon only", style, Style.APP_TILES)
-            Flag("recent apps", "shown", "hidden", style, Style.RECENT_APPS)
-            NumberOption("corners", Corners.entries.map { it.label to it.scale.toDouble() }, Style.CORNER_SCALE, style)
-            // Like Hyprland's gaps_in, gaps_out and border_size; the colors are in style.toml.
-            Heading("widgets")
-            Stepper("gaps in", style, Style.GAPS_IN)
-            Stepper("gaps out", style, Style.GAPS_OUT)
-            Stepper("border width", style, Style.TILE_BORDER_WIDTH)
-            Heading("screens")
-            Stepper("gaps out", style, Style.SCREEN_GAPS_OUT)
-            Stepper("border width", style, Style.SCREEN_BORDER_WIDTH)
-            // Both bars at once; style.toml can set them apart. Background is the band behind their icons.
-            Heading("system bars")
-            Flag("background", "shown", "hidden", style, Style.STATUS_BAR.framed, Style.NAVIGATION_BAR.framed)
-            Stepper("border width", style, Style.STATUS_BAR.borderWidth, Style.NAVIGATION_BAR.borderWidth)
+            ToggleGroup(tabs, tab.coerceAtMost(tabs.lastIndex), Modifier.padding(top = 4.dp, bottom = 8.dp)) { tab = it }
+            when (tab.coerceAtMost(tabs.lastIndex)) {
+                0 ->
+                    ThemeSection(
+                        store,
+                        onInstall = {
+                            store.clearInstallError()
+                            installOpen = true
+                        },
+                        onRemove = { removing = it },
+                        onPicked = { tab = 1 },
+                    )
+                1 -> {
+                    val current = store.current
+                    if (current != null && !store.usesDevice) BackgroundSection(store, current) else DeviceBackground()
+                }
+                else -> TerminalSection(runtime.terminalFont, runtime.terminals, runtime.style)
+            }
+            // The look is a file in Linux too, which agents edit: say where.
             if (linux == LinuxState.Installed) {
-                TerminalSection(runtime.terminalFont, runtime.terminals, style)
                 BasicText(
-                    "more settings, like border and bar colors: ~/${StyleStore.GUEST_DIR}/defaults.toml",
-                    Modifier.padding(top = 20.dp),
+                    "Agents can change more of the look for you, or you can in ~/${StyleStore.GUEST_DIR}/style.toml; defaults.toml next to it lists every setting.",
+                    Modifier.padding(start = 4.dp, top = 16.dp, end = 4.dp, bottom = 16.dp),
                     style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
                 )
             }
@@ -140,7 +133,7 @@ fun StyleScreen(
         removing?.let { theme ->
             val builtIn = theme.dirs.size > 1
             ConfirmDialog(
-                "remove ${theme.title.lowercase()}?",
+                "Remove ${theme.title}?",
                 if (builtIn) "Your changes to it go; Omarchy's version stays." else "It's deleted from the phone and from Linux.",
                 "remove",
                 onDismiss = { removing = null },
@@ -152,51 +145,58 @@ fun StyleScreen(
     }
 }
 
-/** The installed themes in a row, starting at the current one; browse has Omarchy's whole catalog. */
+/** The bundled themes as swatches, the phone's own look first. */
 @Composable
 private fun ThemeSection(
     store: ThemeStore,
-    onBrowse: () -> Unit,
     onInstall: () -> Unit,
     onRemove: (OmarchyTheme) -> Unit,
+    onPicked: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val current = store.current
-    Heading("theme") {
-        BracketAction("browse", Palette.accent, onBrowse)
-        BracketAction("install", Palette.accent, onInstall)
+    Spacer(Modifier.height(8.dp))
+    ThemeGrid(
+        store,
+        onDevice = {
+            store.useDevice()
+            onPicked()
+        },
+    ) { theme ->
+        // Recolors right away, then applies the full theme: its first background, like omarchy-theme-set, and the guest's configs.
+        store.pick(theme)
+        // Until all themes are downloaded, one that isn't there yet is fetched on its own.
+        scope.launch { if (store.complete) store.applyPicked() else store.fetchPicked() }
+        onPicked()
     }
+    // One choice themes everything: say where it goes.
+    BasicText(
+        if (store.usesDevice) {
+            "The launcher and its widgets follow your phone's colors and wallpaper. Linux keeps the last theme you picked."
+        } else {
+            "Sets the launcher, its widgets and Linux (terminals, apps, Omarchy's configs) at once. Android's own wallpaper and system colors follow with the button under Background."
+        },
+        Modifier.padding(top = 10.dp, start = 4.dp, end = 4.dp),
+        style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
+    )
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.End) { ActionButton("install from GitHub", Palette.accent, onInstall) }
     InstallStatus(store)
     if (!store.complete) {
         DownloadPrompt(store.download, partial = store.themes.isNotEmpty()) { scope.launch { store.ensureRelease() } }
         Spacer(Modifier.height(8.dp))
     }
-    if (store.themes.isNotEmpty()) {
-        val start = store.themes.indexOfFirst { it.name == current?.name }.coerceAtLeast(0)
-        LazyRow(
-            // Scrolls under the panel's padding to its frame, starting aligned with the heading.
-            Modifier.bleed(PanelPadding),
-            state = rememberLazyListState(start),
-            contentPadding = PaddingValues(horizontal = PanelPadding),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(store.themes, key = { it.name }) { theme ->
-                ThemeCard(theme, selected = theme.name == current?.name, Modifier.width(160.dp)) { scope.launch { store.apply(theme) } }
-            }
-        }
-    }
     if (current?.own != null) {
         val source = remember(current) { ThemeDirs.sourceOf(current) }
         Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             BasicText(
-                source?.label ?: "your own theme",
+                source?.label ?: "Your own theme",
                 Modifier.weight(1f),
                 style = Mono.copy(color = Palette.muted),
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (source != null) BracketAction("update", Palette.accent) { scope.launch { store.update(current) } }
-            BracketAction("remove", Palette.red) { onRemove(current) }
+            if (source != null) ActionButton("update", Palette.accent) { scope.launch { store.update(current) } }
+            ActionButton("remove", Palette.red) { onRemove(current) }
         }
     }
 }
@@ -214,30 +214,20 @@ private fun BackgroundSection(
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) scope.launch { store.addBackground(uri) }
     }
-    Heading("background")
-    LazyRow(Modifier.bleed(PanelPadding), contentPadding = PaddingValues(horizontal = PanelPadding), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(backgrounds, key = { it.path }) { file ->
-            Thumbnail(
-                file,
-                selected = file == store.background,
-                modifier = Modifier.width(120.dp).aspectRatio(16f / 10f),
-                onClick = { scope.launch { store.setBackground(file) } },
-            )
-        }
-        // Omarchy's Install > Style > Background, with Android's image picker instead of a folder.
-        item(key = "add") {
-            Box(
-                Modifier
-                    .width(120.dp)
-                    .aspectRatio(16f / 10f)
-                    .frame(2.dp, Palette.border, Palette.surface, radius = 12.dp)
-                    .clickable { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                contentAlignment = Alignment.Center,
-            ) {
-                BasicText("[ + image ]", style = Mono.copy(color = Palette.accent))
+    Spacer(Modifier.height(8.dp))
+    // As the themes above: large cards, two to a row, the picked one ringed; then one of the user's own images.
+    val cards: List<@Composable (Modifier) -> Unit> =
+        backgrounds.map { file -> @Composable { m: Modifier -> Thumbnail(file, selected = file == store.background, modifier = m) { scope.launch { store.setBackground(file) } } } } +
+            // Omarchy's Install > Style > Background, with Android's image picker instead of a folder.
+            @Composable { m: Modifier ->
+                PickCard(null, false, m, { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                        Image(Icons.Plus, null, Modifier.size(28.dp), colorFilter = ColorFilter.tint(Palette.foreground))
+                        BasicText("Add image", Modifier.padding(top = 6.dp), style = Mono.copy(fontWeight = FontWeight.SemiBold))
+                    }
+                }
             }
-        }
-    }
+    PickGrid(cards)
     Row(
         Modifier
             .fillMaxWidth()
@@ -248,17 +238,32 @@ private fun BackgroundSection(
     ) {
         if (store.liveWallpaperActive) {
             // SystemUI defers live-wallpaper color changes until the screen turns off.
+            Image(Icons.Check, null, Modifier.padding(end = 10.dp).size(20.dp), colorFilter = ColorFilter.tint(Palette.green))
             BasicText(
-                "✓ android wallpaper & system colors follow the theme (system colors update after the screen turns off)",
-                style = Mono.copy(color = Palette.green),
+                "Android's wallpaper and system colors follow the theme. System colors change after the screen turns off.",
+                Modifier.weight(1f),
+                style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
             )
         } else {
-            BasicText("[ use as android wallpaper + system colors ]", style = Mono.copy(color = Palette.accent))
+            ActionButton("use as Android wallpaper and system colors", Palette.accent) { runCatching { context.startActivity(store.liveWallpaperIntent()) } }
         }
     }
 }
 
-/** The terminals' font and the size they open at, on top of Android's font size; see [TerminalFont]. */
+/** With no theme, the launcher shows Android's wallpaper: its picker changes it. */
+@Composable
+private fun DeviceBackground() {
+    val context = LocalContext.current
+    SectionLabel("background")
+    BasicText("Your phone's wallpaper", Modifier.padding(start = 8.dp), style = Mono.copy(color = Palette.muted))
+    Row(Modifier.padding(vertical = 8.dp)) {
+        ActionButton("change wallpaper", Palette.accent) {
+            runCatching { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }
+    }
+}
+
+/** The terminals' font and the size they open at, on top of Android's font size, saved in style.toml; see [TerminalFont]. */
 @Composable
 private fun TerminalSection(
     font: TerminalFont,
@@ -266,15 +271,34 @@ private fun TerminalSection(
     style: StyleStore,
 ) {
     LaunchedEffect(Unit) { font.refreshFamilies() }
-    Heading("terminal")
-    FontOption(font.families, font.family) { family -> style.update { it.with(Style.TERMINAL_FONT, family) } }
-    OptionHint("terminals opened from now on · more with pacman, like ttf-cascadia-code", Modifier.padding(bottom = 4.dp))
-    NumberOption("text", TerminalText.entries.map { it.label to it.em.toDouble() }, Style.TERMINAL_TEXT, style, unit = " dp")
-    // In portrait, where columns run short; landscape has plenty.
-    val metrics = LocalContext.current.resources.displayMetrics
-    val columns = font.columns(minOf(metrics.widthPixels, metrics.heightPixels))
-    OptionHint("${TerminalFont.format(font.size).removeSuffix(".0")} pt · $columns columns in portrait", Modifier.padding(top = 2.dp))
+    SectionLabel("terminal")
+    // As settings' groups: the fonts on one card, a radio dot each, then the text size.
+    Column(Modifier.fillMaxWidth().clip(LauncherStyle.shape(28.dp)).background(Palette.surface).padding(horizontal = 12.dp, vertical = 8.dp)) {
+        BasicText("Font", Modifier.padding(start = 8.dp, top = 6.dp, bottom = 2.dp), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small, fontWeight = FontWeight.SemiBold))
+        for (family in font.families) SheetOption(family, family == font.family) { style.update { it.with(Style.TERMINAL_FONT, family) } }
+        Box(Modifier.padding(vertical = 8.dp).fillMaxWidth().height(1.dp).background(Palette.border))
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                BasicText("Text size", style = Mono.copy(fontSize = TextSize.Item))
+                // In portrait, where columns run short; landscape has plenty.
+                val metrics = LocalContext.current.resources.displayMetrics
+                BasicText(
+                    "${TerminalFont.format(font.size).removeSuffix(".0")} pt · ${font.columns(minOf(metrics.widthPixels, metrics.heightPixels))} columns",
+                    style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
+                )
+            }
+            // A size set in style.toml between these leaves none picked.
+            ToggleGroup(TerminalText.entries.map { it.label }, TerminalText.entries.indexOfFirst { it.em == font.em }) { i ->
+                style.update { it.with(Style.TERMINAL_TEXT, TerminalText.entries[i].em.toDouble()) }
+            }
+        }
+    }
     TerminalPreview(font, tiles)
+    BasicText(
+        "For terminals opened from now on. More fonts come with pacman, like ttf-cascadia-code.",
+        Modifier.padding(start = 8.dp, top = 8.dp, bottom = 16.dp),
+        style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
+    )
 }
 
 /**
@@ -294,9 +318,10 @@ private fun TerminalPreview(
             .padding(top = 12.dp)
             .fillMaxWidth()
             .height(160.dp)
-            // Inset within the frame so its corners don't cut into foot's pixels.
-            .frame(2.dp, Palette.border, Palette.background, radius = 12.dp)
-            .padding(4.dp),
+            // Inset within the card so its corners don't cut into foot's pixels.
+            .clip(LauncherStyle.shape(16.dp))
+            .background(Palette.surface)
+            .padding(8.dp),
         interactive = false,
     )
 }
@@ -308,164 +333,33 @@ private val PREVIEW =
     exec sleep infinity
     """.trimIndent()
 
-/** A section's title, set apart from the muted labels of the options under it by the accent color, as the weather screen sets its sections apart; [actions] go at the far end. */
+/** A section's label, as settings' (GroupTitle): accent, sentence case. */
 @Composable
-private fun Heading(
-    text: String,
-    actions: @Composable RowScope.() -> Unit = {},
-) {
-    Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        BasicText(text, Modifier.weight(1f), style = Mono.copy(color = Palette.accent), softWrap = false)
-        actions()
-    }
-}
+private fun SectionLabel(text: String) = GroupTitle(text)
 
-/** Font names run long: each is a chip of its own, and they wrap rather than scroll out of sight. */
+/** A choice of views as tabs (docs/DESIGN.md): [options] side by side on a rounded track, the picked one tonal. */
 @Composable
-private fun FontOption(
-    families: List<String>,
-    selected: String,
-    onSelect: (String) -> Unit,
-) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        OptionLabel("font", Modifier.padding(top = 8.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (family in families) {
-                val active = family == selected
-                BasicText(
-                    family,
-                    Modifier
-                        .frame(1.dp, Palette.border, if (active) Palette.accent else Color.Transparent, radius = 12.dp)
-                        .clickable { onSelect(family) }
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    style = Mono.copy(color = if (active) Palette.background else Palette.foreground),
-                    softWrap = false,
-                )
-            }
-        }
-    }
-}
-
-/** The column option names take, so the controls beside them line up. */
-private val LabelWidth = 104.dp
-
-/** An option's name; a long one wraps rather than push its control out of line with the others. */
-@Composable
-private fun OptionLabel(
-    text: String,
-    modifier: Modifier = Modifier,
-) = BasicText(text, modifier.width(LabelWidth).padding(end = 8.dp), style = Mono.copy(color = Palette.muted))
-
-/** A note under an option, lined up with its control. */
-@Composable
-private fun OptionHint(
-    text: String,
-    modifier: Modifier = Modifier,
-) = BasicText(text, modifier.padding(start = LabelWidth), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
-
-/**
- * [Style] numbers stepped together by 1 within their range, from the first one's value; a value set
- * in style.toml between steps snaps to the next one. Reset shows once one is off its default.
- */
-@Composable
-private fun Stepper(
-    label: String,
-    style: StyleStore,
-    vararg settings: Setting.Number,
-) {
-    val all = settings.toList()
-    val setting = all.first()
-    val value = style.style[setting]
-    fun set(v: Double) = style.update { it.with(all) { s -> v.coerceIn(s.range) } }
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        OptionLabel(label)
-        Row(Modifier.frame(1.dp, Palette.border, radius = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            val down = value > setting.range.start
-            val up = value < setting.range.endInclusive
-            BasicText(
-                "−",
-                Modifier.clickable(enabled = down) { set(ceil(value - 1)) }.padding(horizontal = 16.dp, vertical = 8.dp),
-                style = Mono.copy(color = if (down) Palette.foreground else Palette.muted),
-            )
-            BasicText(Toml.format(value) + " dp", Modifier.widthIn(min = 64.dp), style = Mono.copy(textAlign = TextAlign.Center), softWrap = false)
-            BasicText(
-                "+",
-                Modifier.clickable(enabled = up) { set(floor(value + 1)) }.padding(horizontal = 16.dp, vertical = 8.dp),
-                style = Mono.copy(color = if (up) Palette.foreground else Palette.muted),
-            )
-        }
-        if (all.any { style.style[it] != it.default }) BracketAction("reset", Palette.muted) { style.update { it.with(all) { s -> s.default } } }
-    }
-    if (style.style.common(all) == null) OptionHint("they differ in style.toml; a step sets them all", Modifier.padding(bottom = 4.dp))
-}
-
-/** [Style] flags as a choice of two, [on] first, set together. */
-@Composable
-private fun Flag(
-    label: String,
-    on: String,
-    off: String,
-    style: StyleStore,
-    vararg settings: Setting.Flag,
-) {
-    val all = settings.toList()
-    val selected =
-        when (style.style.common(all)) {
-            true -> 0
-            false -> 1
-            null -> -1
-        }
-    StyleOption(label, listOf(on, off), selected, "they differ") { i -> style.update { it.with(all) { i == 0 } } }
-}
-
-/** A [Style] number as named [presets]; a value set in style.toml between them shows as custom. */
-@Composable
-private fun NumberOption(
-    label: String,
-    presets: List<Pair<String, Double>>,
-    setting: Setting.Number,
-    style: StyleStore,
-    unit: String = "",
-) {
-    val value = style.style[setting]
-    StyleOption(label, presets.map { it.first }, presets.indexOfFirst { it.second == value }, Toml.format(value) + unit) { i ->
-        style.update { it.with(setting, presets[i].second) }
-    }
-}
-
-/**
- * A labeled segmented choice: the picked option fills with the accent color.
- * None is picked for a value set in style.toml outside the options; [custom] says what it is.
- */
-@Composable
-private fun StyleOption(
-    label: String,
+internal fun ToggleGroup(
     options: List<String>,
     selected: Int,
-    custom: String? = null,
+    modifier: Modifier = Modifier,
     onSelect: (Int) -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        OptionLabel(label)
-        // At a large Android font size the options may not fit: they scroll rather than wrap.
-        Box(Modifier.horizontalScroll(rememberScrollState())) {
-            Row(Modifier.frame(1.dp, Palette.border, radius = 12.dp)) {
-                options.forEachIndexed { i, option ->
-                    val active = i == selected
-                    BasicText(
-                        option,
-                        Modifier
-                            .background(if (active) Palette.accent else Color.Transparent)
-                            .clickable { onSelect(i) }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        style = Mono.copy(color = if (active) Palette.background else Palette.foreground),
-                        softWrap = false,
-                    )
-                }
-            }
+    Row(modifier.clip(CircleShape).background(Palette.surface).padding(3.dp)) {
+        options.forEachIndexed { i, option ->
+            val active = i == selected
+            BasicText(
+                sentenceCase(option),
+                Modifier
+                    .clip(CircleShape)
+                    .background(if (active) Palette.tonal else Color.Transparent)
+                    .clickable { onSelect(i) }
+                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                style = Mono.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal),
+                softWrap = false,
+            )
         }
     }
-    if (selected < 0 && custom != null) OptionHint("custom: $custom, from style.toml", Modifier.padding(bottom = 4.dp))
 }
 
 @Composable
@@ -485,39 +379,17 @@ private fun DownloadPrompt(
             style = Mono,
         )
         when (state) {
-            is ThemeDownload.Running -> BasicText("downloading… ${state.megabytes} MB", style = Mono.copy(color = Palette.accent))
+            is ThemeDownload.Running -> BasicText("Downloading… ${state.megabytes} MB", style = Mono.copy(color = Palette.muted))
             is ThemeDownload.Failed -> {
-                BasicText("failed: ${state.message}", style = Mono.copy(color = Palette.red))
-                BracketAction("retry", Palette.accent, onDownload)
+                BasicText("Couldn't download them: ${state.message}", style = Mono.copy(color = Palette.red))
+                ActionButton("retry", Palette.accent, onDownload)
             }
-            ThemeDownload.Idle -> BracketAction("download themes", Palette.accent, onDownload)
+            ThemeDownload.Idle -> ActionButton("download themes", Palette.accent, onDownload)
         }
     }
 }
 
-@Composable
-private fun ThemeCard(
-    theme: OmarchyTheme,
-    selected: Boolean,
-    modifier: Modifier,
-    onClick: () -> Unit,
-) {
-    val bg = theme.colors["background"].toColor()
-    Column(
-        modifier
-            .frame(2.dp, if (selected) Palette.accent else Palette.border, bg, radius = 12.dp)
-            .clickable(onClick = onClick),
-    ) {
-        Thumbnail(theme.preview, selected = false, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f), onClick = onClick)
-        Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            BasicText(theme.title, Modifier.weight(1f), style = Mono.copy(color = theme.colors["foreground"].toColor(), fontSize = TextSize.Small), maxLines = 1)
-            for (key in listOf("accent", "red", "green", "yellow")) {
-                Box(Modifier.padding(start = 2.dp).size(8.dp).background(theme.colors[key].toColor()))
-            }
-        }
-    }
-}
-
+/** A wallpaper as a picker card; unnamed, as phones show them (a theme's files are mostly named after the theme). */
 @Composable
 private fun Thumbnail(
     file: File,
@@ -528,13 +400,18 @@ private fun Thumbnail(
     val image by produceState<ImageBitmap?>(null, file) {
         value = withContext(Dispatchers.IO) { decodeSampled(file, 480, 0)?.asImageBitmap() }
     }
-    Box(
-        modifier
-            .frame(2.dp, if (selected) Palette.accent else Color.Transparent, Palette.surface, radius = 12.dp)
-            .clickable(onClick = onClick),
-    ) {
+    PickCard(null, selected, modifier, onClick) {
         image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
     }
 }
 
-private fun String?.toColor(): Color = hexColor(this) ?: Color.Gray
+
+/** How installing a theme from its repo is going; tapping a failure clears it. Nothing while idle. */
+@Composable
+internal fun InstallStatus(store: ThemeStore) {
+    when (val state = store.installing) {
+        is ThemeInstall.Running -> BasicText("Installing ${state.name}… ${state.megabytes} MB", style = Mono.copy(color = Palette.muted))
+        is ThemeInstall.Failed -> BasicText("Install failed: ${state.message}", Modifier.clickable { store.clearInstallError() }, style = Mono.copy(color = Palette.red))
+        ThemeInstall.Idle -> {}
+    }
+}

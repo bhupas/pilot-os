@@ -1,5 +1,7 @@
 package dev.omalauncher.ui
 
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
 import android.text.format.Formatter
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -65,28 +67,31 @@ internal fun Fab(
     onClick: () -> Unit,
 ) {
     Box(
-        modifier.size(56.dp).clip(LauncherStyle.shape(16.dp)).background(Palette.accent).clickable(onClick = onClick),
+        // The floating +: a rounded square in the main action's color (docs/DESIGN.md).
+        modifier.size(56.dp).clip(LauncherStyle.shape(20.dp)).background(Palette.primary).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Image(icon, description, Modifier.size(24.dp), colorFilter = ColorFilter.tint(Palette.background))
     }
 }
 
-/** The path as tappable segments: / › root › .config. */
+/** The path as tappable segments from the place it's in, named as [Places] names it: Home › .config, System › usr › bin. */
 @Composable
 internal fun Breadcrumbs(
     path: String,
     onNavigate: (String) -> Unit,
 ) {
-    val parts = path.split('/').filter { it.isNotEmpty() }
-    val crumbs = listOf("/" to "/") + parts.indices.map { i -> parts[i] to "/" + parts.take(i + 1).joinToString("/") }
+    val home = path == "/root" || path.startsWith("/root/")
+    val base = if (home) "/root" else "/"
+    val parts = path.removePrefix(base).split('/').filter { it.isNotEmpty() }
+    val crumbs = listOf((if (home) "Home" else "System") to base) + parts.indices.map { i -> parts[i] to base.trimEnd('/') + "/" + parts.take(i + 1).joinToString("/") }
     val state = rememberLazyListState()
     LaunchedEffect(path) { state.scrollToItem(crumbs.lastIndex) }
     LazyRow(state = state, contentPadding = PaddingValues(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         items(crumbs.size) { i ->
             val (label, target) = crumbs[i]
             val last = i == crumbs.lastIndex
-            if (i > 1) Symbol(Glyph.ChevronRight, Palette.muted, Modifier.padding(horizontal = 2.dp))
+            if (i > 0) Image(Icons.Forward, null, Modifier.size(16.dp), colorFilter = ColorFilter.tint(Palette.muted))
             BasicText(
                 label,
                 Modifier.clip(LauncherStyle.shape(8.dp)).clickable(enabled = !last) { onNavigate(target) }.padding(horizontal = 6.dp, vertical = 6.dp),
@@ -114,14 +119,15 @@ internal fun Places(
     ) {
         items(places) { (label, target) ->
             val active = path == target
+            // Chips (docs/DESIGN.md): 12 round, the current place tonal.
             BasicText(
-                label,
+                sentenceCase(label),
                 Modifier
-                    .clip(LauncherStyle.shape(16.dp))
-                    .background(if (active) Palette.accent else Palette.surface)
+                    .clip(LauncherStyle.shape(12.dp))
+                    .background(if (active) Palette.tonal else Palette.surface)
                     .clickable { onNavigate(target) }
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                style = Mono.copy(color = if (active) Palette.background else Palette.foreground),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                style = Mono.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal),
             )
         }
     }
@@ -139,13 +145,14 @@ internal fun FileRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .background(if (selected) Palette.accent.copy(alpha = 0.18f) else Color.Transparent)
+            .background(if (selected) Palette.tonal else Color.Transparent)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(44.dp).clip(LauncherStyle.shape(22.dp)).background(if (selected) Palette.accent else Palette.surface),
+            // Folders on a tonal circle, files on a plain one, as Files by Google tells them apart; picked ones checked.
+            Modifier.size(44.dp).clip(LauncherStyle.shape(22.dp)).background(if (selected) Palette.accent else if (entry.isDir) Palette.tonal else Palette.surface),
             contentAlignment = Alignment.Center,
         ) {
             val icon =
@@ -156,7 +163,7 @@ internal fun FileRow(
                     extension(entry.name) in TEXT_EXTENSIONS -> Icons.TextFile
                     else -> Icons.File
                 }
-            val tint = if (selected) Palette.background else if (entry.isDir) Palette.accent else Palette.foreground
+            val tint = if (selected) Palette.background else Palette.foreground
             Image(icon, null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(tint))
         }
         Spacer(Modifier.width(14.dp))
@@ -238,21 +245,44 @@ internal fun PasteBar(
             Modifier.weight(1f),
             style = Mono.copy(color = Palette.muted),
         )
-        TextButton("cancel", Palette.muted, onCancel)
-        TextButton(if (cut) "move here" else "paste here", Palette.accent, onPaste)
+        TextButton("cancel", Palette.muted, onClick = onCancel)
+        TextButton(if (cut) "move here" else "paste here", Palette.accent, onClick = onPaste)
     }
 }
 
+/**
+ * A dialog or bar response as a GNOME pill button: the accent [color] makes it the suggested action
+ * (filled with the accent), red a destructive one (filled red), anything else a plain button.
+ */
 @Composable
 internal fun TextButton(
     label: String,
     color: Color,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    // The accent one drawn as PrimaryButton is, so a grey accent doesn't look disabled.
+    val fill =
+        when (color) {
+            Palette.accent -> Palette.primary
+            Palette.red -> Palette.red
+            else -> Palette.surface
+        }
+    val text =
+        when (color) {
+            Palette.accent -> Palette.background
+            Palette.red -> Color.White
+            else -> Palette.foreground
+        }
     BasicText(
-        label,
-        Modifier.clip(LauncherStyle.shape(20.dp)).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp),
-        style = Mono.copy(color = color, fontSize = TextSize.Item),
+        sentenceCase(label),
+        modifier
+            .clip(CircleShape)
+            .background(fill)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        style = Mono.copy(color = text, fontSize = TextSize.Item, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center),
+        maxLines = 1,
     )
 }
 

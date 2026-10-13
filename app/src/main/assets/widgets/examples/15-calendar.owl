@@ -1,0 +1,106 @@
+widget "calendar" {
+  page: 1
+  order: 2
+  size: 3x3
+  minSize: 3x2
+  meta { owl: 8; description: "Today and your next events from the phone's calendar, kept in sync. Tap it for the whole week, day by day, and to open Cal."; version: "2.0"; license: "MIT"; category: "productivity" }
+
+  source now = clock every 1m
+  // The phone's calendars: every account the calendar app syncs.
+  source cal = android.calendar
+  let today = fmtTime(now, "yyyy-MM-dd")
+  // As many as fit: one on 2 rows, three on 3, three more per row after that.
+  let upcoming = (cal.events ?? []).take(max((rows ?? 3) * 3 - 6, 1))
+
+  let events = cal.events ?? []
+  let days = unique(events.map(e => fmtTime(e.start, "yyyy-MM-dd")))
+
+  onTap: screen()
+
+  Column {
+    gap: 0
+    Row {
+      gap: 10
+      align: center
+      Text { text: fmtTime(now, "d"); style: huge; width: 60 }
+      Column {
+        gap: 0
+        weight: 1
+        Text { text: lower(fmtTime(now, "EEEE")); style: label; color: accent; maxLines: 1 }
+        Text { text: lower(fmtTime(now, "MMMM yyyy")); style: small; color: muted; maxLines: 1 }
+      }
+    }
+    Spacer { weight: 1 }
+    Spacer { height: 1; fill: width; background: alpha(muted, 0.25) }
+    Spacer { height: 8 }
+    if cal.allowed != true {
+      Text { text: "tap to show your events"; style: small; color: accent }
+    } else if len(upcoming) == 0 {
+      Text { text: "nothing coming up · take a break"; style: small; color: muted }
+    } else {
+      Column {
+        gap: 6
+        for e in upcoming {
+          Row {
+            gap: 8
+            align: center
+            Spacer { size: 6; radius: 3; background: accent }
+            Text {
+              text: e.allDay ? "all day" : fmtTime(e.start, "yyyy-MM-dd") == today ? fmtTime(e.start, "HH:mm") : lower(fmtTime(e.start, "EEE HH:mm"))
+              style: small; color: muted; width: 70; maxLines: 1
+            }
+            Text { text: e.title; style: small; weight: 1; maxLines: 1 }
+          }
+        }
+      }
+    }
+  }
+
+  // The week ahead, a card a day.
+  screen {
+    title: "calendar"
+    Column {
+      scroll: true
+      gap: 12
+      padding: [0, 4, 0, 24]
+      Column {
+        gap: 0
+        Text { text: fmtTime(now, "EEEE d"); fontSize: 48; bold: true; maxLines: 1 }
+        Text {
+          text: fmtTime(now, "MMMM yyyy") + (cal.allowed != true ? "" : len(events) == 0 ? " · nothing coming up" : " · ${len(events)} event${len(events) == 1 ? "" : "s"} this week")
+          fontSize: 16; color: muted; maxLines: 1
+        }
+      }
+      if cal.allowed != true {
+        Text { text: "The launcher can show the events your calendar app syncs, for the coming week."; fontSize: 16; color: muted }
+        Text { text: "Show my events"; fontSize: 16; bold: true; align: center; fill: width; background: accent; color: background; radius: 24; padding: [24, 14]; onTap: launcher("calendar") }
+      } else {
+        for d in days {
+          Text { text: d == today ? "Today" : fmtTime(events.find(e => fmtTime(e.start, "yyyy-MM-dd") == d).start, "EEEE d MMMM"); fontSize: 14; bold: true; color: accent; padding: [4, 8, 0, 0] }
+          Column {
+            gap: 0
+            background: surface
+            radius: 28
+            clip: true
+            for e, i in events.filter(e => fmtTime(e.start, "yyyy-MM-dd") == d) {
+              Spacer { height: 1; fill: width; background: border; visible: i > 0 }
+              Row {
+                gap: 16
+                align: center
+                padding: [20, 14]
+                Text { text: e.allDay ? "All day" : fmtTime(e.start, "HH:mm"); fontSize: 16; color: muted; width: 64; maxLines: 1 }
+                Column {
+                  gap: 0
+                  weight: 1
+                  Text { text: e.title; fontSize: 16; maxLines: 2 }
+                  Text { text: e.location ?? e.calendar ?? ""; fontSize: 14; color: muted; maxLines: 1; visible: (e.location ?? e.calendar ?? "") != "" }
+                }
+              }
+            }
+          }
+        }
+        Text { text: "Open Cal"; fontSize: 16; bold: true; align: center; fill: width; background: accent; color: background; radius: 24; padding: [24, 14]; onTap: launcher("calendar") }
+      }
+    }
+  }
+}

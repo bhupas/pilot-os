@@ -23,6 +23,76 @@ data class Package(
     val installed: Boolean,
 )
 
+/** What the store's details page shows about one package: from `pacman -Si`/`-Qi`, or the AUR's RPC. */
+data class PackageDetails(
+    val name: String,
+    /** The version the repo or the AUR offers; the installed one for a package in neither. */
+    val version: String,
+    val description: String,
+    /** The sync repo, [AUR], or null for an installed package found in neither. */
+    val repo: String?,
+    val url: String,
+    val licenses: List<String>,
+    /** Names only, without version constraints. */
+    val depends: List<String>,
+    /** As pacman prints them ("1.2 MiB"); null where unknown (AUR packages are built on the device). */
+    val downloadSize: String? = null,
+    val installedSize: String? = null,
+    /** Null when it isn't installed. */
+    val installedVersion: String? = null,
+    /** Desktop entry ids the installed package ships, to open it by. */
+    val apps: List<String> = emptyList(),
+    val hasUpdate: Boolean = false,
+    /** AUR only. */
+    val votes: Int? = null,
+    val popularity: Double? = null,
+    /** AUR only: epoch seconds. */
+    val lastModified: Long? = null,
+)
+
+/**
+ * `pacman -Si` or `-Qi` output (in the C locale) as `key -> value`, for the first package in it:
+ * `-Si` prints one entry per repo that has the package. Indented lines continue the value before.
+ */
+internal fun parsePacmanInfo(text: String): Map<String, String> {
+    val fields = LinkedHashMap<String, String>()
+    var last: String? = null
+    for (line in text.lines()) {
+        if (line.isBlank()) {
+            if (fields.isNotEmpty()) break
+            continue
+        }
+        val sep = line.indexOf(" : ")
+        if (line[0].isWhitespace() && last != null) {
+            fields[last] = fields[last] + "\n" + line.trim()
+        } else if (sep > 0) {
+            last = line.substring(0, sep).trim()
+            fields[last] = line.substring(sep + 3).trim()
+        }
+    }
+    return fields
+}
+
+/** Details from [parsePacmanInfo]'s fields; pacman writes "None" for empty ones. */
+internal fun pacmanDetails(fields: Map<String, String>): PackageDetails {
+    fun field(key: String) = fields[key]?.takeIf { it != "None" }
+    fun list(key: String) = field(key)?.split(Regex("\\s+"))?.filter { it.isNotEmpty() }.orEmpty()
+    return PackageDetails(
+        name = fields["Name"].orEmpty(),
+        version = fields["Version"].orEmpty(),
+        description = field("Description").orEmpty(),
+        repo = fields["Repository"],
+        url = field("URL").orEmpty(),
+        licenses = list("Licenses"),
+        depends = list("Depends On").map(::dependencyName),
+        downloadSize = fields["Download Size"],
+        installedSize = fields["Installed Size"],
+    )
+}
+
+/** "glibc>=2.38" -> "glibc". */
+internal fun dependencyName(dep: String) = dep.takeWhile { it !in "<>=" }
+
 /** Installs and removes guest packages from the settings screen, one pacman at a time. */
 class Pacman(
     private val context: Context,
@@ -137,6 +207,48 @@ class Pacman(
         return fields
     }
 
+    /**
+     * Everything the details page shows about [pkg]: the repo's entry (`-Si`), else the AUR's,
+     * plus the installed one (`-Qi`) and its desktop entries. Throws when it can't find out.
+     */
+    suspend fun details(pkg: Package): PackageDetails {
+        val name = shellQuote(pkg.name)
+        // repo/name: a package in two repos has an entry in each.
+        val sync = if (pkg.repo == AUR) "" else "pacman -Si -- ${shellQuote(pkg.repo?.let { "$it/${pkg.name}" } ?: pkg.name)}; "
+        val result =
+            shell.run(
+                "export LC_ALL=C; ${sync}echo '#local'; pacman -Qi -- $name; echo '#apps'; " +
+                    "pacman -Qlq -- $name | grep '^/usr/share/applications/.*[.]desktop$'",
+                timeoutSeconds = 30,
+            )
+        if (result.timedOut) error("pacman took too long")
+        val out = result.out
+        val synced = parsePacmanInfo(out.substringBefore("#local"))
+        val local = parsePacmanInfo(out.substringAfter("#local").substringBefore("#apps"))
+        val apps = out.substringAfter("#apps", "").lines().filter { it.isNotBlank() }.map { it.substringAfterLast('/').removeSuffix(".desktop") }
+        val found =
+            when {
+                synced.isNotEmpty() -> pacmanDetails(synced)
+                // Installed but in no repo: from the AUR, or built by hand. Offline, pacman's entry will do.
+                local.isNotEmpty() -> runCatching { Aur.info(pkg.name) }.getOrNull() ?: pacmanDetails(local)
+                else -> Aur.info(pkg.name) ?: error("${pkg.name} is in neither the repos nor the AUR")
+            }
+        val installed = local["Version"]
+        return found.copy(
+            installedVersion = installed,
+            installedSize = local["Installed Size"] ?: found.installedSize,
+            apps = apps,
+            // vercmp, not !=: a -git package built here is newer than the AUR's version.
+            hasUpdate = installed != null && installed != found.version && vercmp(installed, found.version) < 0,
+        )
+    }
+
+    /** pacman's version comparison: negative if [a] is older than [b]. */
+    private suspend fun vercmp(
+        a: String,
+        b: String,
+    ) = shell.run("vercmp ${shellQuote(a)} ${shellQuote(b)}").out.trim().toIntOrNull() ?: 0
+
     /** A full sync plus the package, like the bootstrap: never a partial upgrade. */
     suspend fun install(pkg: Package) =
         if (pkg.repo == AUR) {
@@ -159,6 +271,9 @@ class Pacman(
             Managed(target, Policy.Owned, executable = true) { context.assets.open("aur/$asset").use { it.readBytes() } }
         }
     }
+
+    /** The package that owns [path] in the guest, if one does. */
+    suspend fun owner(path: String): String? = output("pacman -Qqo ${shellQuote(path)} 2>/dev/null").lines().firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
 
     /** Removes the package and the dependencies nothing else needs. */
     suspend fun remove(name: String) = run(name, "removing", "pacman -Rns --noconfirm ${shellQuote(name)}")

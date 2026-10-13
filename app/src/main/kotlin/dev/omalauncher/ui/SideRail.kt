@@ -4,7 +4,9 @@ import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
 import android.view.Surface
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,7 +40,7 @@ import androidx.compose.ui.unit.dp
 import dev.omalauncher.Runtime
 import dev.omalauncher.linux.LinuxState
 
-/** Where landscape home keeps the recent apps strip and the bar: the side portrait's bottom turned to. */
+/** Where landscape home keeps the bar: the side portrait's bottom turned to. */
 enum class HomeSide { Left, Right }
 
 /** Whether home turns portrait's grid on its side: landscape, unless the window shows two pages. */
@@ -89,27 +91,23 @@ internal fun homeSide(): HomeSide? {
 internal fun showsTwoPages(window: IntSize) = window.width / 2f / window.height in 0.4f..0.65f
 
 /**
- * Room the side takes beside the grid: the strip and the gap between tiles after it, then the rail and the edge's gap
- * (the grid's own gap comes before).
- * Added up in whole pixels, each part rounded as [SideRail] lays it out, so the grid ends exactly where the strip starts.
+ * Room the side takes beside the grid: the rail and the edge's gap after it (the grid's own gap comes before).
+ * Added up in whole pixels, as [SideRail] lays it out, so the grid ends exactly where the rail starts.
  */
 @Composable
 internal fun sideWidth(): Dp =
     with(LocalDensity.current) {
-        val gap = HomeGap.roundToPx()
-        ((if (LauncherStyle.recentApps) RecentStripHeight.roundToPx() + gap else 0) + PromptBarHeight.roundToPx() + EdgeGap.roundToPx()).toDp()
+        (PromptBarHeight.roundToPx() + EdgeGap.roundToPx()).toDp()
     }
 
 /**
- * Landscape home's side: portrait's bottom turned with the grid. The recent apps strip stands
- * beside the grid with its icons upright, and the bar folds into a rail at the edge; tapping it
- * unfolds the bar and the app panel.
+ * Landscape home's side: portrait's bottom turned with the grid. The bar folds into a rail at the
+ * edge; tapping it unfolds the bar and the app panel.
  */
 @Composable
 internal fun SideRail(
     runtime: Runtime,
     state: LauncherState,
-    handlers: AppHandlers,
     side: HomeSide,
     modifier: Modifier = Modifier,
 ) {
@@ -117,16 +115,10 @@ internal fun SideRail(
         modifier.fillMaxHeight().padding(vertical = EdgeGap),
         horizontalArrangement = if (side == HomeSide.Left) Arrangement.Start else Arrangement.End,
     ) {
-        // Outward from the grid, like portrait from the grid down: the strip, then the bar.
-        val strip = @Composable { if (LauncherStyle.recentApps) RecentStrip(runtime, handlers, vertical = true) }
         if (side == HomeSide.Left) {
             Spacer(Modifier.width(EdgeGap))
             PromptRail(runtime, state)
-            Spacer(Modifier.width(HomeGap))
-            strip()
         } else {
-            strip()
-            Spacer(Modifier.width(HomeGap))
             PromptRail(runtime, state)
             Spacer(Modifier.width(EdgeGap))
         }
@@ -134,8 +126,8 @@ internal fun SideRail(
 }
 
 /**
- * The bar folded up: its prompt stacked down the rail one upright letter at a time, the cursor
- * waiting under it, and the mic below. A tap unfolds the bar; the mic unfolds it dictating.
+ * The bar folded up: the search icon, the bar's placeholder stacked down the rail one upright letter at a
+ * time, and the mic below. A tap unfolds the bar; the mic unfolds it dictating.
  */
 @Composable
 private fun PromptRail(
@@ -144,25 +136,27 @@ private fun PromptRail(
 ) {
     val linuxState by runtime.bootstrap.state.collectAsState()
     val agent = runtime.agents.default
-    // The longest that fits the rail: a letter takes a whole line.
-    val hints = listOfNotNull(agent?.takeIf { linuxState == LinuxState.Installed }?.let { "open an app or ask ${it.bin}" }, "open an app", "apps")
-    val style = Mono.copy(fontSize = TextSize.Item, color = Palette.muted)
+    // The bar's placeholder if it fits the rail (a letter takes a whole line), else shorter.
+    val ask = agent?.takeIf { linuxState == LinuxState.Installed && LauncherStyle.searchEngine == null }?.let { "Ask ${it.name}" }
+    val hints = listOfNotNull(ask, "Search", "Apps")
+    val style = Mono.copy(fontSize = Mono.fontSize * 1.1f, color = Palette.muted)
     Column(
         Modifier
             .width(PromptBarHeight)
             .fillMaxHeight()
-            .tile()
+            // A pill, as the bar is.
+            .frame(2.dp, Palette.border, Palette.background.copy(alpha = 0.88f), radius = PromptBarHeight / 2)
             .clickable { state.open() },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(top = 10.dp), contentAlignment = Alignment.TopCenter) {
             val line = with(LocalDensity.current) { style.fontSize.toDp() } * 1.3f
-            // Less the prompt sign and the cursor.
-            val room = (maxHeight / line).toInt() - 2
+            // Less the search icon.
+            val room = (maxHeight / line).toInt() - 1
             val hint = hints.firstOrNull { it.length <= room }.orEmpty()
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.height(line), contentAlignment = Alignment.Center) {
-                    BasicText("❯", Modifier.rotate(90f), style = style.copy(color = Palette.accent))
+                    Image(Icons.Search, null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(Palette.muted))
                 }
                 for (c in hint) {
                     // A space is half a line: enough to part the words.
@@ -170,7 +164,6 @@ private fun PromptRail(
                         if (c != ' ') BasicText(c.toString(), style = style)
                     }
                 }
-                Box(Modifier.padding(top = 2.dp).size(10.dp, line * 0.8f).background(Palette.accent))
             }
         }
         Box(

@@ -25,6 +25,19 @@ agent in the launcher, which is not affiliated with or endorsed by any of them.
 
 ## Fonts
 
+`app/src/main/res/font/google_sans_flex.ttf`: Google's
+[Google Sans Flex](https://github.com/googlefonts/googlesans-flex), the variable font from
+[Google Fonts](https://github.com/google/fonts/tree/main/ofl/googlesansflex), SIL OFL 1.1.
+
+`app/src/main/assets/webapp-template/`: the components of [shadcn/ui](https://ui.shadcn.com)
+(Copyright (c) 2023 shadcn, MIT), as its CLI writes them for a Vite project, restyled for phones.
+Its packages (React, Radix UI, Tailwind CSS, Lucide and the rest) are installed in Linux by npm,
+not shipped.
+
+`app/src/main/res/font/adwaita_mono.ttf`: GNOME's
+[Adwaita Fonts](https://gitlab.gnome.org/GNOME/adwaita-fonts) 51.0, Adwaita Mono (Iosevka),
+SIL OFL 1.1.
+
 `app/src/main/res/font/nerd_symbols.ttf`: symbols from
 [Nerd Fonts](https://www.nerdfonts.com) (MIT), [Weather Icons](https://erikflowers.github.io/weather-icons/)
 (SIL OFL 1.1) and [Material Design Icons](https://pictogrammers.com/library/mdi/) (Apache-2.0).

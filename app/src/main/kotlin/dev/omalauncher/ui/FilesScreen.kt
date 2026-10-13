@@ -40,6 +40,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -94,7 +95,7 @@ fun FilesScreen(
     fun operate(block: () -> Unit) {
         scope.launch {
             val error = withContext(Dispatchers.IO) { runCatching(block).exceptionOrNull() }
-            if (error != null) toast(error.message ?: "failed")
+            if (error != null) toast(error.message ?: "Something went wrong")
             selected.clear()
             reload++
         }
@@ -106,7 +107,7 @@ fun FilesScreen(
             try {
                 FileProvider.getUriForFile(context, context.packageName + ".files", file)
             } catch (e: IllegalArgumentException) {
-                return toast("can't hand ${file.name} to other apps")
+                return toast("Can't share ${file.name} with other apps")
             }
         val mime = mimeOf(file.name) ?: "*/*"
         val intent =
@@ -118,7 +119,7 @@ fun FilesScreen(
         try {
             context.startActivity(Intent.createChooser(intent, file.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: ActivityNotFoundException) {
-            toast("no app can open ${file.name}")
+            toast("No app can open ${file.name}")
         }
     }
 
@@ -198,7 +199,7 @@ fun FilesScreen(
                         modifier = Modifier.weight(1f).focusRequester(focus).padding(horizontal = 8.dp),
                         decorationBox = { inner ->
                             Box {
-                                if (q.isEmpty()) BasicText("filter this folder", style = Mono.copy(color = Palette.muted, fontSize = TextSize.Large))
+                                if (q.isEmpty()) BasicText("Filter this folder", style = Mono.copy(color = Palette.muted, fontSize = TextSize.Large))
                                 inner()
                             }
                         },
@@ -208,11 +209,11 @@ fun FilesScreen(
                     Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                         BasicText(
                             when (path) {
-                                "/" -> "/"
-                                "/root" -> "home"
+                                "/" -> "System"
+                                "/root" -> "Home"
                                 else -> path.substringAfterLast('/')
                             },
-                            style = Mono.copy(fontSize = TextSize.Title),
+                            style = Mono.copy(fontSize = TextSize.Title, fontWeight = FontWeight.SemiBold),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -235,15 +236,16 @@ fun FilesScreen(
             }
         }
 
-        Breadcrumbs(path, onNavigate = ::navigate)
+        // As Files by Google: the places to jump to as chips, then where in them this folder is.
         Places(path, exists = fs::isDir, onNavigate = ::navigate)
+        Breadcrumbs(path, onNavigate = ::navigate)
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 shown == null -> {}
                 shown.isEmpty() ->
                     BasicText(
-                        if (query.isNullOrBlank()) "empty folder" else "nothing matches",
+                        if (query.isNullOrBlank()) "This folder is empty" else "Nothing matches",
                         Modifier.align(Alignment.Center),
                         style = Mono.copy(color = Palette.muted),
                     )

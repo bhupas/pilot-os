@@ -2,6 +2,7 @@ package dev.omalauncher.widgets
 
 import dev.omalauncher.linux.Agent
 import dev.omalauncher.linux.agentInvocation
+import dev.omalauncher.linux.inAgentHome
 
 /** What agents are told about dependencies when they write or change a widget. */
 private const val DEPENDENCIES =
@@ -18,8 +19,20 @@ private fun agentCommand(
     readOnly: Boolean = false,
 ) = "cd ~/${WidgetEngine.GUEST_DIR} && ${agentInvocation(agentBin, prompt, readOnly)}; exec bash"
 
-/** A new-widget session in the widgets dir. */
-fun newWidgetCommand(agentBin: String) = agentCommand(agentBin, "Read README.md, then ask me what widget to create. $DEPENDENCIES $CHECK")
+/**
+ * A session that makes a widget or tool: one thing with a tile for home and a screen { } that opens full screen
+ * from the app list. The user already said what it should do ([description]), so the agent builds it rather
+ * than asking. It goes in tools/, where the launcher puts new ones on home and in the app list.
+ */
+fun newWidgetCommand(
+    agentBin: String,
+    description: String,
+) = agentCommand(
+    agentBin,
+    "Make me this: \"${description.replace("\"", "'")}\". Follow ~/.claude/skills/omalauncher-widgets/SKILL.md: one file " +
+        "in tools/ with a tile for home and a screen { } that opens full screen. Don't ask me anything; choose sensible " +
+        "defaults. $DEPENDENCIES $CHECK When it works, tell me in two lines what it does and how to change it.",
+)
 
 /** An agent session about one widget: its file, the language docs and its error log. */
 fun editWidgetCommand(
@@ -106,17 +119,38 @@ fun fixDependenciesCommand(
         "The last lines from pacman were:\n$log\n",
 )
 
-/** A terminal tile that opens straight into [agent] in the home directory, and falls back to a shell when it exits. */
-fun agentWidget(agent: Agent) =
-    """
+/** A terminal tile that opens straight into [agent] in [dev.omalauncher.linux.AGENT_HOME], and falls back to a shell when it exits. */
+fun agentWidget(agent: Agent): String {
+    // Claude Code picks the last conversation back up; the others start fresh.
+    val resume =
+        if (agent.bin == "claude") {
+            """Text { text: "CONTINUE"; style: label; color: muted; onTap: terminal('${inAgentHome("claude --continue")}; exec bash', "${agent.name}") }"""
+        } else {
+            ""
+        }
+    return """
     widget "${agent.bin}" {
       size: 6x6
       minSize: 3x4
       padding: 0
 
-      meta { owl: 2; description: "${agent.name} in a terminal on the home screen" }
+      meta { owl: 8; description: "${agent.name} in a terminal on the home screen" }
 
-      // Tap to type; tap outside or press Back to let go. When ${agent.name} exits, the shell stays.
-      Terminal { command: 'cd ~ && ${agent.bin}; exec bash' }
+      // Tap the terminal to type; tap outside or press Back to let go. When ${agent.name} exits, the shell stays.
+      // The header as every tile's: its name in capitals, and ↗ for the whole screen.
+      Column {
+        gap: 0
+        fill: true
+        Row {
+          padding: [14, 10]
+          align: center
+          gap: 14
+          Text { text: "${agent.name.uppercase()}"; style: label; color: muted; weight: 1 }
+          $resume
+          Text { text: "↗"; fontSize: 16; color: muted; onTap: terminal('${inAgentHome(agent.bin)}; exec bash', "${agent.name}") }
+        }
+        Terminal { command: '${inAgentHome(agent.bin)}; exec bash'; weight: 1 }
+      }
     }
     """.trimIndent() + "\n"
+}

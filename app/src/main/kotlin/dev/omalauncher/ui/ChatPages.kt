@@ -1,0 +1,339 @@
+package dev.omalauncher.ui
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import dev.omalauncher.Runtime
+import dev.omalauncher.linux.inAgentHome
+import dev.omalauncher.linux.shellQuote
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+/** What a guest command prints, both streams; blocking, so off the main thread. Empty if it can't run. */
+internal fun guestOutput(
+    runtime: Runtime,
+    command: String,
+): String =
+    runCatching {
+        val p = runtime.proot.process(command).redirectErrorStream(true).start()
+        p.outputStream.close()
+        p.inputStream.bufferedReader().readText().also { p.waitFor() }
+    }.getOrDefault("")
+
+/** The name on the agent's account (Claude Code keeps it in ~/.claude.json), for greeting the user. Blocking. */
+internal fun accountName(runtime: Runtime): String? =
+    runCatching {
+        val account = JSONObject(java.io.File(runtime.proot.home, ".claude.json").readText()).optJSONObject("oauthAccount")
+        listOf("displayName", "fullName").mapNotNull { account?.optString(it)?.takeIf { n -> n.isNotBlank() } }.firstOrNull()
+    }.getOrNull()
+
+/**
+ * Who the agent talks to, on one card: the user's name (their own, or else their account's) with the account's email
+ * and plan, a tap to change the name, and signing in or out. Signing in happens in a terminal, since the browser
+ * sign-in may hand back a code to paste; signing out asks first.
+ */
+@Composable
+internal fun YouGroup(
+    runtime: Runtime,
+    session: AgentSession,
+    onTerminal: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf<JSONObject?>(null) }
+    var checked by remember { mutableStateOf(false) }
+    var asked by remember { mutableIntStateOf(0) }
+    var confirm by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    val bin = session.agent.bin
+    LaunchedEffect(asked) {
+        status =
+            if (session.isClaude) {
+                val out = withContext(Dispatchers.IO) { guestOutput(runtime, "$bin auth status --json") }
+                // Warnings may come before the JSON.
+                runCatching { JSONObject(out.substring(out.indexOf('{'), out.lastIndexOf('}') + 1)) }.getOrNull()
+            } else {
+                // Codex says it in words: "Logged in using ChatGPT", or "Not logged in".
+                val out = withContext(Dispatchers.IO) { guestOutput(runtime, "$bin login status 2>&1") }
+                val line = out.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("Logged in") || it.startsWith("Not logged in") }.orEmpty()
+                JSONObject().put("loggedIn", line.startsWith("Logged in")).put("email", line.removePrefix("Logged in").trim().removePrefix("using ").ifBlank { "" })
+            }
+        checked = true
+        if (runtime.userName.isBlank()) withContext(Dispatchers.IO) { accountName(runtime) }?.let(runtime::userName)
+    }
+    val signedIn = status?.optBoolean("loggedIn") == true
+    val account =
+        listOf("email", "emailAddress", "subscriptionType")
+            .mapNotNull { k -> status?.optString(k)?.takeIf { it.isNotBlank() && it != "null" } }
+            .distinct()
+            .joinToString(" · ")
+    Group(
+        "you",
+        { Profile(runtime.userName, if (signedIn) account else "not signed in") { renaming = true } },
+        {
+            when {
+                !checked -> StateRow(Icons.Agent, "checking your account…", session.agent.name)
+                signedIn -> NavRow(Icons.Close, "sign out", "of ${session.agent.name} on this phone") { confirm = true }
+                else ->
+                    NavRow(Icons.Agent, "sign in", "to your ${session.agent.name} account, in the browser") {
+                        signIn(runtime, session)
+                        onTerminal()
+                    }
+            }
+        },
+    )
+    // The launcher's own dialogs (FileDialogs.kt); blank gives the account's name back.
+    if (renaming) {
+        TextDialog("Your name", runtime.userName, "save", hint = "What should ${session.agent.name} call you?", allowBlank = true, onDismiss = { renaming = false }) {
+            runtime.userName(it.take(40))
+            renaming = false
+        }
+    }
+    if (confirm) {
+        ConfirmDialog("Sign out of ${session.agent.name}?", "The chat stops working until you sign in again.", "sign out", onDismiss = { confirm = false }) {
+            confirm = false
+            session.close()
+            scope.launch {
+                withContext(Dispatchers.IO) { guestOutput(runtime, if (session.isClaude) "$bin auth logout" else "$bin logout") }
+                asked++
+            }
+        }
+    }
+}
+
+/** Signs the agent in, in a terminal: the browser sign-in may hand back a code to paste there. */
+internal fun signIn(
+    runtime: Runtime,
+    session: AgentSession,
+) {
+    session.close()
+    runtime.terminal(inAgentHome("${session.signInCommand}; exec bash"), session.agent.name, session.agent)
+}
+
+/** The user as a profile row: their initial in a circle, their name, and [detail] under it. */
+@Composable
+private fun Profile(
+    name: String,
+    detail: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Initial(name, 48.dp, Modifier.padding(end = 14.dp))
+        Column(Modifier.weight(1f)) {
+            BasicText(name.ifBlank { "Add your name" }, style = Mono.copy(fontSize = TextSize.Large, fontWeight = FontWeight.SemiBold))
+            if (detail.isNotBlank()) BasicText(detail, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        BasicText("Edit", style = Mono.copy(color = Palette.accent, fontSize = TextSize.Small, fontWeight = FontWeight.SemiBold))
+    }
+}
+
+/** The user's initial in an accent circle, as Google's apps show the account. */
+@Composable
+internal fun Initial(
+    name: String,
+    size: Dp,
+    modifier: Modifier = Modifier,
+) = Box(modifier.size(size).clip(CircleShape).background(Palette.accent), contentAlignment = Alignment.Center) {
+    BasicText(name.firstOrNull()?.uppercase() ?: "?", style = Mono.copy(color = Palette.background, fontSize = TextSize.Large, fontWeight = FontWeight.Bold))
+}
+
+/**
+ * The agent's connectors (MCP servers: Gmail, Notion, Slack…): the connected ones, the ones waiting for a sign-in
+ * (done in the agent's own /mcp, in a terminal, as its sign-in can't run in the chat), and ways to add more:
+ * claude.ai's connectors page for Google's and the other built-in ones, or a server's URL.
+ */
+@Composable
+internal fun ConnectorsPage(
+    runtime: Runtime,
+    session: AgentSession,
+    onTerminal: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var adding by remember { mutableStateOf(false) }
+    var all by remember { mutableStateOf(false) }
+    LaunchedEffect(session) { session.refreshConnectors() }
+    val list = session.connectors
+    val connected = list.orEmpty().filter { it.status == "connected" }
+    val waiting = list.orEmpty().filter { it.status == "needs-auth" }
+    val broken = list.orEmpty().filter { it.status == "failed" }
+    val bin = session.agent.bin
+
+    fun signIn() {
+        session.close()
+        runtime.terminal(inAgentHome("exec $bin " + shellQuote("/mcp")), session.agent.name, session.agent)
+        onTerminal()
+    }
+    Group(
+        "connected",
+        *(
+            if (list == null) {
+                listOf<@Composable () -> Unit>({ StateRow(Icons.Refresh, "checking…", "asking ${session.agent.name} what it's connected to") })
+            } else if (connected.isEmpty()) {
+                listOf<@Composable () -> Unit>({ StateRow(Icons.Globe, "nothing yet", "add Gmail, a calendar, Notion and more below") })
+            } else {
+                connected.map { c -> @Composable { StateRow(Icons.Check, c.label, "connected") } }
+            }
+        ).toTypedArray(),
+    )
+    Group(
+        "add",
+        {
+            NavRow(Icons.Globe, "Gmail, Google Calendar, Drive and more", "connect them on claude.ai with your account; new chats can use them") {
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://claude.ai/settings/connectors")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }
+        },
+        { NavRow(Icons.Plus, "add by URL", "any connector (MCP server) with a web address") { adding = true } },
+    )
+    if (waiting.isNotEmpty() || broken.isNotEmpty()) {
+        val shown = (waiting + broken).let { if (all) it else it.take(6) }
+        Group(
+            "waiting for you",
+            *(
+                shown.map { c ->
+                    @Composable { NavRow(Icons.Agent, c.label, if (c.status == "failed") "couldn't connect · tap to look" else "tap to sign in", ::signIn) }
+                } + if (!all && waiting.size + broken.size > shown.size) listOf<@Composable () -> Unit>({ NavRow(Icons.More, "show all ${waiting.size + broken.size}", "${waiting.size + broken.size - shown.size} more waiting") { all = true } }) else emptyList()
+            ).toTypedArray(),
+        )
+    }
+    BasicText(
+        "Sign-ins open ${session.agent.name}'s own connector menu (/mcp) in a terminal: pick the connector, then Authenticate.",
+        Modifier.padding(start = 4.dp, top = 12.dp, end = 4.dp),
+        style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
+    )
+    if (adding) {
+        AddConnector(
+            onAdd = { name, url ->
+                adding = false
+                scope.launch {
+                    withContext(Dispatchers.IO) { guestOutput(runtime, "$bin mcp add --scope user --transport http ${shellQuote(name)} ${shellQuote(url)}") }
+                    // A running agent only sees new connectors when it starts again.
+                    session.close()
+                    session.refreshConnectors()
+                }
+            },
+            onDismiss = { adding = false },
+        )
+    }
+}
+
+@Composable
+private fun AddConnector(
+    onAdd: (String, String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf("") }
+    val ready = name.isNotBlank() && url.startsWith("http")
+    ChatDialog(
+        "Add a connector",
+        onDismiss,
+        buttons = {
+            TextButton("cancel", Palette.muted, Modifier.weight(1f), onDismiss)
+            TextButton("add", if (ready) Palette.accent else Palette.muted, Modifier.weight(1f)) { if (ready) onAdd(name, url) }
+        },
+    ) {
+        Field(name, { name = it.filter { c -> c.isLetterOrDigit() || c == '-' || c == '_' }.trimStart('-') }, "Name, for example notion")
+        Field(url, { url = it.trim() }, "Address, for example https://mcp.notion.com/mcp")
+    }
+}
+
+@Composable
+private fun Field(
+    value: String,
+    onChange: (String) -> Unit,
+    hint: String,
+) = BasicTextField(
+    value = value,
+    onValueChange = onChange,
+    modifier = Modifier.fillMaxWidth().frame(1.dp, Palette.border, Palette.surface, radius = 16.dp).padding(14.dp),
+    singleLine = true,
+    textStyle = Mono.copy(fontSize = TextSize.Item, color = Palette.foreground),
+    cursorBrush = SolidColor(Palette.accent),
+    decorationBox = { inner ->
+        if (value.isEmpty()) BasicText(hint, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Item))
+        inner()
+    },
+)
+
+/**
+ * A small form over the chat, drawn as the launcher's other dialogs (FileDialogs.kt): a floating card, its heading
+ * centered, [content], then [buttons] sharing the width, Cancel first and the action last.
+ */
+@Composable
+internal fun ChatDialog(
+    title: String,
+    onDismiss: () -> Unit,
+    buttons: @Composable RowScope.() -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) = Dialog(onDismissRequest = onDismiss) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .shadow(16.dp, LauncherStyle.shape(28.dp))
+            .clip(LauncherStyle.shape(28.dp))
+            .background(Palette.popover)
+            .padding(horizontal = 22.dp, vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        BasicText(sentenceCase(title), Modifier.fillMaxWidth(), style = Mono.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center))
+        content()
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), content = buttons)
+    }
+}
+
+/** A row that only tells something (a state, a thing that's connected): [NavRow]'s look without its chevron or a tap. */
+@Composable
+internal fun StateRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+) = Row(
+    Modifier.fillMaxWidth().padding(start = 14.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    RowIcon(icon)
+    Column(Modifier.weight(1f)) {
+        BasicText(sentenceCase(title), style = Mono.copy(fontSize = TextSize.Item))
+        if (subtitle.isNotEmpty()) BasicText(sentenceCase(subtitle), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
+    }
+}

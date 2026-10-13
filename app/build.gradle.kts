@@ -51,12 +51,37 @@ android {
     }
 
     buildTypes {
+        // Installs beside a release (the Play version, signed with another key) rather than failing to replace it.
+        debug {
+            applicationIdSuffix = ".debug"
+            // Emulators on PCs are x86_64: debug builds run Linux there too (see scripts/fetch-proot.sh).
+            ndk { abiFilters += "x86_64" }
+            buildConfigField("boolean", "FULL_CONTROL", "true")
+        }
         release {
             // Shrinks the APK and drops what the app doesn't use, like the owl module's unused parts.
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName(if (uploadKey != null) "release" else "debug")
+            // Play's policy forbids the Accessibility API for agents: the Play build can't use the screen for them.
+            buildConfigField("boolean", "FULL_CONTROL", "false")
         }
+        // For outside Play: the release, plus full control of the phone for agents (src/agent).
+        create("agent") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".agent"
+            buildConfigField("boolean", "FULL_CONTROL", "true")
+        }
+    }
+
+    sourceSets {
+        // Debug builds test the agent build's full control too.
+        getByName("debug") {
+            kotlin.srcDir("src/agent/kotlin")
+            res.srcDir("src/agent/res")
+            manifest.srcFile("src/agent/AndroidManifest.xml")
+        }
+        getByName("agent") { kotlin.srcDir("src/agent/kotlin") }
     }
 }
 

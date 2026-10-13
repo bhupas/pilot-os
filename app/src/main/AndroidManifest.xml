@@ -2,11 +2,26 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Home's Wi-Fi pill: whether the phone is on Wi-Fi. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Messages scheduled for Claude in the chat run on time (ScheduledAsk). -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- A scheduled task's turn runs to the end with the screen off. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Speech input for the agent prompt bar; only recognized text reaches Linux. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <!-- Contacts in the bar's results, to call, text or WhatsApp them; asked for from the bar, never at start. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <!-- android.calendar: the phone's events, for calendar widgets; asked for when one is tapped. -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+
+    <!-- A swipe down on home pulls down the notifications, as stock launchers do. -->
+    <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
 
     <!-- Uninstall from the app drawer's long-press menu (ACTION_DELETE). -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
@@ -19,6 +34,17 @@
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <!-- Apps' home screen widgets, for the widget store's Android list. -->
+        <intent>
+            <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+        </intent>
+        <!-- Icon packs, in the ADW and Nova formats nearly every pack ships. -->
+        <intent>
+            <action android:name="org.adw.launcher.THEMES" />
+        </intent>
+        <intent>
+            <action android:name="com.novalauncher.THEME" />
         </intent>
         <!-- Lets SpeechRecognizer find the phone's recognition service. -->
         <intent>
@@ -50,14 +76,40 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- A widget shared as a link or QR code: https://simonschubert.github.io/omarchy-widgets/w#owl1.<data> (widgets/market/Share.kt). -->
+            <!-- A widget shared as a link or QR code: https://bhupas.github.io/omarchy-widgets/w#owl1.<data> (widgets/market/Share.kt);
+                 links from the store this one was forked from still open. -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="bhupas.github.io" android:pathPrefix="/omarchy-widgets/w" />
                 <data android:scheme="https" android:host="simonschubert.github.io" android:pathPrefix="/omarchy-widgets/w" />
             </intent-filter>
         </activity>
+
+        <!-- "Ask agent" in Android's share sheet: text, links, photos and files go to the agents' chat (MainActivity.handleShare). -->
+        <activity-alias
+            android:name=".ShareToAgent"
+            android:exported="true"
+            android:label="@string/share_label"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- Web apps agents make, each as its own app in Recents (WebAppActivity). -->
+        <activity
+            android:name=".WebAppActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode"
+            android:documentLaunchMode="intoExisting"
+            android:exported="false"
+            android:resizeableActivity="true"
+            android:theme="@style/Theme.Omalauncher.Window"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".LinuxWindowActivity"
@@ -154,13 +206,13 @@
             android:label="Files"
             android:launchMode="singleTask"
             android:resizeableActivity="true"
-            android:taskAffinity="dev.omalauncher.files"
+            android:taskAffinity="${applicationId}.files"
             android:theme="@style/Theme.Omalauncher.Window"
             android:windowSoftInputMode="adjustResize" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
-            android:authorities="dev.omalauncher.files"
+            android:authorities="${applicationId}.files"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data
@@ -191,6 +243,29 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+
+        <!-- Home gestures that need the system: lock the screen, show notifications. Off until the user turns it on. -->
+        <service
+            android:name=".GestureService"
+            android:exported="true"
+            android:label="@string/gestures_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/gestures" />
+        </service>
+
+        <!-- Scheduled tasks for the chat's agent; after a reboot their alarms are set again. -->
+        <receiver
+            android:name=".ScheduledAsk"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
 
         <service
             android:name=".LinuxService"

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Builds that aren't for Play (debug, agent): full control of the phone for agents in Linux. Play's policy
+     forbids the Accessibility API for agents, so the release build never has this. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <!-- One switch in accessibility settings, not two: the agent service does home's gestures too here. -->
+        <service android:name="dev.omalauncher.GestureService" tools:node="remove" />
+        <service
+            android:name="dev.omalauncher.agent.AgentService"
+            android:exported="true"
+            android:label="@string/agent_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/agent_service" />
+        </service>
+    </application>
+</manifest>

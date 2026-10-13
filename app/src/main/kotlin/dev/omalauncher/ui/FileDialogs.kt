@@ -1,6 +1,12 @@
 package dev.omalauncher.ui
 
 import androidx.compose.foundation.Image
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +47,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
+/** A dialog as libadwaita's alert dialog: a floating rounded card, its heading and text centered. */
 @Composable
 private fun DialogFrame(
     onDismiss: () -> Unit,
@@ -50,12 +57,29 @@ private fun DialogFrame(
         Column(
             Modifier
                 .fillMaxWidth()
-                .frame(2.dp, Palette.accent, Palette.surface, radius = 24.dp)
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .shadow(16.dp, LauncherStyle.shape(28.dp))
+                .clip(LauncherStyle.shape(28.dp))
+                .background(Palette.popover)
+                .padding(horizontal = 22.dp, vertical = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) { content() }
     }
 }
+
+/** The heading of a dialog: bold, centered, in header capitalization. */
+@Composable
+private fun DialogHeading(title: String) =
+    BasicText(sentenceCase(title), style = Mono.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center))
+
+/** A dialog's text under its heading, centered. */
+@Composable
+private fun DialogBody(text: String) = BasicText(sentenceCase(text), style = Mono.copy(color = Palette.muted, textAlign = TextAlign.Center))
+
+/** The responses at a dialog's foot, sharing its width: Cancel first, the action last. */
+@Composable
+private fun DialogResponses(content: @Composable RowScope.() -> Unit) =
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), content = content)
 
 @Composable
 internal fun TextDialog(
@@ -63,15 +87,20 @@ internal fun TextDialog(
     initial: String,
     confirm: String,
     hint: String? = null,
+    /** Whether an empty field confirms too (meaning "none"); otherwise it's ignored. */
+    allowBlank: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
     var text by remember { mutableStateOf(initial) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
+    fun submit() {
+        if (allowBlank || text.isNotBlank()) onConfirm(text.trim())
+    }
     DialogFrame(onDismiss) {
-        BasicText(title, style = Mono.copy(fontSize = TextSize.Title))
-        hint?.let { BasicText(it, style = Mono.copy(color = Palette.muted)) }
+        DialogHeading(title)
+        hint?.let { DialogBody(it) }
         BasicTextField(
             value = text,
             onValueChange = { text = it },
@@ -79,18 +108,19 @@ internal fun TextDialog(
             textStyle = Mono.copy(fontSize = TextSize.Large),
             cursorBrush = SolidColor(Palette.accent),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { if (text.isNotBlank()) onConfirm(text.trim()) }),
+            keyboardActions = KeyboardActions(onDone = { submit() }),
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .focusRequester(focus)
-                    .clip(LauncherStyle.shape(12.dp))
-                    .background(Palette.background)
+                    .clip(LauncherStyle.shape(16.dp))
+                    .background(Palette.surface)
+                    .border(2.dp, Palette.accent.copy(alpha = 0.5f), LauncherStyle.shape(16.dp))
                     .padding(horizontal = 14.dp, vertical = 12.dp),
         )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            TextButton("cancel", Palette.muted, onDismiss)
-            TextButton(confirm, Palette.accent) { if (text.isNotBlank()) onConfirm(text.trim()) }
+        DialogResponses {
+            TextButton("cancel", Palette.muted, Modifier.weight(1f), onDismiss)
+            TextButton(confirm, Palette.accent, Modifier.weight(1f)) { submit() }
         }
     }
 }
@@ -106,11 +136,11 @@ internal fun ConfirmDialog(
     onConfirm: () -> Unit,
 ) {
     DialogFrame(onDismiss) {
-        BasicText(title, style = Mono.copy(fontSize = TextSize.Title))
-        BasicText(message, style = Mono.copy(color = Palette.muted))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            TextButton("cancel", Palette.muted, onDismiss)
-            TextButton(confirm, confirmColor, onConfirm)
+        DialogHeading(title)
+        DialogBody(message)
+        DialogResponses {
+            TextButton("cancel", Palette.muted, Modifier.weight(1f), onDismiss)
+            TextButton(confirm, confirmColor, Modifier.weight(1f), onConfirm)
         }
     }
 }

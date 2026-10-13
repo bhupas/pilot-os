@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -29,10 +30,7 @@ import androidx.compose.ui.unit.sp
 import dev.omalauncher.spokenLabel
 import dev.omalauncher.widgets.Shortcut
 
-/**
- * A pinned app: its icon (a silhouette in the accent color, or full color), framed
- * like a widget, or bare on the wallpaper like a stock launcher (LauncherStyle.bareAppIcons).
- */
+/** A pinned app: its icon (or a silhouette, with monochrome icons) in a circle, its name below. */
 @Composable
 fun ShortcutTile(
     shortcut: Shortcut,
@@ -47,45 +45,31 @@ fun ShortcutTile(
     clone: Boolean = false,
 ) {
     val mono = LauncherStyle.monochromeIcons
-    val bare = LauncherStyle.bareAppIcons
     val spoken = spokenLabel(shortcut.label, shortcut.profile, clone)
     BoxWithConstraints(
         modifier
             .alpha(if (paused) PausedAlpha else 1f)
-            .tileFrame(focused)
             .pointerInput(shortcut.key) { detectTapGestures(onTap = { onTap() }) }
-            .padding(4.dp),
+            .padding(2.dp),
     ) {
-        // Label only when the tile is tall enough to fit it under the icon.
+        // Label only when the tile is tall enough to fit it under the circle.
         val showLabel = maxHeight > 64.dp
-        // Bare icons have no frame to fill, so they take nearly the whole cell.
-        val iconSize = min(maxWidth, maxHeight - if (showLabel) 18.dp else 0.dp) * if (bare) 0.95f else 0.85f
+        val circle = min(maxWidth, maxHeight - if (showLabel) 18.dp else 0.dp) * 0.82f
         Column(
             Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
         ) {
-            val bmp = icon
-            when {
-                // Bare silhouettes and initials sit on a badge, as in the drawer, so they read on any wallpaper.
-                bare && (mono || bmp == null) ->
-                    Box(
-                        Modifier.size(iconSize).clip(LauncherStyle.shape(iconSize / 2)).background(Palette.surface),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (bmp != null) {
-                            Image(bmp, spoken, Modifier.size(iconSize * 0.75f), colorFilter = ColorFilter.tint(Palette.accent))
-                        } else {
-                            BasicText(initials(shortcut.label), style = Mono.copy(color = Palette.accent, fontSize = (iconSize.value * 0.35f).sp))
-                        }
-                    }
-                bmp != null ->
-                    Image(bmp, spoken, Modifier.size(iconSize), colorFilter = if (mono) ColorFilter.tint(Palette.accent) else null)
-                else ->
-                    // Apps without an icon get their initials.
-                    Box(Modifier.size(iconSize), contentAlignment = Alignment.Center) {
-                        BasicText(initials(shortcut.label), style = Mono.copy(color = Palette.accent, fontSize = (iconSize.value * 0.45f).sp))
-                    }
+            // As MINIMAA pins apps: a circle with a hairline edge, the app's own icon in it.
+            Box(
+                Modifier.size(circle).frame(if (focused) 2.dp else 1.dp, if (focused) Palette.accent else Palette.border, Palette.surface.copy(alpha = 0.9f), radius = circle / 2),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (icon != null) {
+                    Image(icon, spoken, Modifier.size(circle * if (mono) 0.5f else 0.62f), colorFilter = if (mono) ColorFilter.tint(Palette.foreground) else null)
+                } else {
+                    BasicText(initials(shortcut.label), style = Mono.copy(fontSize = (circle.value * 0.3f).sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp))
+                }
             }
             if (showLabel) TileLabel(shortcut.label)
         }
@@ -98,24 +82,27 @@ internal const val PausedAlpha = 0.4f
 /** An app tile's frame, or none for bare icons unless [focused]. */
 internal fun Modifier.tileFrame(focused: Boolean) =
     when {
-        !LauncherStyle.bareAppIcons -> tile(focused)
+        // A GNOME card on the wallpaper: the card color, see-through a little, rounded wide.
+        !LauncherStyle.bareAppIcons -> frame(2.dp, if (focused) Palette.accent else Palette.border, Palette.surface.copy(alpha = 0.86f), radius = 18.dp)
         // Bare icons still show which tile is focused or being edited.
-        focused -> frame(LauncherStyle.focusWidth, LauncherStyle.focusBorder)
+        focused -> frame(2.dp, Palette.accent, radius = 18.dp)
         else -> this
     }
 
-/** The name under an app tile's icon. */
+/** The name under an app tile's circle: small capitals on the wallpaper, as MINIMAA labels them. */
 @Composable
 internal fun TileLabel(text: String) {
     BasicText(
-        text,
+        text.uppercase(),
         style =
-            if (LauncherStyle.bareAppIcons) {
-                // On the wallpaper: light text with a shadow, like stock launchers.
-                Mono.copy(fontSize = TextSize.Small, textAlign = TextAlign.Center, color = Color.White, shadow = Shadow(Color.Black.copy(alpha = 0.7f), blurRadius = 6f))
-            } else {
-                Mono.copy(fontSize = TextSize.Small, textAlign = TextAlign.Center)
-            },
+            Mono.copy(
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 1.sp,
+                textAlign = TextAlign.Center,
+                color = Palette.wallpaperText.copy(alpha = 0.85f),
+                shadow = Shadow(Color.Black.copy(alpha = 0.5f), blurRadius = 4f),
+            ),
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
     )

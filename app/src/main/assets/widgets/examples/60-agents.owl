@@ -1,14 +1,19 @@
 widget "agents" {
+  meta { owl: 8; description: "The coding agents installed in Linux, each a tap away in a terminal. Tap it for the ones you don't have yet." }
   page: 2
   order: 2
   size: 3x5
   minSize: 3x3
 
   source installed = cmd("for a in claude opencode codex grok crush; do command -v $a >/dev/null && printf '%s ' $a; done") every 5m
+  let have = words(installed)
+  let missing = installed == null ? [] : ["claude", "opencode", "codex", "grok", "crush"].filter(a => have.indexOf(a) < 0)
+
+  onTap: screen()
 
   Column {
     gap: 6
-    Text { text: "coding agents"; style: muted }
+    Text { text: "CODING AGENTS"; style: label; color: muted }
     if len(words(installed)) == 0 {
       Text { text: "none installed yet"; style: small }
     }
@@ -19,5 +24,60 @@ widget "agents" {
       }
     }
     Button { text: "manage"; color: muted; onTap: launcher("agents") }
+  }
+
+  screen {
+    title: "agents"
+    Column {
+      scroll: true
+      gap: 12
+      padding: [0, 4, 0, 24]
+      Column {
+        gap: 0
+        Text { text: installed == null ? null : "${len(have)}"; fontSize: 48; bold: true; maxLines: 1 }
+        Text { text: len(have) == 1 ? "coding agent installed" : "coding agents installed"; fontSize: 16; color: muted; maxLines: 1 }
+      }
+      if len(have) > 0 {
+        Text { text: "Installed"; fontSize: 14; bold: true; color: accent; padding: [4, 8, 0, 0] }
+        Column {
+          gap: 0
+          background: surface
+          radius: 28
+          clip: true
+          for a, i in have {
+            Spacer { height: 1; fill: width; background: border; visible: i > 0 }
+            Row {
+              gap: 16
+              align: center
+              padding: [20, 16]
+              onTap: terminal(a)
+              Text { text: a; fontSize: 16; weight: 1; maxLines: 1 }
+              Text { text: "Open"; fontSize: 16; bold: true; color: accent }
+            }
+          }
+        }
+      }
+      if len(missing) > 0 {
+        Text { text: "Not installed"; fontSize: 14; bold: true; color: accent; padding: [4, 8, 0, 0] }
+        Column {
+          gap: 0
+          background: surface
+          radius: 28
+          clip: true
+          for a, i in missing {
+            Spacer { height: 1; fill: width; background: border; visible: i > 0 }
+            Row {
+              gap: 16
+              align: center
+              padding: [20, 16]
+              onTap: launcher("agents")
+              Text { text: a; fontSize: 16; color: muted; weight: 1; maxLines: 1 }
+              Text { text: "Set up"; fontSize: 16; color: muted }
+            }
+          }
+        }
+      }
+      Text { text: "Manage agents"; fontSize: 16; bold: true; align: center; fill: width; background: accent; color: background; radius: 24; padding: [24, 14]; onTap: launcher("agents") }
+    }
   }
 }

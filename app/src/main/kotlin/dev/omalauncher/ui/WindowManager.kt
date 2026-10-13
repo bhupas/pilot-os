@@ -49,6 +49,9 @@ class WindowManager : WindowManagerHooks {
     /** A window got the keyboard (again); set by the runtime, which catches terminals up on the text size. */
     var focusGained: (XdgToplevel) -> Unit = {}
 
+    /** Shows or hides a window's soft keyboard; set by its activity while it's open (see [keyboardWanted]). */
+    val keyboards = HashMap<XdgToplevel, (Boolean) -> Unit>()
+
     /** Toplevels shown inside tiles. */
     private val embedded = HashSet<XdgToplevel>()
 
@@ -90,6 +93,13 @@ class WindowManager : WindowManagerHooks {
             sizes -= toplevel
             if (focused === toplevel) focus(null)
         }
+    }
+
+    override fun keyboardWanted(
+        toplevel: XdgToplevel,
+        show: Boolean,
+    ) {
+        main.post { keyboards[toplevel]?.invoke(show) }
     }
 
     /** Sizes an app window to its activity; called when that activity's view gets its size. */

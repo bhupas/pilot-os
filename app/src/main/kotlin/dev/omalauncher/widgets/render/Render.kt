@@ -1,5 +1,7 @@
 package dev.omalauncher.widgets.render
 
+import androidx.compose.runtime.CompositionLocalProvider
+
 import android.os.Build
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -69,7 +71,9 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.omalauncher.ui.Mono
+import dev.omalauncher.ui.AdwaitaMono
+import dev.omalauncher.ui.GoogleSans
+import dev.omalauncher.ui.Code
 import dev.omalauncher.ui.NerdSymbols
 import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.Palette
@@ -120,7 +124,11 @@ fun WidgetContent(
 }
 
 /** Widget text, 13sp as widgets were made for, whatever size the launcher's own text is. */
-internal val WidgetMono get() = Mono.copy(fontSize = 13.sp)
+/** Widgets' text: GNOME's monospace, Adwaita Mono, so layouts made for a fixed width keep lining up. */
+internal val WidgetMono get() = Code.copy(fontSize = 13.sp)
+
+/** Full-screen views (tools, widgets' screens) read like GTK apps: Adwaita Sans unless a Text asks for `font: mono`. */
+val LocalSansText = staticCompositionLocalOf { false }
 
 /** The widget's screen { } block, filling [modifier]; `screenWidth` and `screenHeight` follow its size. */
 @Composable
@@ -128,13 +136,16 @@ fun WidgetScreen(
     inst: WidgetInstance,
     modifier: Modifier = Modifier,
 ) {
-    val nodes = inst.program.screen ?: return
+    // A tool without a screen { } shows its tile's content full screen.
+    val nodes = inst.program.screen ?: inst.program.root
     if (inst.program.animated) FrameClock(inst) { false }
     BoxWithConstraints(modifier) {
         // Set before the nodes compose, so the first frame already has the size instead of null.
         inst.setScreen(maxWidth.value.toDouble(), maxHeight.value.toDouble())
-        Column(Modifier.fillMaxSize()) {
-            Nodes(nodes, inst.root, inst, this)
+        CompositionLocalProvider(LocalSansText provides true) {
+            Column(Modifier.fillMaxSize()) {
+                Nodes(nodes, inst.root, inst, this)
+            }
         }
     }
 }
@@ -218,7 +229,8 @@ private fun Node(
             } else {
                 val wrapper = remember(node) { WNode.Element("Box", node.wrapper, emptyMap(), emptyMap(), emptyList(), node.pos) }
                 val p = remember(wrapper, env) { Props(wrapper, env, inst) }
-                Box(common(p, parent)) { Nodes(node.body, inner, inst, this) }
+                // As on an element: `visible: false` on a component's use hides it.
+                if (!(p.has("visible") && p.observe("visible")?.truthy == false)) Box(common(p, parent)) { Nodes(node.body, inner, inst, this) }
             }
         }
         is WNode.Draw -> {} // only inside Canvas, which draws them itself
@@ -286,7 +298,7 @@ private fun Element(
         }
         "Box" -> Box(mod, contentAlignment = boxAlign(p.observe("align")?.toString())) { Nodes(el.children, env, inst, this) }
         "Grid" -> Grid(mod, (p.observe("columns")?.num() ?: 2.0).toInt().coerceIn(1, 12), (p.observe("gap")?.num() ?: 6.0).dp) { Nodes(el.children, env, inst, null) }
-        "Text" -> TextNode(p, mod)
+        "Text" -> TextNode(p, mod, parent)
         "Button" -> {
             val color = p.color("color") { Palette.accent }
             val radius = p.float("radius", 8f * LauncherStyle.cornerScale)
@@ -570,6 +582,7 @@ private fun handlers(p: Props): Modifier {
 private fun TextNode(
     p: Props,
     mod: Modifier,
+    parent: Any?,
 ) {
     val style = p.observe("style")?.toString()
     val base =
@@ -585,10 +598,12 @@ private fun TextNode(
         TextStyle(
             fontFamily =
                 when (p.observe("font")?.toString()) {
-                    "sans" -> FontFamily.SansSerif
+                    "sans" -> GoogleSans
                     "serif" -> FontFamily.Serif
                     "icon" -> NerdSymbols
-                    else -> FontFamily.Monospace
+                    "mono" -> AdwaitaMono
+                    // Screens read like GTK apps, and from owl 8 tiles do too; older widgets keep the mono they were laid out in.
+                    else -> if (LocalSansText.current || p.inst.program.level >= 8) GoogleSans else AdwaitaMono
                 },
             fontSize = p.observe("fontSize")?.num()?.sp ?: base.fontSize,
             fontWeight = if (p.observe("bold")?.truthy == true) FontWeight.Bold else null,
@@ -600,9 +615,17 @@ private fun TextNode(
                     else -> TextAlign.Start
                 },
         )
+    val size =
+        when {
+            p.has("width") || p.has("weight") || p.has("fill") -> mod
+            // In a Row, filling the width would leave a weighted neighbour no room, broken a letter a line:
+            // take only what the text needs, or a share of the free room when it's aligned within it.
+            parent is RowScope -> if (p.observe("align")?.toString() in ALIGNED) with(parent) { mod.weight(1f) } else mod
+            else -> mod.fillMaxWidth()
+        }
     BasicText(
         p.observe("text")?.text().orEmpty(),
-        if (p.has("width") || p.has("weight") || p.has("fill")) mod else mod.fillMaxWidth(),
+        size,
         style = textStyle,
         // Big text stays on one line in narrow tiles instead of breaking mid-word.
         maxLines = p.observe("maxLines")?.num()?.toInt()?.coerceAtLeast(1) ?: if (style == "huge" || style == "title") 1 else Int.MAX_VALUE,
@@ -610,6 +633,9 @@ private fun TextNode(
         color = ColorProducer { color() },
     )
 }
+
+/** Text aligns within its own width, so these need the room to show. */
+private val ALIGNED = setOf("center", "end")
 
 /** Fixed-column grid: children fill cells left to right. */
 @Composable

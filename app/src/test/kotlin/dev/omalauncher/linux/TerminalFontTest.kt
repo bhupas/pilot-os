@@ -5,7 +5,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TerminalFontTest {
-    /** A typical phone: density 2.625, so foot's scale is 2. */
+    /** A typical phone: density 2.625, at scale 2. */
     @Test fun phoneTextIsBiggerThanTheOldFixedSize() {
         val size = TerminalFont.pointSize(2.625f, 1f, 2)
         assertEquals(12.0, size, 0.0)

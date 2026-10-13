@@ -22,7 +22,7 @@ class Compiler private constructor(
          * instead of failing on what they don't know. Bump it with every
          * addition a widget could depend on: nodes, properties, builtins.
          */
-        const val LEVEL = 7
+        const val LEVEL = 8
         private const val MAX_ASSET_BYTES = 2 shl 20
 
         fun compile(src: String): Program =
@@ -106,7 +106,9 @@ class Compiler private constructor(
                 // owl 6: properties, named Node.property; values in commands, quoted; the launcher's corner style.
                 listOf("Input.focus", "sh", "corners").associateWith { 6 } +
                 // owl 7: more of the phone, without new permissions.
-                listOf("android.alarm", "android.modes", "torch", "share", "haptic").associateWith { 7 }
+                listOf("android.alarm", "android.modes", "torch", "share", "haptic").associateWith { 7 } +
+                // owl 8: the phone's calendar, and dates the user types or picks, as times.
+                listOf("android.calendar", "parseTime").associateWith { 8 }
 
         // No onLongPress: long-press belongs to the home screen, which lifts the tile to move it.
         /**
@@ -125,8 +127,8 @@ class Compiler private constructor(
         /** What triggers bind in their statements. */
         private val TRIGGER_PARAMS = mapOf("on" to listOf("value", "old"))
 
-        /** Data only Android has; battery, media, notifications, volume, alarm and modes update as they change, device is fixed. */
-        val ANDROID = setOf("battery", "device", "media", "notifications", "volume", "system", "alarm", "modes")
+        /** Data only Android has; battery, media, notifications, volume, alarm, modes and calendar update as they change, device is fixed. */
+        val ANDROID = setOf("battery", "device", "media", "notifications", "volume", "system", "alarm", "modes", "calendar")
 
         /** media("...") commands. */
         val MEDIA = setOf("toggle", "play", "pause", "next", "previous", "open")

@@ -1,0 +1,182 @@
+widget "notes" {
+  meta { owl: 8; icon: "notes"; description: "Your daily loop: a journal, to-dos with priorities, habits with streaks, and search across them."; version: "3.1"; license: "MIT"; category: "productivity" }
+
+  // All kept by the launcher across restarts; no file, no shell.
+  source now = clock every 60s
+  state tab = "todo" persist
+  state journal = [] persist     // [{at: Unix seconds, text}], newest first
+  state todos = [] persist       // [{text, done, prio: 0-2}], oldest first
+  state habits = [] persist      // [{name, days: ["2026-10-11", ...]}]
+  state prio = 0                 // the priority the next to-do gets
+  state q = ""                   // search
+
+  let today = fmtTime(now, "yyyy-MM-dd")
+  let week = range(7).map(n => fmtTime(now - (6 - n) * 86400, "yyyy-MM-dd"))
+  let open = todos.filter(t => !t.done)
+  let ordered = todos.sortBy(t => (t.done ? 10 : 0) - (t.prio ?? 0))
+  let habitsLeft = habits.filter(h => h.days.indexOf(today) < 0)
+  let found = q == "" ? [] : journal.filter(e => contains(lower(e.text), lower(q))).map(e => {kind: "journal", text: e.text, at: e.at}) + todos.filter(t => contains(lower(t.text), lower(q))).map(t => {kind: t.done ? "done" : "to-do", text: t.text, at: null})
+
+  // The tile: what's left today; a tap opens the loop.
+  Column {
+    gap: 6
+    fill: true
+    Row {
+      align: center
+      padding: [0, 0, 18, 0]   // the launcher's ↗ sits top right
+      Text { text: "NOTES"; style: label; color: muted; weight: 1; maxLines: 1 }
+      Text { text: "${len(open)} TO DO"; style: label; color: accent; maxLines: 1; width: 80; align: end; visible: (cols ?? 3) >= 3 }
+    }
+    for t in open.sortBy(t => -(t.prio ?? 0)).take(max((rows ?? 3) + 1, 2)) {
+      Row {
+        gap: 8
+        align: center
+        Spacer { size: 12; radius: 6; border: 2; borderColor: t.prio == 2 ? red : muted }
+        Text { text: t.text; style: small; weight: 1; maxLines: 1 }
+      }
+    }
+    if len(open) == 0 { Text { text: len(habitsLeft) > 0 ? "${len(habitsLeft)} habits left today" : "your plate is clear"; style: small; color: muted } }
+  }
+
+  // The whole tool.
+  screen {
+    title: "notes"
+    Column {
+      gap: 16
+      fill: true
+      padding: [0, 4, 0, 24]
+      Column {
+        gap: 0
+        Text { text: "${len(open)}"; fontSize: 48; bold: true; maxLines: 1 }
+        Text { text: "to-do${len(open) == 1 ? "" : "s"} and ${len(habitsLeft)} habit${len(habitsLeft) == 1 ? "" : "s"} left · ${fmtTime(now, "EEEE d MMMM")}"; fontSize: 16; color: muted; maxLines: 1 }
+      }
+      Row {
+        gap: 6
+        for t in [["todo", "To-do"], ["habits", "Habits"], ["journal", "Journal"], ["search", "Search"]] {
+          Text { text: t[1]; fontSize: 16; weight: 1; align: center; maxLines: 1; color: foreground; background: tab == t[0] ? mix(surface, accent, 0.22) : surface; radius: 24; padding: [0, 14]; onTap: tab = t[0] }
+        }
+      }
+      if tab == "todo" {
+        Row {
+          gap: 8
+          align: center
+          Input { placeholder: "Add a to-do…"; clear: true; weight: 1; onSubmit: todos = value == "" ? todos : todos + [{text: value, done: false, prio: prio}] }
+          for p in [0, 1, 2] {
+            Text { text: p == 0 ? "—" : p == 1 ? "!" : "!!"; fontSize: 16; align: center; width: 48; color: p == 2 ? red : prio == p ? foreground : muted; background: prio == p ? mix(surface, accent, 0.22) : surface; radius: 24; padding: [0, 14]; onTap: prio = p }
+          }
+        }
+        Row {
+          Text { text: "${len(open)} to do · ${len(todos) - len(open)} done"; fontSize: 14; color: muted; weight: 1 }
+          Text { text: "Clear done"; fontSize: 14; bold: true; color: accent; padding: [8, 4]; visible: len(todos) > len(open); onTap: todos = open }
+        }
+        Column {
+          gap: 0
+          scroll: true
+          background: surface; radius: 28; clip: true; visible: len(todos) > 0
+          for t, n in ordered {
+            let i = todos.indexOf(t)
+            Spacer { height: 1; fill: width; background: border; visible: n > 0 }
+            Row {
+              gap: 8
+              align: center
+              padding: [8, 4]
+              // The check box, with a 48 dp target around it.
+              Box {
+                size: 48; align: center
+                onTap: todos = todos.take(i) + [{text: t.text, done: !t.done, prio: t.prio}] + todos.drop(i + 1)
+                Box {
+                  size: 24; radius: 12; border: 2; borderColor: t.done ? accent : muted; background: t.done ? accent : transparent; align: center
+                  Text { text: t.done ? "✓" : ""; style: small; color: background; align: center }
+                }
+              }
+              Text { text: t.text; fontSize: 16; weight: 1; color: t.done ? muted : foreground }
+              Text { text: t.prio == 2 ? "!!" : t.prio == 1 ? "!" : ""; fontSize: 16; color: t.prio == 2 ? red : accent; bold: true }
+              Text { text: "×"; color: muted; fontSize: 20; align: center; width: 48; padding: [0, 12]; onTap: todos = todos.take(i) + todos.drop(i + 1) }
+            }
+          }
+        }
+        if len(todos) == 0 { Text { text: "Your plate is clear."; fontSize: 16; color: muted; align: center; fill: width; padding: [0, 24] } }
+      } else if tab == "habits" {
+        Input { placeholder: "A new habit, like 'read 10 pages'…"; clear: true; onSubmit: habits = value == "" ? habits : habits + [{name: value, days: []}] }
+        Column {
+          gap: 12
+          weight: 1
+          scroll: true
+          for h, i in habits {
+            // Days in a row up to today, or up to yesterday while today isn't ticked yet.
+            let gap = range(1, 61).find(n => h.days.indexOf(fmtTime(now - n * 86400, "yyyy-MM-dd")) < 0) ?? 61
+            let streak = h.days.indexOf(today) >= 0 ? gap : gap - 1
+            Column {
+              gap: 10
+              padding: [20, 12, 8, 20]
+              background: surface; radius: 28
+              Row {
+                align: center
+                Text { text: h.name; fontSize: 16; weight: 1; bold: true }
+                Text { text: streak > 0 ? "${streak} day streak" : "${len(h.days.filter(d => week.indexOf(d) >= 0))}/7 this week"; fontSize: 14; color: streak > 0 ? accent : muted }
+                Text { text: "×"; color: muted; fontSize: 20; align: center; width: 48; padding: [0, 12]; onTap: habits = habits.take(i) + habits.drop(i + 1) }
+              }
+              Row {
+                gap: 6
+                padding: [0, 0, 12, 0]
+                for d, k in week {
+                  let on = h.days.indexOf(d) >= 0
+                  // The day's letter and circle are one target.
+                  Column {
+                    gap: 4
+                    align: center
+                    weight: 1
+                    onTap: habits = habits.take(i) + [{name: h.name, days: on ? h.days.filter(x => x != d) : (h.days + [d]).drop(max(len(h.days) - 119, 0))}] + habits.drop(i + 1)
+                    Text { text: sub(fmtTime(now - (6 - k) * 86400, "EEE"), 0, 1); style: small; color: d == today ? accent : muted; align: center; fill: width }
+                    Spacer { size: 32; radius: 16; border: 2; borderColor: d == today ? accent : border; background: on ? accent : transparent }
+                  }
+                }
+              }
+            }
+          }
+          if len(habits) == 0 { Text { text: "Add a habit and tick it off each day."; fontSize: 16; color: muted; align: center; fill: width; padding: [0, 24] } }
+        }
+      } else if tab == "journal" {
+        Input { placeholder: "Jot down a thought…"; clear: true; onSubmit: journal = value == "" ? journal : ([{at: now, text: value}] + journal).take(500) }
+        Column {
+          gap: 0
+          scroll: true
+          background: surface; radius: 28; clip: true; visible: len(journal) > 0
+          for e, i in journal {
+            Spacer { height: 1; fill: width; background: border; visible: i > 0 }
+            Row {
+              gap: 8
+              align: center
+              padding: [20, 12, 8, 12]
+              Column {
+                gap: 2
+                weight: 1
+                Text { text: fmtTime(e.at, "EEE d MMM · HH:mm"); fontSize: 13; color: muted }
+                Text { text: e.text; fontSize: 16 }
+              }
+              Text { text: "×"; color: muted; fontSize: 20; align: center; width: 48; padding: [0, 12]; onTap: journal = journal.take(i) + journal.drop(i + 1) }
+            }
+          }
+        }
+        if len(journal) == 0 { Text { text: "Jot down a quick thought."; fontSize: 16; color: muted; align: center; fill: width; padding: [0, 24] } }
+      } else {
+        Input { placeholder: "Search to-dos and the journal…"; onChange: q = value }
+        Column {
+          gap: 0
+          scroll: true
+          background: surface; radius: 28; clip: true; visible: len(found) > 0
+          for f, i in found {
+            Spacer { height: 1; fill: width; background: border; visible: i > 0 }
+            Column {
+              gap: 2
+              padding: [20, 14]
+              Text { text: upper(sub(f.kind, 0, 1)) + sub(f.kind, 1) + (f.at == null ? "" : " · " + fmtTime(f.at, "d MMM")); fontSize: 13; color: muted }
+              Text { text: f.text; fontSize: 16 }
+            }
+          }
+        }
+        if q != "" && len(found) == 0 { Text { text: "Nothing matches."; fontSize: 16; color: muted; align: center; fill: width; padding: [0, 24] } }
+      }
+    }
+  }
+}

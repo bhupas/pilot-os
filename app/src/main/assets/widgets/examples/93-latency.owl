@@ -1,4 +1,5 @@
 widget "latency" {
+  meta { owl: 8; description: "Round-trip time to 1.1.1.1 every five seconds, as a graph. Tap it for the average, lowest and highest." }
   page: 3
   order: 4
   size: 6x2
@@ -10,11 +11,25 @@ widget "latency" {
   source rtt = stream("while :; do curl -o /dev/null -s -m 4 -w '%{time_total}\n' https://1.1.1.1 || echo -1; sleep 5; done")
   let ms = num(rtt) >= 0 ? round(num(rtt) * 1000) : null
   let hist = history(ms, 60)
+  let seen = hist.filter(v => v != null)
+
+  onTap: screen()
+
+  component Item(label, value) {
+    Row {
+      gap: 16
+      align: center
+      padding: [20, 16]
+      Text { text: label; fontSize: 16; maxLines: 1 }
+      Text { text: value; fontSize: 16; color: muted; align: end; weight: 1; maxLines: 1 }
+    }
+  }
 
   Column {
     gap: 4
     Row {
-      Text { text: "latency · 1.1.1.1"; style: muted; weight: 1 }
+      padding: [0, 0, 18, 0]   // the launcher's ↗ sits top right
+      Text { text: (cols ?? 6) >= 5 ? "LATENCY · 1.1.1.1" : "LATENCY"; style: label; color: muted; weight: 1; maxLines: 1 }
       Text {
         text: rtt == null ? "…" : ms == null ? "offline" : "${ms} ms"
         color: ms == null ? red : ms > 200 ? red : ms > 80 ? yellow : green
@@ -22,5 +37,43 @@ widget "latency" {
       }
     }
     Sparkline { values: hist; min: 0; color: cyan; area: true; fill: width; weight: 1 }
+  }
+
+  screen {
+    title: "latency"
+    Column {
+      scroll: true
+      gap: 12
+      padding: [0, 4, 0, 24]
+      Column {
+        gap: 0
+        Text {
+          text: rtt == null ? "…" : ms == null ? "Offline" : "${ms} ms"; fontSize: 48; bold: true; maxLines: 1
+          color: ms == null ? red : ms > 200 ? red : ms > 80 ? yellow : foreground
+        }
+        Text { text: "Round trip to 1.1.1.1, every 5 seconds"; fontSize: 16; color: muted; maxLines: 1 }
+      }
+      Text { text: "The last 5 minutes"; fontSize: 14; bold: true; color: accent; padding: [4, 8, 0, 0] }
+      Column {
+        background: surface
+        radius: 28
+        padding: 20
+        Sparkline { values: hist; min: 0; color: cyan; area: true; fill: width; height: 140 }
+      }
+      Text { text: "Summary"; fontSize: 14; bold: true; color: accent; padding: [4, 8, 0, 0] }
+      Column {
+        gap: 0
+        background: surface
+        radius: 28
+        clip: true
+        Item { label: "Average"; value: len(seen) == 0 ? "…" : "${round(avg(seen))} ms" }
+        Spacer { height: 1; fill: width; background: border }
+        Item { label: "Lowest"; value: len(seen) == 0 ? "…" : "${min(seen)} ms" }
+        Spacer { height: 1; fill: width; background: border }
+        Item { label: "Highest"; value: len(seen) == 0 ? "…" : "${max(seen)} ms" }
+        Spacer { height: 1; fill: width; background: border }
+        Item { label: "Samples"; value: "${len(seen)} of 60" }
+      }
+    }
   }
 }

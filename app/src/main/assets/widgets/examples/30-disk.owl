@@ -1,4 +1,5 @@
 widget "disk" {
+  meta { owl: 8; description: "How full Linux's disk is and what's free. Tap it for the sizes and to find what takes the space." }
   page: 1
   order: 3
   size: 3x2
@@ -6,15 +7,59 @@ widget "disk" {
 
   requires { pacman: ["dua-cli"] }
 
-  source df = cmd('df -B1 --output=avail,pcent / | tail -1') every 120s
+  // free, percent used, size, used
+  source df = cmd('df -B1 --output=avail,pcent,size,used / | tail -1') every 120s
   let use = num(words(df)[1])
 
-  onTap: terminal("dua i /")
+  onTap: screen()
+
+  component Item(label, value) {
+    Row {
+      gap: 16
+      align: center
+      padding: [20, 16]
+      Text { text: label; fontSize: 16; maxLines: 1 }
+      Text { text: value; fontSize: 16; color: muted; align: end; weight: 1; maxLines: 1 }
+    }
+  }
 
   Column {
-    Text { text: "disk"; style: muted }
+    Text { text: "DISK"; style: label; color: muted }
     Text { text: "${use}%"; style: title }
     Progress { value: use; color: use > 90 ? red : yellow }
     Text { text: "${fmtBytes(num(words(df)[0]))} free"; style: small }
+  }
+
+  screen {
+    title: "disk"
+    Column {
+      scroll: true
+      gap: 12
+      padding: [0, 4, 0, 24]
+      Column {
+        gap: 0
+        Text { text: "${use}%"; fontSize: 48; bold: true; color: use > 90 ? red : foreground; maxLines: 1 }
+        Text { text: "${fmtBytes(num(words(df)[0]))} free of ${fmtBytes(num(words(df)[2]))}"; fontSize: 16; color: muted; maxLines: 1 }
+      }
+      Column {
+        background: surface
+        radius: 28
+        padding: 20
+        Progress { value: use; color: use > 90 ? red : accent; fill: width; height: 8 }
+      }
+      Text { text: "Linux's root, /"; fontSize: 14; bold: true; color: accent; padding: [4, 8, 0, 0] }
+      Column {
+        gap: 0
+        background: surface
+        radius: 28
+        clip: true
+        Item { label: "Size"; value: fmtBytes(num(words(df)[2])) }
+        Spacer { height: 1; fill: width; background: border }
+        Item { label: "Used"; value: fmtBytes(num(words(df)[3])) }
+        Spacer { height: 1; fill: width; background: border }
+        Item { label: "Free"; value: fmtBytes(num(words(df)[0])) }
+      }
+      Text { text: "Find what takes the space"; fontSize: 16; bold: true; align: center; fill: width; background: accent; color: background; radius: 24; padding: [24, 14]; onTap: terminal("dua i /") }
+    }
   }
 }

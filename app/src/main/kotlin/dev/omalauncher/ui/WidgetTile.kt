@@ -5,6 +5,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import dev.omalauncher.widgets.WidgetEngine
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,6 +21,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.omalauncher.linux.LinuxState
 import dev.omalauncher.widgets.WidgetSpec
@@ -41,12 +48,18 @@ internal fun WidgetTile(
     /** Where Linux stands, if the widget needs it and it isn't running: a placeholder keeps its cells. */
     waitsForLinux: LinuxState? = null,
     onInstallLinux: () -> Unit = {},
+    /** It opens a full view (a tool, or a widget's screen { }): its corner says so. */
+    opens: Boolean = false,
+    /** A long press, where its home has no grid to take it (HomeHero). */
+    onLongPress: (() -> Unit)? = null,
 ) {
     Box(
         modifier
-            .tile(focused)
-            .pointerInput(spec) { detectTapGestures(onTap = { onTap() }) },
+            .frame(2.dp, if (focused) Palette.accent else Palette.border, radius = 18.dp)
+            .pointerInput(spec, onLongPress) { detectTapGestures(onLongPress = onLongPress?.let { hold -> { hold() } }, onTap = { onTap() }) },
     ) {
+        // Glass: the wallpaper blurred behind it, the card tinted over it, both as settings › appearance say.
+        Glass()
         if (waitsForLinux != null) {
             // While an installed Linux starts up the tile stays empty; it only offers an install when there's none.
             if (waitsForLinux != LinuxState.Checking && waitsForLinux != LinuxState.Installed) {
@@ -54,18 +67,19 @@ internal fun WidgetTile(
             }
         } else if (instance != null && needs.isNotEmpty()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                BasicText(spec.name, style = Mono.copy(color = Palette.muted))
-                BasicText("needs ${needs.joinToString(", ")}", style = Mono)
+                BasicText(sentenceCase(spec.name), style = Mono.copy(color = Palette.muted))
+                BasicText("Needs ${needs.joinToString(", ")}", style = Mono)
                 when (install) {
-                    WidgetEngine.Install.Running -> BasicText("installing…", style = Mono.copy(color = Palette.accent))
+                    WidgetEngine.Install.Running -> BasicText("Installing…", style = Mono.copy(color = Palette.accent))
                     is WidgetEngine.Install.Failed -> {
                         BasicText(install.log.lines().lastOrNull { it.isNotBlank() }.orEmpty(), style = Mono.copy(color = Palette.red, fontSize = TextSize.Small), maxLines = 2)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            TileButton("retry", Palette.accent, onInstall)
-                            TileButton("fix with agent", Palette.muted) { onFix(install.log) }
+                            TileButton("Try again", onInstall)
+                            // The default agent, given the install's log.
+                            TileButton("Fix it") { onFix(install.log) }
                         }
                     }
-                    null -> TileButton("install", Palette.accent, onInstall)
+                    null -> TileButton("Install", onInstall)
                 }
             }
         } else if (instance == null) {
@@ -75,44 +89,49 @@ internal fun WidgetTile(
             }
         } else {
             WidgetContent(instance, Modifier.fillMaxSize(), cells)
+            // Not every widget goes further: the ones that do carry a small mark, and appear in search.
+            if (opens) Image(Icons.Expand, "opens full screen", Modifier.align(Alignment.TopEnd).padding(9.dp).size(12.dp), colorFilter = ColorFilter.tint(Palette.muted))
         }
     }
 }
 
 /** A widget that runs Linux commands, before Linux is installed: its name and an offer to install. */
 @Composable
-private fun LinuxPlaceholder(
+internal fun LinuxPlaceholder(
     name: String,
     installing: Boolean,
     onInstall: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        BasicText(name, style = Mono.copy(color = Palette.muted), maxLines = 1)
+        BasicText(sentenceCase(name), style = Mono.copy(color = Palette.muted), maxLines = 1)
         Spacer(Modifier.weight(1f))
-        BasicText("needs Linux", style = Mono.copy(color = Palette.accent))
+        BasicText(if (installing) "Setting up Linux" else "Needs Linux", style = Mono.copy(fontWeight = FontWeight.SemiBold))
         BasicText(
-            "runs commands in the optional Arch Linux",
+            if (installing) "It works as soon as setup is done" else "It runs commands in Linux, which isn't set up yet",
             style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        TileButton(if (installing) "installing…" else "install", Palette.accent, onInstall)
+        // While setup runs, its progress is on home already (SetupCard); a button would only repeat it.
+        if (!installing) TileButton("Set up Linux", onInstall)
     }
 }
 
+/** A tile's button: a small tonal pill (tiles are too small for [ActionButton]'s), as secondary buttons are. */
 @Composable
 private fun TileButton(
     label: String,
-    color: androidx.compose.ui.graphics.Color,
     onClick: () -> Unit,
 ) {
     BasicText(
         label,
         Modifier
-            .frame(1.dp, color, radius = 8.dp)
+            .clip(CircleShape)
+            .background(Palette.tonal)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        style = Mono.copy(color = color),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        style = Mono.copy(fontWeight = FontWeight.SemiBold),
+        maxLines = 1,
     )
 }
 
@@ -124,7 +143,7 @@ internal fun WidgetScreenPanel(
     onDismiss: () -> Unit,
 ) {
     val title = instance.program.screenTitle?.let { instance.eval(it, instance.root, "title").text() } ?: spec.name
-    OverlayPanel(title, onDismiss) {
+    OverlayPanel(title, onDismiss, glass = true, largeTitle = true) {
         WidgetScreen(instance, Modifier.weight(1f).fillMaxWidth())
     }
 }

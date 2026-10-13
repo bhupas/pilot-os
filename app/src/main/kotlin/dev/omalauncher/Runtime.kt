@@ -24,6 +24,7 @@ import dev.omalauncher.linux.Bootstrap
 import dev.omalauncher.linux.FILES_COMMAND
 import dev.omalauncher.linux.Gpu
 import dev.omalauncher.linux.LinuxApp
+import dev.omalauncher.linux.AndroidBridge
 import dev.omalauncher.linux.OpenBridge
 import dev.omalauncher.linux.Pacman
 import dev.omalauncher.linux.Proot
@@ -40,10 +41,10 @@ import dev.omalauncher.linux.shellQuote
 import dev.omalauncher.theme.Style
 import dev.omalauncher.theme.StyleStore
 import dev.omalauncher.theme.ThemeStore
-import dev.omalauncher.ui.Gestures
 import dev.omalauncher.ui.KeyboardBridge
 import dev.omalauncher.ui.TerminalTiles
 import dev.omalauncher.ui.WindowManager
+import dev.omalauncher.ui.chatAgent
 import dev.omalauncher.ui.bitmapMask
 import dev.omalauncher.ui.decodeIcon
 import dev.omalauncher.upgrade.Provisioner
@@ -63,13 +64,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
+import kotlin.math.ceil
 
 /**
  * Process-wide state: the launcher (themes, widgets, Android apps) and the
  * optional Linux system (the rootfs, the Wayland server, the window manager).
  */
 class Runtime(
-    private val context: Context,
+    val context: Context,
 ) {
     val proot = Proot(context)
     val wm = WindowManager()
@@ -78,7 +80,6 @@ class Runtime(
     val terminals = TerminalTiles(this)
     val style = StyleStore(context)
     val terminalFont = TerminalFont(proot, style)
-    val gestures = Gestures(context)
     val linuxApps = mutableStateListOf<LinuxApp>()
 
     /** Icons of [linuxApps] by desktop id; apps without a PNG icon have no entry. */
@@ -88,9 +89,11 @@ class Runtime(
     val linuxMasks = mutableStateMapOf<String, ImageBitmap>()
     val androidApps = AndroidAppCatalog(context)
     val usage = AppUsage(context)
+    val hiddenApps = HiddenApps(context)
     val themes = ThemeStore(context, proot, style, isLinux = { linux }, onConfigChanged = ::syncGuest)
     private val audio = AudioBridge(proot)
     private val openBridge = OpenBridge(context, proot, onOpenFiles = ::openFiles)
+    private val androidBridge = AndroidBridge(context, proot, androidApps)
     val agents = AgentStore(proot, onChanged = ::syncGuest)
     val pacman = Pacman(context, proot)
     val widgets = WidgetEngine(context, proot, this)
@@ -109,6 +112,7 @@ class Runtime(
                 { defaultApps(proot.applications) },
                 { bundledIcons(context, proot.home) },
                 openBridge::managed,
+                androidBridge::managed,
                 pacman::managed,
                 agents::managed,
                 themes::managed,
@@ -135,11 +139,29 @@ class Runtime(
     /** Linux is installed and its services run: guest commands (like the update check) can go. */
     private var linux = false
 
+    /** Whether Linux is up, its bridges included: what an agent started without the home screen waits for. */
+    val linuxReady get() = linux
+
     /** The Linux install and removal; one at a time. */
     private var linuxJob: Job? = null
 
     /** Set when something that needs Linux was asked for without it; the home screen opens the install sheet and clears it. */
     var linuxWanted by mutableStateOf(false)
+
+    /** What the user said to call them (setup, or the chat's settings); the chat greets them with it. Empty if they didn't. */
+    var userName by mutableStateOf(prefs.getString(USER_NAME, null).orEmpty())
+        private set
+
+    fun userName(name: String) {
+        userName = name.trim()
+        prefs.edit().putString(USER_NAME, userName).apply()
+    }
+
+    /** The chat with the assistant ([dev.omalauncher.ui.chatSession]), kept here so closing its screen doesn't end it. */
+    var chat by mutableStateOf<dev.omalauncher.ui.AgentSession?>(null)
+
+    /** Shows the chat; set by the home screen, so its Linux app entry and notifications open it. */
+    var openChat: () -> Unit = {}
 
     init {
         // Saved, so removing Linux later doesn't bring the first-run screen back.
@@ -295,13 +317,15 @@ class Runtime(
                 server.start()
                 proot.procShim.start()
                 openBridge.start()
+                androidBridge.start()
+                agents.trustAgentDirs(*MAKING_DIRS)
             }
         } else {
             // Linux installed again: its new home has no foot-font.ini yet.
             terminalFont.write()
         }
         linux = true
-        // The recent apps strip on home lists Linux apps before the app list is ever opened.
+        // Search finds Linux apps before the app list is ever opened.
         scope.launch { refreshApps() }
         // Themes picked without Linux are written into the guest now.
         themes.renderGuest()
@@ -358,9 +382,13 @@ class Runtime(
         terminalFont.update(metrics.density, context.resources.configuration.fontScale, scale, metrics.widthPixels)
     }
 
-    /** wl_output scales are integers, so the density rounds down (2.625 -> 2); [TerminalFont] makes up the rest. */
+    /**
+     * wl_output scales are integers, so the density rounds up (2.625 -> 3): Linux apps are then never smaller than
+     * Android's own UI, which touch needs, and a phone is about 360 px wide, the size libadwaita lays out for phones.
+     * [TerminalFont] keeps the terminal's text at its size.
+     */
     private fun outputScale() =
-        context.resources.displayMetrics.density
+        ceil(context.resources.displayMetrics.density)
             .toInt()
             .coerceIn(1, 4)
 
@@ -452,13 +480,22 @@ class Runtime(
             linuxWanted = true
             return
         }
-        // Per agent, so a Claude and a Grok "New app" don't share an app_id.
-        val slug = if (agent == null || agent.name == name) name else "${agent.bin} $name"
-        val appId = "omarchy." + slug.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+        val appId = terminalAppId(name, agent)
         launchedNames[appId] = name
         if (agent != null) launchedAgents[appId] = agent
+        // Claude Code may have rewritten its settings since Linux started.
+        if (agent?.bin == "claude") thread(name = "trust") { agents.trustAgentDirs(*MAKING_DIRS) }
         val args = command?.let { " -e bash -c " + shellQuote(it) }.orEmpty()
         launch("foot --app-id=$appId${terminalFont.optionFor(appId, command)}$args")
+    }
+
+    /** The app_id of a terminal [terminal] opens; per agent, so a Claude and a Grok "New app" don't share one. */
+    private fun terminalAppId(
+        name: String,
+        agent: Agent? = null,
+    ): String {
+        val slug = if (agent == null || agent.name == name) name else "${agent.bin} $name"
+        return "omarchy." + slug.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
     }
 
     /** Opens a pinned app from the home screen. A Linux one runs its current desktop entry, which an update may have changed. */
@@ -470,7 +507,16 @@ class Runtime(
     fun launch(app: LinuxApp) {
         // Our own Files app: open it directly rather than round-tripping through the guest.
         if (app.exec == FILES_COMMAND) return openFiles()
-        if (app.terminal) return terminal(app.exec, app.name)
+        // The chat's agent opens as the launcher's chat, as asking it from search does.
+        if (app.id == "agent-" + chatAgent().bin) return openChat()
+        // A web app an agent made opens as an app of its own, not through Linux.
+        if (app.exec.startsWith("$WEBAPP_COMMAND ")) return WebAppActivity.open(context, app.exec.removePrefix("$WEBAPP_COMMAND ").trim().trim('"', '\''), app.name)
+        if (app.terminal) {
+            // Its newest window comes back, as Android apps do: going back to an agent finds the conversation.
+            val id = terminalAppId(app.name)
+            wm.appWindows.lastOrNull { it.appId == id }?.let { if (bringToFront(it)) return }
+            return terminal(app.exec, app.name)
+        }
         // Like an Android icon: an app that already has a window comes back to it. Single-instance
         // apps would otherwise just exit on a second launch, showing nothing. Quickshell apps (App Finder)
         // all share the app_id org.quickshell, so their window title, which is their name, decides.
@@ -540,5 +586,9 @@ class Runtime(
     companion object {
         private const val TAG = "runtime"
         private const val SETUP_DONE = "setup_done"
+        private const val USER_NAME = "user_name"
     }
 }
+
+/** Where the launcher starts agents to make widgets and tools, and Linux apps (see newWidgetCommand, newAppCommand). */
+private val MAKING_DIRS = arrayOf("/root/${WidgetEngine.GUEST_DIR}", "/root/apps")

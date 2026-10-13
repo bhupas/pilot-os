@@ -1,0 +1,50 @@
+widget "volume" {
+  page: 3
+  order: 5
+  size: 6x1
+  minSize: 4x1
+
+  meta { owl: 8; description: "The phone's media volume as a slider, with a mute button. Tap it for a bigger slider and steps up and down."; version: "1.0"; license: "MIT"; category: "system" }
+
+  // Follows the hardware buttons and other apps as well.
+  source v = android.volume
+
+  onTap: screen()
+
+  Row {
+    gap: 10
+    fill: true
+    padding: [0, 0, 18, 0]   // the launcher's ↗ sits top right
+    Text { text: "vol"; style: label; width: 28 }
+    // One step per volume step of the phone; live sets the volume while dragging.
+    Slider { value: v.muted ? 0 : v.level; step: 100 / v.steps; live: true; weight: 1; onChange: volume(value) }
+    Text { text: v.muted ? "muted" : "${v.level}%"; style: small; width: 48; align: end }
+    Button { text: v.muted ? "on" : "off"; color: muted; onTap: volume("toggle") }
+  }
+
+  screen {
+    title: "volume"
+    Column {
+      scroll: true
+      gap: 12
+      padding: [0, 4, 0, 24]
+      Column {
+        gap: 0
+        Text { text: v == null ? "…" : v.muted ? "Muted" : "${v.level}%"; fontSize: 48; bold: true; maxLines: 1 }
+        Text { text: "Media volume · ${v.steps} steps"; fontSize: 16; color: muted; maxLines: 1 }
+      }
+      Column {
+        background: surface
+        radius: 28
+        padding: [20, 12]
+        Slider { value: v.muted ? 0 : v.level; step: 100 / v.steps; live: true; fill: width; height: 48; onChange: volume(value) }
+      }
+      Row {
+        gap: 12
+        Text { text: "Down"; fontSize: 16; align: center; weight: 1; background: surface; color: foreground; radius: 24; padding: [16, 14]; onTap: volume("down") }
+        Text { text: "Up"; fontSize: 16; align: center; weight: 1; background: surface; color: foreground; radius: 24; padding: [16, 14]; onTap: volume("up") }
+      }
+      Text { text: v.muted ? "Unmute" : "Mute"; fontSize: 16; bold: true; align: center; fill: width; background: accent; color: background; radius: 24; padding: [24, 14]; onTap: volume("toggle") }
+    }
+  }
+}

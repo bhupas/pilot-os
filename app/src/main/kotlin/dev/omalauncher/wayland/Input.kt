@@ -91,6 +91,8 @@ class Input(
 
     private fun pointersOf(client: Client) = client.all(PointerResource::class.java)
 
+    private fun textInputsOf(client: Client) = client.all(TextInput::class.java)
+
     fun setKeyboardFocus(surface: Surface?) {
         if (surface === keyboardFocus || surface?.destroyed == true) return
         // Android doesn't tell a window about keys released after it lost focus; start clean
@@ -99,6 +101,7 @@ class Input(
         depressedMods = 0
         keyboardFocus?.let { old ->
             keyboardsOf(old.client).forEach { it.send(it.event(2).uint(server.nextSerial()).obj(old.id)) }
+            textInputsOf(old.client).forEach { it.leave(old) }
         }
         val previous = keyboardFocus
         keyboardFocus = surface
@@ -109,6 +112,8 @@ class Input(
                 it.send(it.event(1).uint(server.nextSerial()).obj(s.id).ints(IntArray(0)))
                 sendModifiers(it)
             }
+            // Text input focus follows keyboard focus.
+            textInputsOf(s.client).forEach { it.enter(s) }
         }
     }
 

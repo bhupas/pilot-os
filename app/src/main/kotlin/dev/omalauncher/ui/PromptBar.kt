@@ -1,8 +1,17 @@
 package dev.omalauncher.ui
 
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.Image
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import android.Manifest
+import android.os.SystemClock
+import androidx.compose.runtime.mutableLongStateOf
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -45,6 +54,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.delay
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -79,8 +92,16 @@ import androidx.compose.ui.window.PopupProperties
 import dev.omalauncher.Runtime
 import dev.omalauncher.linux.LinuxState
 import dev.omalauncher.linux.agentInvocation
+import dev.omalauncher.linux.inAgentHome
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 
 /**
  * How the prompt bar was summoned from outside it; Send asks the agent with what's typed (the panel's ask row),
@@ -92,11 +113,11 @@ enum class PromptRequest { Type, Send, Listen }
 val PromptBarHeight = 48.dp
 
 /**
- * The one input at the bottom of the home screen: it finds apps and asks agents.
- * Focusing it opens the app panel above it; typing narrows that panel, and Enter
- * opens the highlighted app or sends the text to the default agent in a terminal
- * (the send button says which). The mic always asks the agent: hold to talk and
- * release to send, tap to dictate into the field (it stops at the next pause).
+ * The one input at the bottom of the home screen: it finds apps, searches the web and asks agents.
+ * Focusing it opens the app panel above it; typing narrows that panel, and Enter opens the
+ * highlighted app or sends the text where the picker at its start says, a search engine or an
+ * agent (the row above the bar says which). The mic sends there too: hold to talk and release
+ * to send, tap to dictate into the field (it stops at the next pause).
  */
 @Composable
 internal fun PromptBar(
@@ -141,17 +162,47 @@ internal fun PromptBar(
             state.agentsOpen = true
             return
         }
-        runtime.terminal("${agentInvocation(target.bin, p)}; exec bash", target.name, target)
+        // Agents the chat can run answer there; the others keep the terminal.
+        if (target.bin in CHAT_AGENTS) {
+            val session = runtime.chatSession()
+            session.send(p)
+            state.chatOpen = session
+        } else {
+            runtime.terminal(inAgentHome("${agentInvocation(target.bin, p)}; exec bash"), target.name, target)
+        }
         state.query = ""
         focusManager.clearFocus()
         keyboard?.hide()
         state.closeNow()
     }
 
-    /** Enter: the highlighted app, or the agent. */
+    /** Done with the bar after an action outside it: empty, the keyboard down, the panel closed. */
+    fun finish() {
+        state.query = ""
+        focusManager.clearFocus()
+        keyboard?.hide()
+        state.closeNow()
+    }
+
+    /** Enter: the highlighted app; otherwise something made, a sum's answer copied, the agent asked, or the web searched (see [enterAction]). */
     fun submit() {
         val hit = search.hits.getOrNull(highlighted)
-        if (hit != null) onLaunch(hit) else send(text)
+        if (hit != null) return onLaunch(hit)
+        when (val action = enterAction(text, linux)) {
+            is EnterAction.Make -> {
+                make(runtime, state, action.making, action.description)
+                finish()
+            }
+            is EnterAction.Copy -> {
+                copyToClipboard(context, action.answer)
+                finish()
+            }
+            EnterAction.Ask -> send(text)
+            EnterAction.Web -> {
+                webSearch(context, text)
+                finish()
+            }
+        }
     }
 
     /** Moves the highlight up the panel (away from the bar) or back down; the ask row sits lowest. */
@@ -162,16 +213,36 @@ internal fun PromptBar(
 
     /** Whether a finished recognition sends (hold-to-talk) or lands in the field for editing. */
     var sendWhenDone by remember { mutableStateOf(false) }
+    // A tap on the mic turns the bar into the voice view (VoiceBar), as the chat's does; holding keeps the bar.
+    var voice by remember { mutableStateOf(false) }
 
     fun listen(hold: Boolean) {
         focusManager.clearFocus()
         keyboard?.hide()
         sendWhenDone = hold
+        voice = !hold
         val typed = text
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         speech.start(hold) { heard ->
+            voice = false
             val full = listOf(typed, heard).filter { it.isNotBlank() }.joinToString(" ") { it.trim() }
-            if (sendWhenDone && heard.isNotEmpty()) send(full) else state.query = full
+            when {
+                !sendWhenDone || heard.isEmpty() -> state.query = full
+                // Spoken, it goes where typing would: the search engine picked in the bar, or the agent.
+                else ->
+                    when (enterAction(full, linux)) {
+                        EnterAction.Web -> {
+                            webSearch(context, full)
+                            finish()
+                        }
+                        EnterAction.Ask -> send(full)
+                        // A sum (or a make shortcut) lands in the bar, the panel open for its answer card.
+                        else -> {
+                            state.query = full
+                            state.open()
+                        }
+                    }
+            }
         }
     }
 
@@ -181,8 +252,8 @@ internal fun PromptBar(
             if (granted) listen(hold = false)
         }
 
+    // Speech is Android's, so it needs no Linux: without it, what's said searches the web (see listen()).
     fun talk(hold: Boolean) {
-        if (!linux) return offerLinux()
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             listen(hold)
         } else {
@@ -204,8 +275,8 @@ internal fun PromptBar(
     }
     // The panel and the bar open and close together: opening it (Super+Space, a widget) focuses the bar, closing it lets go.
     LaunchedEffect(panelShown) {
-        // Opened to dictate, the keyboard stays down.
-        if (panelShown && !speech.listening) {
+        // Opened to dictate, or set to open the app list to browse (settings › gestures), the keyboard stays down.
+        if (panelShown && !speech.listening && LauncherStyle.swipeUp == Gesture.Search) {
             focus.requestFocus()
             keyboard?.show()
         } else if (!panelShown && focused) {
@@ -243,7 +314,7 @@ internal fun PromptBar(
             BasicText(
                 it,
                 Modifier
-                    // Takes no room: it shows over the recent apps strip rather than pushing it into the grid.
+                    // Takes no room: it shows over what's above the bar rather than pushing it into the grid.
                     .layout { measurable, constraints ->
                         val p = measurable.measure(constraints)
                         layout(p.width, 0) { p.place(0, -p.height) }
@@ -253,16 +324,39 @@ internal fun PromptBar(
                 style = Mono.copy(color = Palette.red, fontSize = TextSize.Small),
             )
         }
-        Box(Modifier.onSizeChanged { frame = it.height }) {
+        if (listening && voice) {
+            VoiceBar(
+                speech.text,
+                { level.value },
+                onCancel = {
+                    speech.cancel()
+                    voice = false
+                },
+                // What's heard goes where Enter would send it, as hold-to-talk does.
+                onSend = {
+                    sendWhenDone = true
+                    speech.stop()
+                },
+                Modifier.onSizeChanged { frame = it.height },
+            )
+            return@Column
+        }
+        // GNOME's search entry: a pill of glass, as home's cards, the focus ring in the accent.
+        Box(Modifier.onSizeChanged { frame = it.height }.frame(2.dp, if (listening || focused) Palette.accent else Palette.border, radius = 34.dp)) {
+            Glass()
             Row(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = PromptBarHeight)
-                    .tile(listening || focused)
-                    .padding(start = 2.dp),
+                    .padding(start = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AgentPicker(runtime, onManage = { if (linux) state.agentsOpen = true else offerLinux() })
+                Image(Icons.Search, null, Modifier.size(24.dp), colorFilter = ColorFilter.tint(Palette.muted))
+                // The agent (with Linux) or a search engine, where Enter sends what's typed. What Enter does shows above
+                // the bar (the enter row, or the app on a tonal fill), so the bar needs no hint of its own.
+                AgentPicker(runtime, linux, onManage = { state.agentsOpen = true }, onSetUp = ::offerLinux)
+                // The keyboard's action key says the same: search for an engine, send to an agent.
+                val toWeb = LauncherStyle.searchEngine != null || !linux
                 val shown = if (listening) speech.text else text
                 BasicTextField(
                     value = shown,
@@ -272,10 +366,10 @@ internal fun PromptBar(
                     },
                     readOnly = listening,
                     maxLines = 5,
-                    textStyle = Mono.copy(fontSize = TextSize.Item, color = if (listening) Palette.accent else Palette.foreground),
+                    textStyle = Mono.copy(fontSize = Mono.fontSize * 1.3f, color = if (listening) Palette.accent else Palette.foreground),
                     cursorBrush = SolidColor(Palette.accent),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { submit() }),
+                    keyboardOptions = KeyboardOptions(imeAction = if (toWeb) ImeAction.Search else ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { submit() }, onSearch = { submit() }),
                     modifier =
                         Modifier
                             .weight(1f)
@@ -300,26 +394,21 @@ internal fun PromptBar(
                             },
                     // Padding inside the field, so the bar's full height takes taps.
                     decorationBox = { inner ->
-                        Box(Modifier.padding(vertical = 12.dp)) {
+                        // A big, easy target: search is how this launcher gets around.
+                        Box(Modifier.padding(vertical = 19.dp)) {
                         if (shown.isEmpty()) {
                             val hint =
                                 when {
-                                    listening -> "listening…"
-                                    !linux || agent == null -> "open an app…"
-                                    else -> "open an app or ask ${agent.bin}…"
+                                    listening -> "Listening…"
+                                    toWeb || agent == null -> "Search"
+                                    else -> "Ask ${agent.name}"
                                 }
-                            BasicText(hint, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Item), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            BasicText(hint, style = Mono.copy(color = Palette.muted, fontSize = Mono.fontSize * 1.3f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         inner()
                         }
                     },
                 )
-                if (text.isNotBlank() && !listening) {
-                    // Says what Enter does, so opening an app instead of asking is never a surprise.
-                    Box(
-                        Modifier.clickable(onClick = ::submit).padding(horizontal = 10.dp, vertical = 12.dp),
-                    ) { BasicText(if (highlighted >= 0) "▸ open" else "⏎ ask", style = Mono.copy(color = Palette.accent)) }
-                }
                 MicButton(
                     listening = listening,
                     // A tap dictates into the field and stops at the next pause; another tap stops it sooner.
@@ -330,6 +419,7 @@ internal fun PromptBar(
                         speech.cancel()
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     },
+                    level = { level.value },
                 )
             }
             // Input level along the bottom edge while listening.
@@ -356,22 +446,30 @@ private const val HOLD_MILLIS = 250L
  * Sliding well off the button while holding cancels, like voice messages in chat apps.
  */
 @Composable
-private fun MicButton(
+internal fun MicButton(
     listening: Boolean,
     onTap: () -> Unit,
     onHold: () -> Unit,
     onRelease: () -> Unit,
     onCancel: () -> Unit,
+    /** The voice's loudness (0..1) while listening; read only when drawing. */
+    level: () -> Float = { 0f },
 ) {
     val tap by rememberUpdatedState(onTap)
     val hold by rememberUpdatedState(onHold)
     val release by rememberUpdatedState(onRelease)
     val cancel by rememberUpdatedState(onCancel)
+    val accent = Palette.accent
     Box(
         Modifier
             .size(PromptBarHeight)
-            .background(if (listening) Palette.red else Color.Transparent)
-            .pointerInput(Unit) {
+            // Listening: a filled circle in a halo that swells with the voice.
+            .drawBehind {
+                if (!listening) return@drawBehind
+                val r = size.minDimension / 2
+                drawCircle(accent.copy(alpha = 0.3f), radius = r * (0.78f + 0.22f * level().coerceIn(0f, 1f)))
+                drawCircle(accent, radius = r * 0.7f)
+            }.pointerInput(Unit) {
                 val slop = 64.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown()
@@ -415,103 +513,198 @@ private fun MicButton(
     ) { MicIcon(if (listening) Palette.background else Palette.foreground) }
 }
 
-/** A microphone drawn on a 24-unit grid, like the home screen's other icons. */
+/** The microphone glyph, as AI apps' voice buttons show it. */
 @Composable
-internal fun MicIcon(color: Color) {
-    Canvas(Modifier.size(22.dp)) {
-        val u = size.width / 24f
-        val stroke = Stroke(2 * u, cap = StrokeCap.Round)
-        drawRoundRect(
-            color,
-            topLeft = androidx.compose.ui.geometry.Offset(9f * u, 2f * u),
-            size = androidx.compose.ui.geometry.Size(6f * u, 12f * u),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(3f * u),
-            style = stroke,
-        )
-        drawArc(
-            color,
-            startAngle = 0f,
-            sweepAngle = 180f,
-            useCenter = false,
-            topLeft = androidx.compose.ui.geometry.Offset(5f * u, 7f * u),
-            size = androidx.compose.ui.geometry.Size(14f * u, 11f * u),
-            style = stroke,
-        )
-        drawPath(
-            Path().apply {
-                moveTo(12f * u, 18f * u)
-                lineTo(12f * u, 22f * u)
-                moveTo(8f * u, 22f * u)
-                lineTo(16f * u, 22f * u)
-            },
-            color,
-            style = stroke,
-        )
+internal fun MicIcon(color: Color) = Image(Icons.Mic, null, Modifier.size(24.dp), colorFilter = ColorFilter.tint(color))
+
+/**
+ * The bar while dictating, as AI apps' voice input: what's heard so far over a waveform that moves with the voice,
+ * with cancel and send, on the bar's glass so it reads as the same pill. Home's search bar and the chat's both turn
+ * into it on a tap of the mic.
+ */
+@Composable
+internal fun VoiceBar(
+    heard: String,
+    /** The voice's loudness (0..1); read only when drawing. */
+    level: () -> Float,
+    onCancel: () -> Unit,
+    onSend: () -> Unit,
+    modifier: Modifier = Modifier,
+) = Box(modifier.frame(2.dp, Palette.accent, radius = 34.dp)) {
+    Glass()
+    Column {
+        if (heard.isNotBlank()) {
+            BasicText(heard, Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp), style = Mono.copy(fontSize = Mono.fontSize * 1.3f, color = Palette.foreground))
+        }
+        // As tall as the bar it replaces, so nothing around it moves.
+        Row(Modifier.fillMaxWidth().heightIn(min = PromptBarHeight).padding(horizontal = 4.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            RoundButton(Icons.Close, "cancel", Palette.foreground.copy(alpha = 0.08f), Palette.foreground, onCancel)
+            Waveform(level, Modifier.weight(1f).padding(horizontal = 10.dp))
+            RoundButton(Icons.Send, "send", Palette.accent, Palette.background, onSend)
+        }
     }
 }
 
-/** The agent's name at the start of the bar; tapping it lists the installed agents to send prompts to. */
+/** Bars that scroll along with the voice's loudness, in the overlay's glow colors. */
+@Composable
+internal fun Waveform(
+    level: () -> Float,
+    modifier: Modifier,
+) {
+    val bars = remember { mutableStateListOf<Float>().apply { repeat(36) { add(0f) } } }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(70)
+            bars.removeAt(0)
+            bars.add(level().coerceIn(0f, 1f))
+        }
+    }
+    val brush = remember { Brush.horizontalGradient(listOf(Color(0xFF4F8BFF), Color(0xFFA66BFF), Color(0xFFFF6B9A), Color(0xFFFFB45C))) }
+    Canvas(modifier.height(40.dp)) {
+        val step = size.width / bars.size
+        val w = step * 0.5f
+        bars.forEachIndexed { i, v ->
+            val h = (0.1f + 0.9f * v) * size.height
+            drawRoundRect(brush, topLeft = Offset(i * step + (step - w) / 2, (size.height - h) / 2), size = Size(w, h), cornerRadius = CornerRadius(w / 2))
+        }
+    }
+}
+
+/** A round button with a glyph, as AI apps' send and stop buttons: a 40 circle in a 48 one that takes the tap. */
+@Composable
+internal fun RoundButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    fill: androidx.compose.ui.graphics.Color,
+    tint: androidx.compose.ui.graphics.Color,
+    onClick: () -> Unit,
+) = Box(
+    Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onClick).padding(4.dp).clip(CircleShape).background(fill),
+    contentAlignment = Alignment.Center,
+) { Image(icon, description, Modifier.size(22.dp), colorFilter = ColorFilter.tint(tint)) }
+
+/**
+ * Where Enter sends what's typed, at the start of the bar: an agent (with Linux) or a search engine, opened in
+ * the default browser. Tapping it lists both, as a Google dropdown menu; the keyboard stays up meanwhile.
+ */
 @Composable
 private fun AgentPicker(
     runtime: Runtime,
+    linux: Boolean,
     onManage: () -> Unit,
+    /** Without Linux: its install sheet, which brings the agents. */
+    onSetUp: () -> Unit,
 ) {
     val store = runtime.agents
-    val agent = store.default
+    val agent = store.default.takeIf { linux }
+    val engine = LauncherStyle.searchEngine
     var open by remember { mutableStateOf(false) }
-    Box {
-        Row(
-            Modifier
-                .clickable { if (agent == null) onManage() else open = !open }
-                .padding(start = 10.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BasicText(agent?.bin ?: "agent", style = Mono.copy(color = if (agent == null) Palette.muted else Palette.accent))
-            Symbol(if (open) Glyph.ChevronUp else Glyph.ChevronDown, Palette.muted, Modifier.padding(start = 4.dp))
+    BackHandler(enabled = open) { open = false }
+    // A tap on the pill with the menu open closes it as a tap outside it; it mustn't open it again right away.
+    var closedAt by remember { mutableLongStateOf(0L) }
+    // The room above the pill, in the window: a long menu scrolls in it rather than covering the bar.
+    var room by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    // Named as the menu names it. With Linux but no agent and no engine, Enter offers to get an agent.
+    val label = engine?.label ?: agent?.name ?: if (linux) "Agent" else "Web"
+    Box(Modifier.onGloballyPositioned { room = it.boundsInWindow().top.toInt() }) {
+        // A tonal pill, as Google's dropdown chips, in a 48dp target.
+        Box(Modifier.padding(start = 6.dp, end = 4.dp).clip(CircleShape).clickable { if (SystemClock.uptimeMillis() - closedAt > 500) open = true }.padding(vertical = 8.dp)) {
+            Row(
+                Modifier.clip(CircleShape).background(Palette.tonal).padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BasicText(label, Modifier.widthIn(max = 120.dp), style = Mono.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // The chevron points up: down while closed.
+                Image(Icons.Chevron, null, Modifier.padding(start = 2.dp).size(18.dp).rotate(if (open) 0f else 180f), colorFilter = ColorFilter.tint(Palette.foreground))
+            }
         }
         if (open) {
+            fun pick(choose: () -> Unit) {
+                open = false
+                choose()
+            }
+            // Not focusable, so the field keeps the keyboard; a tap outside or Back closes it.
             Popup(
                 popupPositionProvider = AboveAnchor,
-                onDismissRequest = { open = false },
-                properties = PopupProperties(focusable = true),
+                onDismissRequest = {
+                    open = false
+                    closedAt = SystemClock.uptimeMillis()
+                },
             ) {
+                val shape = RoundedCornerShape(16.dp)
                 Column(
                     Modifier
-                        .width(IntrinsicSize.Max)
-                        .widthIn(min = 200.dp)
-                        .frame(2.dp, Palette.accent, Palette.background)
-                        .padding(4.dp),
+                        .width(256.dp)
+                        .heightIn(max = with(density) { room.toDp() - 24.dp }.coerceAtLeast(160.dp))
+                        .padding(4.dp)
+                        // A hairline, as the app menus have: a shadow would be cut off at the popup's edge.
+                        .border(1.dp, Palette.border, shape)
+                        .clip(shape)
+                        .background(Palette.popover)
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 8.dp),
                 ) {
-                    for (a in store.installed) {
-                        val current = a.bin == agent?.bin
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable {
+                    val agents = if (linux) store.installed else emptyList()
+                    if (!linux) {
+                        // Agents run in Linux: the way to them, said for what it does.
+                        PickerLabel("Agents")
+                        PickerRow("Set up assistant", picked = false, icon = Icons.Agent) { pick(onSetUp) }
+                    } else if (agents.isNotEmpty()) {
+                        PickerLabel("Agents")
+                        for (a in agents) {
+                            PickerRow(a.name, engine == null && a.bin == agent?.bin) {
+                                pick {
                                     store.choose(a)
-                                    open = false
-                                }.padding(horizontal = 10.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            BasicText(if (current) "● " else "  ", style = Mono.copy(color = Palette.accent))
-                            Column(Modifier.weight(1f)) {
-                                BasicText(a.name, style = Mono.copy(color = if (current) Palette.accent else Palette.foreground))
-                                BasicText(a.bin, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
+                                    runtime.themes.setSearchEngine(null)
+                                }
                             }
                         }
                     }
-                    Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(Palette.border))
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                open = false
-                                onManage()
-                            }.padding(horizontal = 10.dp, vertical = 10.dp),
-                    ) { BasicText("  manage agents…", style = Mono.copy(color = Palette.muted)) }
+                    // Search engines: Enter opens the results in the default browser.
+                    PickerLabel("Search engines")
+                    for (e in SearchEngine.entries) PickerRow(e.label, e == engine) { pick { runtime.themes.setSearchEngine(e) } }
+                    Box(Modifier.padding(vertical = 8.dp).fillMaxWidth().height(1.dp).background(Palette.border))
+                    PickerRow("Search and agents", picked = false, icon = Icons.Gear) { pick(onManage) }
                 }
             }
         }
+    }
+}
+
+/** A group's label in a menu: accent, small, as section labels are. */
+@Composable
+private fun PickerLabel(text: String) =
+    BasicText(text, Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 4.dp), style = Mono.copy(color = Palette.accent, fontSize = TextSize.Small, fontWeight = FontWeight.SemiBold))
+
+/** A menu choice, 48 tall: the picked one on a tonal fill with a check, as Google's menus mark it. */
+@Composable
+private fun PickerRow(
+    label: String,
+    picked: Boolean,
+    icon: ImageVector? = null,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .then(if (picked) Modifier.background(Palette.tonal) else Modifier)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) Image(icon, null, Modifier.padding(end = 12.dp).size(20.dp), colorFilter = ColorFilter.tint(Palette.foreground))
+        BasicText(
+            label,
+            Modifier.weight(1f),
+            style = Mono.copy(fontSize = TextSize.Item, fontWeight = if (picked) FontWeight.SemiBold else FontWeight.Normal),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (picked) Image(Icons.Check, "picked", Modifier.padding(start = 12.dp).size(20.dp), colorFilter = ColorFilter.tint(Palette.foreground))
     }
 }
 

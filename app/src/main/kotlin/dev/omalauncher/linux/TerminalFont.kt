@@ -181,7 +181,7 @@ class TerminalFont(
         /**
          * The point size that draws an em of [em] dp, times [fontScale], in a
          * foot at integer [scale] on a screen of [density]: foot multiplies
-         * points by the scale, which rounds the density down (2.625 -> 2).
+         * points by the scale, which rounds the density (2.625 -> 3).
          * In half points, as foot.ini sizes go.
          */
         fun pointSize(

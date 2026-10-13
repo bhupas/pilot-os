@@ -25,6 +25,9 @@ import dev.omalauncher.widgets.GRID_COLUMNS
 import dev.omalauncher.widgets.HomeItem
 import dev.omalauncher.widgets.WidgetLayout
 import kotlin.math.roundToInt
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -275,7 +278,7 @@ internal class Arrange {
  * Gestures live here, around the pager, rather than on each page: a drag that
  * turns the page has to survive leaving the page it started on. [room] at the
  * bottom has no tiles but takes swipes and long-presses like empty space; what's
- * drawn over it (the recent apps strip) can take them first. [turned] lays
+ * drawn over it (the glance card) can take them first. [turned] lays
  * portrait's grid on its side, for landscape.
  *
  * With [per] of 2 (an unfolded foldable) each pager slot shows two of [pages]
@@ -294,11 +297,15 @@ internal fun HomeGrid(
     render: @Composable (HomeItem, Modifier, Boolean) -> Unit,
     actions: @Composable (HomeItem) -> Unit,
     onLongPressEmpty: () -> Unit,
+    /** Two quick taps on empty space. */
+    onDoubleTapEmpty: () -> Unit = {},
     onNoRoom: (HomeItem) -> Unit,
     onMove: (HomeItem, Int) -> Unit,
     onGroup: (Shortcut, HomeItem) -> Unit,
     /** Moves an app within its folder to just before another of its apps, or with null to the end. */
     onReorder: (Shortcut, String?) -> Unit,
+    /** Names a folder (its key, the name), typed on the open folder's title. */
+    onRenameFolder: (String, String) -> Unit,
     modifier: Modifier = Modifier,
     room: Dp = 0.dp,
     turned: Boolean = false,
@@ -502,13 +509,17 @@ internal fun HomeGrid(
                     }
 
                     /** Waits out a long press without taking the touch, so a tap still reaches the tile; false if it ended or moved first. */
+                    // When the last tap on the grid let go, for double taps.
+                    var tappedAt = 0L
                     suspend fun AwaitPointerEventScope.awaitLongPress(
                         downId: PointerId,
                         start: Offset,
                     ) = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
                         while (true) {
                             val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == downId } ?: return@withTimeoutOrNull
-                            if (!c.pressed || (c.position - start).getDistance() > viewConfiguration.touchSlop) return@withTimeoutOrNull
+                            val moved = (c.position - start).getDistance() > viewConfiguration.touchSlop
+                            if (!c.pressed && !moved) tappedAt = c.uptimeMillis
+                            if (!c.pressed || moved) return@withTimeoutOrNull
                         }
                     } == null
 
@@ -531,6 +542,8 @@ internal fun HomeGrid(
                         if (open != null && folderPage != null) {
                             val fg = FolderGeometry(size.width, g.height, g.cellW, g.cellH, g.gap, open.apps.size, this)
                             val hit = open.apps.indices.firstOrNull { fg.app(it).has(start) }
+                            // The name: left to its field, as the action bar's taps are.
+                            if (hit == null && fg.title.has(start)) return@awaitEachGesture
                             if (hit == null) {
                                 down.consume()
                                 if (!fg.panel.has(start)) arrange.folder = null
@@ -603,7 +616,19 @@ internal fun HomeGrid(
                         }
 
                         val hit = placed.lastOrNull { (_, c) -> g.rect(c).has(at) }
-                        if (!awaitLongPress(down.id, start)) return@awaitEachGesture
+                        val lastTap = tappedAt
+                        tappedAt = 0L
+                        if (!awaitLongPress(down.id, start)) {
+                            // A second tap on empty space soon after the first is a double tap.
+                            if (hit == null && tappedAt > 0L && tappedAt - lastTap < viewConfiguration.doubleTapTimeoutMillis) {
+                                tappedAt = 0L
+                                onDoubleTapEmpty()
+                            } else if (hit != null) {
+                                // A tap on a tile doesn't start a double tap.
+                                tappedAt = 0L
+                            }
+                            return@awaitEachGesture
+                        }
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         if (hit == null) {
                             onLongPressEmpty()
@@ -637,7 +662,7 @@ internal fun HomeGrid(
             val openFolder = arrange.folder?.let { key -> pagesAt(pager.currentPage, pages, grid).firstNotNullOfOrNull { p -> itemsOn(p).firstOrNull { it.key == key } as? Folder } }
             if (openFolder != null) {
                 val fg = FolderGeometry(width * per, grid.height, grid.cellW, grid.cellH, gap, openFolder.apps.size, density)
-                FolderPanel(openFolder, fg, render, arrange.carry?.item?.key)
+                FolderPanel(openFolder, fg, render, onRename = { onRenameFolder(openFolder.key, it) }, carried = arrange.carry?.item?.key)
             }
 
             // The carried tile floats above the pager, so it stays put while pages turn, and above an open folder it's sorting.
@@ -735,12 +760,13 @@ private fun TiledPage(
                 }
             }
         }
-        if (items.none { it.key != carried }) {
+        // An empty page is just the wallpaper; only a tile being carried there gets a word.
+        if (carried != null && items.none { it.key != carried }) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 BasicText(
-                    if (carried != null) "drop here" else "no widgets on this page · long-press for a new one",
-                    Modifier.background(Palette.background.copy(alpha = 0.8f)).padding(horizontal = 12.dp, vertical = 6.dp),
-                    style = Mono,
+                    "Drop here",
+                    Modifier.clip(CircleShape).background(Palette.popover).padding(horizontal = 16.dp, vertical = 10.dp),
+                    style = Mono.copy(fontWeight = FontWeight.SemiBold),
                 )
             }
         }
@@ -798,11 +824,11 @@ private fun TiledPage(
                 }
             }
             // Action bar above the tile, or below it when the tile is at the top.
-            val barAbove = r.top > with(density) { 56.dp.roundToPx() }
+            val barAbove = r.top > with(density) { 64.dp.roundToPx() }
             if (!arrange.holding) {
                 // Lined up with the tile's left edge, pulled in by however wide the bar turned out when that would
-                // run off the page: a lone "remove" for an app at the edge stays next to it.
-                val y = with(density) { if (barAbove) r.top - 48.dp.roundToPx() else r.bottom + 8.dp.roundToPx() }
+                // run off the page: a lone "Done" for an app at the edge stays next to it.
+                val y = with(density) { if (barAbove) r.top - 56.dp.roundToPx() else r.bottom + 8.dp.roundToPx() }
                 fun at(width: Int) = IntOffset(r.left.coerceAtMost(pageWidth - width).coerceAtLeast(0), y)
                 DisposableEffect(Unit) { onDispose { arrange.bar = null } }
                 Box(

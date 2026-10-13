@@ -1,0 +1,62 @@
+widget "tally" {
+  meta { owl: 8; icon: "counter"; description: "Count something a day at a time (glasses of water, push-ups, coffees), with the last week."; version: "2.0"; license: "MIT"; category: "productivity" }
+
+  source now = clock every 60s
+  // Newest day first: [{day: "2026-10-11", n: 3}, ...], a month kept.
+  state days = [] persist
+  let today = fmtTime(now, "yyyy-MM-dd")
+  let started = len(days) > 0 && days[0].day == today
+  let n = started ? days[0].n : 0
+  let before = started ? days.drop(1) : days
+  let best = max(days.map(d => d.n) + [1])
+
+  // The tile: today's count, and +1. On 2 rows the label goes, so +1 still fits.
+  Column {
+    gap: 6
+    align: center
+    fill: true
+    Text { text: "TODAY"; style: label; color: muted; align: center; fill: width; visible: (rows ?? 3) >= 3 }
+    Text { text: "${n}"; style: huge; align: center; fill: width }
+    Text { text: "+1"; bold: true; align: center; fill: width; background: accent; color: background; radius: 14; padding: [0, 6]; onTap: days = [{day: today, n: n + 1}] + before.take(30) }
+  }
+
+  // The whole tool.
+  screen {
+    title: "tally"
+    Column {
+      gap: 20
+      fill: true
+      padding: [0, 4, 0, 24]
+      Column {
+        gap: 0
+        align: center
+        Text { text: "${n}"; fontSize: 96; bold: true; align: center; fill: width }
+        Text { text: "Today"; fontSize: 16; color: muted; align: center; fill: width }
+      }
+      Row {
+        gap: 12
+        Text { text: "−1"; fontSize: 16; align: center; weight: 1; background: surface; color: foreground; radius: 24; padding: [0, 14]; onTap: days = [{day: today, n: max(n - 1, 0)}] + before.take(30) }
+        Text { text: "+1"; fontSize: 16; bold: true; align: center; weight: 2; background: accent; color: background; radius: 24; padding: [0, 14]; onTap: days = [{day: today, n: n + 1}] + before.take(30) }
+      }
+      Text { text: "The last week"; fontSize: 14; bold: true; color: accent; padding: [4, 0, 0, 0] }
+      Column {
+        gap: 0
+        weight: 1
+        scroll: true
+        background: surface; radius: 28; clip: true
+        for d, i in before.take(7) {
+          Spacer { height: 1; fill: width; background: border; visible: i > 0 }
+          Row {
+            gap: 12
+            align: center
+            padding: [20, 16]
+            Text { text: d.day; fontSize: 16; width: 110; color: muted }
+            Progress { value: d.n; max: best; weight: 1 }
+            Text { text: "${d.n}"; fontSize: 16; width: 40; align: end }
+          }
+        }
+        if len(before) == 0 { Text { text: "Your days show up here."; fontSize: 16; color: muted; padding: [20, 16] } }
+      }
+    }
+  }
+}

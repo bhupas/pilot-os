@@ -38,8 +38,10 @@ for arg in "$@"; do
     continue
   fi
   name=$(basename -- "$f")
-  if [ "$(dirname -- "$f")" != "$(realpath -- "$dir")" ] || [[ $name != *.owl ]] || [[ $name == .* ]]; then
-    echo "$arg: the launcher only loads *.owl files directly in $dir"
+  # Tools live in tools/; their check files and previews are kept with the widgets'.
+  parent=$(dirname -- "$f")
+  if { [ "$parent" != "$(realpath -- "$dir")" ] && [ "$parent" != "$(realpath -- "$dir/tools" 2>/dev/null)" ]; } || [[ $name != *.owl ]] || [[ $name == .* ]]; then
+    echo "$arg: the launcher only loads *.owl files directly in $dir or $dir/tools"
     status=1
     continue
   fi

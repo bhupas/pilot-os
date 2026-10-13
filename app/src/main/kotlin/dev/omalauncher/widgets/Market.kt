@@ -31,10 +31,10 @@ class Market(
 ) {
     companion object {
         /** The marketplace repo: widgets are submitted there as pull requests. */
-        const val REPO = "SimonSchubert/omarchy-widgets"
+        const val REPO = "bhupas/omarchy-widgets"
 
         /** Where its CI publishes index.json and the reviewed files. */
-        const val BASE = "https://simonschubert.github.io/omarchy-widgets/"
+        const val BASE = "https://bhupas.github.io/omarchy-widgets/"
 
         private const val VERSION = 1
     }
@@ -140,6 +140,11 @@ class Market(
     }
 
     private fun JSONArray.strings() = (0 until length()).map { getString(it) }
+
+    /** Forgets that the widget in [file] came from the store, once it's uninstalled. */
+    fun forget(file: String) {
+        if (installed.values.removeAll { it.file == file }) save()
+    }
 
     private fun save() {
         val data = JSONObject()

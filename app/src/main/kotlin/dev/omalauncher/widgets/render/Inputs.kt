@@ -1,5 +1,6 @@
 package dev.omalauncher.widgets.render
 
+import dev.omalauncher.ui.GoogleSans
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -152,7 +153,7 @@ internal fun InputNode(
     val placeholder = p.observe("placeholder")?.toString().orEmpty()
     val clear = p.observe("clear")?.truthy == true
     val color = p.color("color") { Palette.foreground }
-    val style = WidgetMono.copy(fontSize = p.observe("fontSize")?.num()?.sp ?: WidgetMono.fontSize)
+    val style = WidgetMono.copy(fontSize = p.observe("fontSize")?.num()?.sp ?: WidgetMono.fontSize).let { if (LocalSansText.current || p.inst.program.level >= 8) it.copy(fontFamily = GoogleSans) else it }
     val onChange = p.el.handlers["onChange"]
     val onSubmit = p.el.handlers["onSubmit"]
     val focus = LocalFocusManager.current

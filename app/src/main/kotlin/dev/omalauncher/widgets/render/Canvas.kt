@@ -1,5 +1,6 @@
 package dev.omalauncher.widgets.render
 
+import dev.omalauncher.ui.AdwaitaMono
 import android.graphics.RuntimeShader
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.Canvas
@@ -247,7 +248,7 @@ private class Painter(
                         first.text(),
                         TextStyle(
                             color = color,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = AdwaitaMono,
                             fontSize = (named["size"]?.num() ?: 13.0).sp,
                             fontWeight = if (named["bold"]?.truthy == true) FontWeight.Bold else null,
                         ),

@@ -1,4 +1,5 @@
 widget "system" {
+  meta { owl: 8; description: "Linux's kernel, packages and uptime. Tap it for the distribution, what you installed yourself, and fastfetch." }
   page: 2
   order: 4
   size: 6x3
@@ -6,14 +7,61 @@ widget "system" {
 
   requires { pacman: ["procps-ng", "fastfetch"] }
 
-  source info = cmd("printf '{\"kernel\":\"%s\",\"packages\":%s,\"up\":\"%s\"}' \"$(uname -r | cut -d- -f1)\" \"$(pacman -Q | wc -l)\" \"$(uptime -p | sed 's/up //')\"") every 10m json
+  source info = cmd("printf '{\"kernel\":\"%s\",\"packages\":%s,\"explicit\":%s,\"up\":\"%s\",\"os\":\"%s\"}' \"$(uname -r | cut -d- -f1)\" \"$(pacman -Q | wc -l)\" \"$(pacman -Qe | wc -l)\" \"$(uptime -p | sed 's/up //')\" \"$(. /etc/os-release; echo $PRETTY_NAME)\"") every 10m json
 
-  onTap: terminal("fastfetch")
+  onTap: screen()
+
+  component Item(label, value) {
+    Row {
+      gap: 16
+      align: center
+      padding: [20, 16]
+      Text { text: label; fontSize: 16; maxLines: 1 }
+      Text { text: value; fontSize: 16; color: muted; align: end; weight: 1; maxLines: 1 }
+    }
+  }
 
   Column {
-    Text { text: "arch linux arm"; style: muted }
+    Text { text: "SYSTEM"; style: label; color: muted }
     Text { text: "kernel ${info.kernel}"; style: small }
     Text { text: "${info.packages} packages"; style: small }
     Text { text: "up ${info.up}"; style: small }
+  }
+
+  screen {
+    title: "system"
+    Column {
+      scroll: true
+      gap: 12
+      padding: [0, 4, 0, 24]
+      Column {
+        gap: 0
+        Text { text: "${info.packages}"; fontSize: 48; bold: true; maxLines: 1 }
+        Text { text: "packages · up ${info.up}"; fontSize: 16; color: muted; maxLines: 1 }
+      }
+      Text { text: "Linux"; fontSize: 14; bold: true; color: accent; padding: [4, 8, 0, 0] }
+      Column {
+        gap: 0
+        background: surface
+        radius: 28
+        clip: true
+        Item { label: "Distribution"; value: info.os }
+        Spacer { height: 1; fill: width; background: border }
+        Item { label: "Kernel"; value: info.kernel }
+        Spacer { height: 1; fill: width; background: border }
+        Item { label: "Uptime"; value: info.up }
+      }
+      Text { text: "Packages"; fontSize: 14; bold: true; color: accent; padding: [4, 8, 0, 0] }
+      Column {
+        gap: 0
+        background: surface
+        radius: 28
+        clip: true
+        Item { label: "Installed"; value: "${info.packages}" }
+        Spacer { height: 1; fill: width; background: border }
+        Item { label: "Installed by you"; value: "${info.explicit}" }
+      }
+      Text { text: "Run fastfetch"; fontSize: 16; bold: true; align: center; fill: width; background: accent; color: background; radius: 24; padding: [24, 14]; onTap: terminal("fastfetch") }
+    }
   }
 }

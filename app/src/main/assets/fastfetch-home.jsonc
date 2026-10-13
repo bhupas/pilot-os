@@ -1,0 +1,15 @@
+// Home's terminal tiles open with this: Arch's small logo and a few short lines, narrow enough for a phone's tile
+// at a large font (about 40 columns) and short enough for its nine rows with the prompt.
+{
+  "logo": { "source": "arch_small", "color": { "1": "blue" }, "padding": { "left": 1, "right": 1 } },
+  "display": { "separator": " ", "key": { "width": 6 }, "color": { "keys": "blue", "title": "blue" } },
+  "modules": [
+    "title",
+    { "type": "os", "key": "os", "format": "{name}" },
+    { "type": "uptime", "key": "up", "format": "{days}d {hours}h {minutes}m" },
+    { "type": "packages", "key": "pkgs", "format": "{all}" },
+    { "type": "shell", "key": "sh", "format": "{pretty-name}" },
+    { "type": "memory", "key": "mem", "format": "{used}/{total}" },
+    { "type": "colors", "symbol": "circle" }
+  ]
+}

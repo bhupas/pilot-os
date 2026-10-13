@@ -4,7 +4,7 @@ widget "breathe" {
   size: 3x3
   minSize: 2x2
 
-  meta { owl: 4 }
+  meta { owl: 8; description: "A breathing guide: a circle that grows as you breathe in and shrinks as you breathe out. Tap it to start a two-minute session full screen." }
 
   // Tap to start a session of about two minutes; tap again to stop. Phases are whole seconds.
   let patterns = [
@@ -46,14 +46,13 @@ widget "breathe" {
   let grow = lerp(0.42, 1, k)
   let holding = running && step[0] == "hold"
 
-  onTap: startedAt = running ? 0 : now
+  // A tap starts a session (unless one is running) and opens it full screen.
+  onTap: { startedAt = running ? startedAt : now; screen() }
 
-  Column {
-    gap: 4
-    align: center
+  // The breathing circle, in the tile and full screen.
+  component Bubble(textSize = 13) {
     Box {
-      weight: 1
-      fill: width
+      fill: true
       align: center
       // the size of a full breath
       Canvas {
@@ -90,18 +89,57 @@ widget "breathe" {
         align: center
         Text {
           text: !running ? "start" : step[0] == "hold" ? "hold" : step[0] == "in" ? "inhale" : "exhale"
-          bold: true; align: center
+          bold: true; align: center; fontSize: textSize
         }
         if running {
-          Text { text: "${step[1] - into}"; style: small; color: alpha(foreground, 0.65); align: center }
+          Text { text: "${step[1] - into}"; fontSize: textSize * 0.85; color: alpha(foreground, 0.65); align: center }
         }
       }
     }
+  }
+
+  Column {
+    gap: 4
+    align: center
+    Bubble { weight: 1; fill: width }
     // While idle, tapping the pattern switches to the next one.
     Text {
       text: running ? "${pattern.name}  ${floor(elapsed / cycle) + 1} of ${rounds}" : "${pattern.name}  ${join(steps.map(s => s[1]), "·")}  ›"
       style: muted; align: center
       onTap: pick = running ? pick : (pick + 1) % len(patterns)
+    }
+  }
+
+  screen {
+    title: "breathe"
+    Column {
+      fill: true
+      gap: 12
+      padding: [0, 4, 0, 24]
+      Bubble { weight: 1; fill: width; textSize: 28 }
+      Text {
+        text: running ? "Round ${floor(elapsed / cycle) + 1} of ${rounds} · ${fmtDuration(endsAt - now)} left" : "About two minutes, ${rounds} rounds"
+        fontSize: 16; color: muted; align: center; fill: width
+      }
+      Text { text: "Pattern"; fontSize: 14; bold: true; color: accent; padding: [4, 8, 0, 0] }
+      Row {
+        gap: 8
+        for q, k in patterns {
+          Text {
+            text: q.name; fontSize: 16; align: center; weight: 1; maxLines: 1; radius: 24; padding: [0, 14]
+            // The picked one tonal, as Google's apps mark a choice.
+            background: pick % len(patterns) == k ? mix(surface, accent, 0.22) : surface
+            color: foreground
+            onTap: pick = running ? pick : k
+          }
+        }
+      }
+      Text { text: join(steps.map(s => "${s[0]} ${s[1]}"), " · "); fontSize: 16; color: muted; align: center; fill: width }
+      Text {
+        text: running ? "Stop" : "Start"; fontSize: 16; bold: true; align: center; fill: width; radius: 24; padding: [24, 14]
+        background: running ? surface : accent; color: running ? foreground : background
+        onTap: startedAt = running ? 0 : now
+      }
     }
   }
 }

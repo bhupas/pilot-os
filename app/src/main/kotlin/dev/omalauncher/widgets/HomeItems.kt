@@ -52,6 +52,8 @@ data class Folder(
     override val key: String,
     override val page: Int,
     val apps: List<Shortcut>,
+    /** What the user called it, typed on the open folder's title; blank until then. */
+    val name: String = "",
 ) : HomeItem {
     override val size get() = 1 to 1
     override val minSize get() = 1 to 1
@@ -62,7 +64,14 @@ data class Folder(
 private data class FolderEntry(
     val key: String,
     val page: Int,
+    val name: String = "",
 )
+
+/** The home key of an Android app's shortcut, so the app list can tell whether the app is on home. */
+fun androidShortcutKey(app: AndroidApp) = "app:" + app.key
+
+/** The home key of a Linux app's shortcut. */
+fun linuxShortcutKey(app: LinuxApp) = "linux:" + app.id
 
 /**
  * Pinned apps and their folders, saved launcher-side next to the grid layout.
@@ -83,7 +92,8 @@ class Shortcuts(
             items += array.mapObjects(::parse)
         }
         (Versioned.read(prefs.getString(FOLDERS, null), VERSION) as? JSONArray)?.let { array ->
-            folderEntries += array.mapObjects { FolderEntry(it.getString("key"), it.optInt("page", 1)) }
+            // A name is optional: older launchers wrote none, and ignore it.
+            folderEntries += array.mapObjects { FolderEntry(it.getString("key"), it.optInt("page", 1), it.optString("name")) }
         }
         // An app whose folder is gone goes back on the grid.
         val known = folderEntries.map { it.key }.toSet()
@@ -93,7 +103,18 @@ class Shortcuts(
     /** Apps and folders on the grid; apps in a folder show inside it instead. */
     fun onGrid(): List<HomeItem> =
         items.filter { it.folder == null } +
-            folderEntries.map { f -> Folder(f.key, f.page, items.filter { it.folder == f.key }) }
+            folderEntries.map { f -> Folder(f.key, f.page, items.filter { it.folder == f.key }, f.name) }
+
+    /** Names the folder [key]; blank leaves it unnamed. */
+    fun rename(
+        key: String,
+        name: String,
+    ) {
+        val i = folderEntries.indexOfFirst { it.key == key }
+        if (i < 0 || folderEntries[i].name == name.trim()) return
+        folderEntries[i] = folderEntries[i].copy(name = name.trim())
+        save()
+    }
 
     /**
      * Drops [app] on [target]: into it if it's a folder, otherwise both go into a new
@@ -199,12 +220,12 @@ class Shortcuts(
     fun addAndroid(
         app: AndroidApp,
         page: Int,
-    ) = add(Shortcut("app:" + app.key, page, app.label, component = app.component, profile = app.profile))
+    ) = add(Shortcut(androidShortcutKey(app), page, app.label, component = app.component, profile = app.profile))
 
     fun addLinux(
         app: LinuxApp,
         page: Int,
-    ) = add(Shortcut("linux:" + app.id, page, app.name, linux = app))
+    ) = add(Shortcut(linuxShortcutKey(app), page, app.name, linux = app))
 
     /** Pinning an app that's already on the home screen moves it to [Shortcut.page], out of its folder. */
     private fun add(shortcut: Shortcut) {
@@ -270,7 +291,7 @@ class Shortcuts(
             array.put(o)
         }
         val folders = JSONArray()
-        for (f in folderEntries) folders.put(JSONObject().put("key", f.key).put("page", f.page))
+        for (f in folderEntries) folders.put(JSONObject().put("key", f.key).put("page", f.page).putOpt("name", f.name.ifBlank { null }))
         prefs
             .edit()
             .putString(ITEMS, Versioned.write(VERSION, array))

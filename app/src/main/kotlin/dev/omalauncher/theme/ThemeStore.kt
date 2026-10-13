@@ -1,21 +1,34 @@
 package dev.omalauncher.theme
 
+import android.app.WallpaperColors
 import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import dev.omalauncher.LauncherData
 import dev.omalauncher.linux.Proot
+import dev.omalauncher.ui.Blur
+import dev.omalauncher.ui.ClockStyle
+import dev.omalauncher.ui.SearchEngine
+import dev.omalauncher.ui.Gesture
+import dev.omalauncher.ui.Transparency
+import dev.omalauncher.ui.GlancePage
+import dev.omalauncher.ui.HERO_TERMINAL
+import dev.omalauncher.ui.HomeLayout
+import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.decodeForScreen
 import dev.omalauncher.upgrade.appStamp
@@ -129,8 +142,59 @@ class ThemeStore(
     /** The theme picked, applied or not; its full version is applied once downloaded. */
     val picked get() = style.style[Style.THEME] ?: DEFAULT_THEME
 
+    /**
+     * No theme on the launcher: the phone's own wallpaper behind it and [deviceColors]. Linux keeps the
+     * last theme's configs, so they aren't taken away; picking a theme again restyles both.
+     */
+    var usesDevice by mutableStateOf(prefs.getBoolean(DEVICE, false))
+        private set
+
+    fun useDevice() {
+        usesDevice = true
+        prefs.edit().putBoolean(DEVICE, true).apply()
+        applyDevice()
+        // With no image of its own, the launcher's window shows Android's wallpaper.
+        wallpaper = null
+    }
+
+    private fun applyDevice() {
+        Palette.apply(deviceColors())
+        // As stock launchers do: dark text only on a wallpaper that says it suits it.
+        val hints = runCatching { WallpaperManager.getInstance(context).getWallpaperColors(WallpaperManager.FLAG_SYSTEM)?.colorHints }.getOrNull() ?: 0
+        Palette.onWallpaper = if (hints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT != 0) Color(0xFF333338) else Color.White
+    }
+
+    /**
+     * GNOME's Adwaita colors in the phone's accent (Android 12 and up; GNOME's blue before), light or dark as the
+     * phone is. Read when the launcher starts, so a switch between light and dark shows after a restart.
+     */
+    private fun deviceColors(): Map<String, String> {
+        val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        val accent =
+            if (Build.VERSION.SDK_INT >= 31) {
+                "#%06x".format(0xFFFFFF and context.getColor(if (dark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600))
+            } else {
+                "#3584e4"
+            }
+        val adwaita =
+            if (dark) {
+                mapOf("background" to "#222226", "foreground" to "#ffffff", "muted" to "#9a9996", "red" to "#ff7b63", "orange" to "#ffa348", "yellow" to "#f8e45c", "green" to "#8ff0a4", "cyan" to "#93ddc2", "blue" to "#99c1f1", "magenta" to "#dc8add")
+            } else {
+                mapOf("background" to "#fafafb", "foreground" to "#333338", "muted" to "#77767b", "red" to "#e01b24", "orange" to "#e66100", "yellow" to "#e5a50a", "green" to "#26a269", "cyan" to "#2190a4", "blue" to "#1c71d8", "magenta" to "#9141ac")
+            }
+        return ThemeColors.resolve(adwaita + mapOf("mode" to if (dark) "dark" else "light", "accent" to accent))
+    }
+
+    private fun leaveDevice() {
+        if (!usesDevice) return
+        usesDevice = false
+        Palette.onWallpaper = null
+        prefs.edit().putBoolean(DEVICE, false).apply()
+    }
+
     /** Recolors the launcher right away and remembers the choice, with its first background, until the theme itself is installed. */
     fun pick(theme: BundledTheme) {
+        leaveDevice()
         Palette.apply(theme.colors)
         style.update { it.with(Style.THEME, theme.name).with(Style.BACKGROUND, null) }
     }
@@ -160,10 +224,162 @@ class ThemeStore(
      */
     fun loadPalette() {
         // A user's own theme has no bundled colors.
-        runCatching { ThemeColors.resolve(ThemeColors.parse(context.assets.open("themes/$picked.toml").bufferedReader().use { it.readText() })) }
-            .recoverCatching { checkNotNull(dirs.load(picked)).colors }
-            .onSuccess { Palette.apply(it) }
+        if (usesDevice) {
+            applyDevice()
+        } else {
+            runCatching { ThemeColors.resolve(ThemeColors.parse(context.assets.open("themes/$picked.toml").bufferedReader().use { it.readText() })) }
+                .recoverCatching { checkNotNull(dirs.load(picked)).colors }
+                .onSuccess { Palette.apply(it) }
+        }
     }
+
+    // The parts of the launcher's style that aren't in style.toml (home, the app list, gestures) are kept in
+    // preferences, read as the store is made, before the first frame, and changed by the setters below.
+    init {
+        // Home styles v2: the minimal home was the clock over the widget pages, now the pages home; the pages home had no clock.
+        if (prefs.getInt(HOME_STYLES, 1) < 2) {
+            val edit = prefs.edit().putInt(HOME_STYLES, 2)
+            when (prefs.getString(HOME_LAYOUT, null)) {
+                "minimal" -> edit.putString(HOME_LAYOUT, HomeLayout.Pages.id)
+                "pages" -> edit.putBoolean(HOME_CLOCK, false)
+            }
+            edit.apply()
+        }
+        LauncherStyle.home = HomeLayout.of(prefs.getString(HOME_LAYOUT, null))
+        LauncherStyle.textAppList = prefs.getBoolean(TEXT_APP_LIST, true)
+        LauncherStyle.pageCount = prefs.getInt(PAGE_COUNT, 0)
+        LauncherStyle.drawerTransparency = Transparency.of(prefs.getString(DRAWER_TRANSPARENCY, null))
+        LauncherStyle.drawerBlur = Blur.of(prefs.getString(DRAWER_BLUR, null))
+        LauncherStyle.homeClock = prefs.getBoolean(HOME_CLOCK, true)
+        LauncherStyle.clockStyle = ClockStyle.of(prefs.getString(CLOCK_STYLE, null))
+        LauncherStyle.wallpaperDim = prefs.getInt(WALLPAPER_DIM, 0)
+        LauncherStyle.statusBar = prefs.getBoolean(STATUS_BAR, true)
+        LauncherStyle.openSingleMatch = prefs.getBoolean(OPEN_SINGLE_MATCH, false)
+        LauncherStyle.toolsShown = prefs.getInt(TOOLS_SHOWN, 4)
+        LauncherStyle.toolRow = prefs.getString(TOOL_ROW, null)?.let { if (it.isEmpty()) emptyList() else it.split(',') }
+        LauncherStyle.glanceCard = prefs.getBoolean(GLANCE_CARD, true)
+        LauncherStyle.hero = prefs.getString(HERO, null) ?: HERO_TERMINAL
+        LauncherStyle.heroLow = prefs.getBoolean(HERO_LOW, false)
+        // Pages added later than the saved order go at its end.
+        val order = prefs.getString(GLANCE_ORDER, null)?.split(',')?.mapNotNull(GlancePage::of).orEmpty()
+        LauncherStyle.glanceOrder = (order + GlancePage.entries).distinct()
+        LauncherStyle.glanceHidden = prefs.getString(GLANCE_HIDDEN, null)?.split(',')?.mapNotNull(GlancePage::of)?.toSet().orEmpty()
+        // Just search, unless the agent was picked.
+        LauncherStyle.searchEngine = SearchEngine.of(prefs.getString(SEARCH_ENGINE, SearchEngine.Google.id))
+        LauncherStyle.longPress = Gesture.of(prefs.getString(LONG_PRESS, null), Gesture.Menu)
+        LauncherStyle.swipeDown = Gesture.of(prefs.getString(SWIPE_DOWN, null), Gesture.Notifications)
+        LauncherStyle.swipeUp = Gesture.of(prefs.getString(SWIPE_UP, null), Gesture.Apps)
+        LauncherStyle.doubleTap = Gesture.of(prefs.getString(DOUBLE_TAP, null), Gesture.None)
+    }
+
+    fun setPageCount(count: Int) {
+        LauncherStyle.pageCount = count
+        prefs.edit().putInt(PAGE_COUNT, count).apply()
+    }
+
+    fun setDrawerTransparency(transparency: Transparency) {
+        LauncherStyle.drawerTransparency = transparency
+        prefs.edit().putString(DRAWER_TRANSPARENCY, transparency.id).apply()
+    }
+
+    fun setDrawerBlur(blur: Blur) {
+        LauncherStyle.drawerBlur = blur
+        prefs.edit().putString(DRAWER_BLUR, blur.id).apply()
+    }
+
+    fun setClockStyle(style: ClockStyle) {
+        LauncherStyle.clockStyle = style
+        prefs.edit().putString(CLOCK_STYLE, style.id).apply()
+    }
+
+    fun setWallpaperDim(percent: Int) {
+        LauncherStyle.wallpaperDim = percent
+        prefs.edit().putInt(WALLPAPER_DIM, percent).apply()
+    }
+
+    fun setStatusBar(shown: Boolean) {
+        LauncherStyle.statusBar = shown
+        prefs.edit().putBoolean(STATUS_BAR, shown).apply()
+    }
+
+    fun setSearchEngine(engine: SearchEngine?) {
+        LauncherStyle.searchEngine = engine
+        prefs.edit().putString(SEARCH_ENGINE, engine?.id ?: SearchEngine.AGENT).apply()
+    }
+
+    fun setGlanceCard(on: Boolean) {
+        LauncherStyle.glanceCard = on
+        prefs.edit().putBoolean(GLANCE_CARD, on).apply()
+    }
+
+    fun setHero(hero: String) {
+        LauncherStyle.hero = hero
+        prefs.edit().putString(HERO, hero).apply()
+    }
+
+    fun setHeroLow(low: Boolean) {
+        LauncherStyle.heroLow = low
+        prefs.edit().putBoolean(HERO_LOW, low).apply()
+    }
+
+    /** The glance card's pages in [order], those in [hidden] off. */
+    fun setGlancePages(
+        order: List<GlancePage>,
+        hidden: Set<GlancePage>,
+    ) {
+        LauncherStyle.glanceOrder = order
+        LauncherStyle.glanceHidden = hidden
+        prefs.edit().putString(GLANCE_ORDER, order.joinToString(",") { it.id }).putString(GLANCE_HIDDEN, hidden.joinToString(",") { it.id }).apply()
+    }
+
+    /** The tools in the app list's row, by file name, in order; empty hides the row, null puts the first ones back. */
+    fun setToolRow(tools: List<String>?) {
+        LauncherStyle.toolRow = tools
+        prefs.edit().apply { if (tools == null) remove(TOOL_ROW) else putString(TOOL_ROW, tools.joinToString(",")) }.apply()
+    }
+
+    fun setOpenSingleMatch(on: Boolean) {
+        LauncherStyle.openSingleMatch = on
+        prefs.edit().putBoolean(OPEN_SINGLE_MATCH, on).apply()
+    }
+
+    fun setLongPress(gesture: Gesture) {
+        LauncherStyle.longPress = gesture
+        prefs.edit().putString(LONG_PRESS, gesture.id).apply()
+    }
+
+    fun setHomeClock(on: Boolean) {
+        LauncherStyle.homeClock = on
+        prefs.edit().putBoolean(HOME_CLOCK, on).apply()
+    }
+
+    fun setSwipeDown(gesture: Gesture) {
+        LauncherStyle.swipeDown = gesture
+        prefs.edit().putString(SWIPE_DOWN, gesture.id).apply()
+    }
+
+    fun setSwipeUp(gesture: Gesture) {
+        LauncherStyle.swipeUp = gesture
+        prefs.edit().putString(SWIPE_UP, gesture.id).apply()
+    }
+
+    fun setDoubleTap(gesture: Gesture) {
+        LauncherStyle.doubleTap = gesture
+        prefs.edit().putString(DOUBLE_TAP, gesture.id).apply()
+    }
+
+    fun setTextAppList(on: Boolean) {
+        LauncherStyle.textAppList = on
+        prefs.edit().putBoolean(TEXT_APP_LIST, on).apply()
+    }
+
+    fun setHomeLayout(layout: HomeLayout) {
+        LauncherStyle.home = layout
+        prefs.edit().putString(HOME_LAYOUT, layout.id).apply()
+    }
+
+    /** In style.toml, as the launcher's look is. */
+    fun setMonochromeIcons(on: Boolean) = style.update { it.with(Style.MONOCHROME_ICONS, on) }
 
     /** Whether our live wallpaper is the Android wallpaper; the launcher then shows it instead of drawing its own. */
     var liveWallpaperActive by mutableStateOf(false)
@@ -171,7 +387,7 @@ class ThemeStore(
 
     suspend fun refreshLiveWallpaper() {
         liveWallpaperActive = WallpaperManager.getInstance(context).wallpaperInfo?.packageName == context.packageName
-        if (!liveWallpaperActive && wallpaper == null) wallpaper = decodeWallpaper(background)
+        if (!liveWallpaperActive && !usesDevice && wallpaper == null) wallpaper = decodeWallpaper(background)
     }
 
     private suspend fun decodeWallpaper(file: File?) = file?.let { withContext(Dispatchers.IO) { decodeForScreen(it, context)?.asImageBitmap() } }
@@ -201,7 +417,7 @@ class ThemeStore(
         themes = withContext(Dispatchers.IO) { scan() }
         val theme = themes.firstOrNull { it.name == style.style[Style.THEME] } ?: return
         current = theme
-        Palette.apply(theme.colors)
+        if (!usesDevice) Palette.apply(theme.colors)
         // Templates and how we render them may have changed with an app update.
         if (isLinux() && prefs.getString(RENDERED_BY, null) != appStamp(context)) {
             withContext(Dispatchers.IO) { guest.render(theme) }
@@ -271,6 +487,14 @@ class ThemeStore(
     }
 
     /**
+     * [name]'s wallpaper as far as it's on the phone: the installed theme's first, or the one [prefetch] fetches
+     * on a first run. Null until it's there.
+     */
+    fun firstBackground(name: String): File? =
+        themes.firstOrNull { it.name == name }?.backgrounds()?.firstOrNull()
+            ?: firstBackgrounds[name]?.let { File(LauncherData.omarchyDir(context), "themes/$name/backgrounds/$it") }?.takeIf { it.isFile }
+
+    /**
      * First run: the picked theme's colors and first wallpaper alone, a few
      * MB, so the home screen opens fully themed; [ensureRelease] fetches the
      * rest in the background. Returns why it failed, or null once applied.
@@ -315,9 +539,6 @@ class ThemeStore(
                 false
             }
         }
-
-    /** The community themes on omarchy.org/themes, to [install] from. */
-    val catalog = ThemeCatalog(context.cacheDir)
 
     var installing by mutableStateOf<ThemeInstall>(ThemeInstall.Idle)
         private set
@@ -402,6 +623,7 @@ class ThemeStore(
         theme: OmarchyTheme,
         bg: File?,
     ) {
+        leaveDevice()
         current = theme
         Palette.apply(theme.colors)
         showBackground(bg)
@@ -511,8 +733,33 @@ class ThemeStore(
         /** The Omarchy commit themes and configs come from. Changing it updates them on every install. */
         const val OMARCHY_REF = "8b4eae66da2938ba9559f103b18dbf85cdf28a70"
 
+        private const val DEVICE = "device_theme"
+        private const val HOME_LAYOUT = "home_layout"
+        private const val HOME_STYLES = "home_styles"
+        private const val TEXT_APP_LIST = "text_app_list"
+        private const val PAGE_COUNT = "page_count"
+        private const val DRAWER_TRANSPARENCY = "drawer_transparency"
+        private const val DRAWER_BLUR = "drawer_blur"
+        private const val HOME_CLOCK = "home_clock"
+        private const val CLOCK_STYLE = "clock_style"
+        private const val WALLPAPER_DIM = "wallpaper_dim"
+        private const val STATUS_BAR = "status_bar"
+        private const val OPEN_SINGLE_MATCH = "open_single_match"
+        private const val TOOLS_SHOWN = "tools_shown"
+        private const val TOOL_ROW = "tool_row"
+        private const val GLANCE_CARD = "glance_card"
+        private const val GLANCE_ORDER = "glance_order"
+        private const val HERO = "home_hero"
+        private const val HERO_LOW = "home_hero_low"
+        private const val GLANCE_HIDDEN = "glance_hidden"
+        private const val SEARCH_ENGINE = "search_engine"
+        private const val LONG_PRESS = "long_press"
+        private const val SWIPE_DOWN = "swipe_down"
+        private const val SWIPE_UP = "swipe_up"
+        private const val DOUBLE_TAP = "double_tap"
         private const val RENDERED_BY = "rendered_by"
-        private const val DEFAULT_THEME = "tokyo-night"
+        /** Black and grey, as minimal launchers look. */
+        private const val DEFAULT_THEME = "vantablack"
 
         /** Called on the main thread after the theme or background changes (the live wallpaper listens). */
         val changeListeners = CopyOnWriteArraySet<() -> Unit>()

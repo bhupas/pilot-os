@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
+import android.content.pm.ShortcutInfo
 import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -31,6 +32,7 @@ import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.PathParser
 import dev.omalauncher.ui.iconMask
+import dev.omalauncher.upgrade.Versioned
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -38,6 +40,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 
 data class AndroidApp(
     val label: String,
@@ -88,7 +92,12 @@ fun androidAppKey(
 class AndroidAppCatalog(
     private val context: Context,
 ) {
+    /** The apps the drawer and the bar offer: hidden ones left out, renamed ones under their new names. */
     val apps = mutableStateListOf<AndroidApp>()
+
+    /** The apps hidden from the drawer and the bar, for settings › hidden apps to bring back. */
+    val hidden = mutableStateListOf<AndroidApp>()
+
     /** By [AndroidApp.key]. */
     val icons = mutableStateMapOf<String, ImageBitmap>()
 
@@ -225,6 +234,73 @@ class AndroidAppCatalog(
         }.onFailure { Log.w(TAG, "cannot uninstall ${app.component}", it) }
     }
 
+    /** Takes [app] out of the drawer and the bar's results; pinned tiles stay. */
+    fun hide(app: AndroidApp) = custom.edit { it.hidden += app.customKey }
+
+    fun unhide(app: AndroidApp) = custom.edit { it.hidden -= app.customKey }
+
+    /** Shows [app] as [label] everywhere the launcher lists it; blank goes back to the app's own name. */
+    fun rename(
+        app: AndroidApp,
+        label: String,
+    ) = custom.edit {
+        if (label.isBlank()) it.labels -= app.customKey else it.labels[app.customKey] = label.trim()
+    }
+
+    /** The app's own name, before any rename: what the rename dialog offers to go back to. */
+    fun originalLabel(app: AndroidApp): String = names[app.key] ?: app.label
+
+    /**
+     * The app's shortcuts (New message, Selfie, …) as stock launchers list them on a long press: its static and
+     * dynamic ones, by rank. Empty unless this is the default home app, which Android requires to read them.
+     */
+    fun shortcuts(app: AndroidApp): List<ShortcutInfo> {
+        if (!launcherApps.hasShortcutHostPermission()) return emptyList()
+        val query =
+            LauncherApps
+                .ShortcutQuery()
+                .setPackage(app.component.packageName)
+                .setActivity(app.component)
+                .setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC)
+        return runCatching { launcherApps.getShortcuts(query, app.user) }
+            .onFailure { Log.w(TAG, "cannot list shortcuts of ${app.component}", it) }
+            .getOrNull()
+            .orEmpty()
+            .filter { it.isEnabled }
+            .sortedWith(compareBy<ShortcutInfo> { !it.isDeclaredInManifest }.thenBy { it.rank })
+            .take(MAX_SHORTCUTS)
+    }
+
+    fun startShortcut(shortcut: ShortcutInfo) {
+        runCatching { launcherApps.startShortcut(shortcut, null, null) }
+            .onFailure { Log.w(TAG, "cannot start shortcut ${shortcut.id} of ${shortcut.`package`}", it) }
+    }
+
+    private val prefs = context.getSharedPreferences("apps", Context.MODE_PRIVATE)
+
+    /** The icon pack the icons come from (its package), or null for the apps' own icons. */
+    var iconPack by mutableStateOf(prefs.getString(ICON_PACK, null))
+        private set
+    private var pack: IconPack? = iconPack?.let(::loadPack)
+
+    private fun loadPack(name: String) = runCatching { IconPack(context, name) }.onFailure { Log.w(TAG, "icon pack $name is gone", it) }.getOrNull()
+
+    /** Draws every icon from [name]'s pack from now on, or the apps' own icons for null. */
+    fun useIconPack(name: String?) {
+        iconPack = name
+        prefs.edit().putString(ICON_PACK, name).apply()
+        pack = name?.let(::loadPack)
+        icons.clear()
+        masks.clear()
+        reload()
+    }
+
+    /** Hidden apps and new names, kept as one small document; every change reloads the lists. */
+    private val custom = Customizations(context) { reload() }
+
+    /** Each app's own label from the last load, by [AndroidApp.key]. */
+    private var names: Map<String, String> = emptyMap()
+
     private fun reload(evict: String? = null) {
         loading?.cancel()
         loading =
@@ -234,10 +310,11 @@ class AndroidAppCatalog(
                     icons.keys.removeAll { it.startsWith("$evict/") }
                     masks.keys.removeAll { it.startsWith("$evict/") }
                 }
+                val saved = custom.read()
                 var paused = emptySet<Long>()
                 var clones = emptySet<Long>()
                 var works = emptySet<Long>()
-                val infos =
+                val all =
                     withContext(Dispatchers.IO) {
                         val me = Process.myUserHandle()
                         // Ours first; the system lists the profiles it lets a launcher see, ours included.
@@ -255,18 +332,26 @@ class AndroidAppCatalog(
                                     .filter { it.componentName.packageName != context.packageName }
                                     .map { it to AndroidApp(it.label.toString(), it.componentName, user, profile, it.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM != 0, clone = clone) }
                             }
-                            // The same app in two profiles: the owner's one first.
-                            .sortedWith(compareBy({ it.second.label.lowercase() }, { it.second.profile != null }))
                     }
                 pausedProfiles = paused
                 cloneProfiles = clones
                 workProfiles = works
-                val list = infos.map { it.second }
+                names = all.associate { it.second.key to it.second.label }
+                val infos =
+                    all
+                        .map { (info, app) -> info to (saved.labels[app.customKey]?.let { app.copy(label = it) } ?: app) }
+                        // The same app in two profiles: the owner's one first.
+                        .sortedWith(compareBy({ it.second.label.lowercase() }, { it.second.profile != null }))
+                val (hiddenNow, list) = infos.map { it.second }.partition { it.customKey in saved.hidden }
                 if (list != apps.toList()) {
                     apps.clear()
                     apps += list
                 }
-                val present = list.mapTo(HashSet()) { it.key }
+                if (hiddenNow != hidden.toList()) {
+                    hidden.clear()
+                    hidden += hiddenNow
+                }
+                val present = infos.mapTo(HashSet()) { it.second.key }
                 icons.keys.retainAll(present)
                 masks.keys.retainAll(present)
                 for ((info, app) in infos) {
@@ -276,7 +361,7 @@ class AndroidAppCatalog(
                         val rendered =
                             withContext(iconDispatcher) {
                                 runCatching {
-                                    val d = info.getIcon(0)
+                                    val d = pack?.drawable(info.componentName) ?: info.getIcon(0)
                                     val bmp = Bitmap.createBitmap(iconPx, iconPx, Bitmap.Config.ARGB_8888)
                                     d.setBounds(0, 0, iconPx, iconPx)
                                     d.draw(Canvas(bmp))
@@ -334,6 +419,11 @@ class AndroidAppCatalog(
     companion object {
         private const val TAG = "apps"
 
+        private const val ICON_PACK = "icon_pack"
+
+        /** As many as stock launchers show above an icon; more would push the menu off a small screen. */
+        private const val MAX_SHORTCUTS = 5
+
         /** Material's "work" glyph, 24 units square. */
         private val briefcase by lazy {
             PathParser()
@@ -365,5 +455,46 @@ class AndroidAppCatalog(
         }
 
         private const val BADGE_BACKGROUND = 0xFF3C4043.toInt()
+    }
+}
+
+/**
+ * How [Customizations] knows an app: its whole component, as before other profiles were listed, plus `@serial`
+ * outside the launcher's own profile, so the work copy of an app is hidden or renamed apart from the owner's.
+ */
+private val AndroidApp.customKey get() = component.flattenToString() + (profile?.let { "@$it" } ?: "")
+
+/**
+ * What the user changed about the app list: hidden apps and new names, both by [AndroidApp.customKey].
+ * Saved as `{"v": 1, "data": {"hidden": [...], "labels": {...}}}` in the "apps" preferences.
+ */
+private class Customizations(
+    context: Context,
+    private val changed: () -> Unit,
+) {
+    class Data(
+        val hidden: MutableSet<String> = LinkedHashSet(),
+        val labels: MutableMap<String, String> = LinkedHashMap(),
+    )
+
+    private val prefs = context.getSharedPreferences("apps", Context.MODE_PRIVATE)
+
+    fun read(): Data {
+        val obj = Versioned.read(prefs.getString(KEY, null), VERSION) as? JSONObject ?: return Data()
+        val hidden = obj.optJSONArray("hidden")?.let { a -> (0 until a.length()).mapNotNullTo(LinkedHashSet()) { a.optString(it).takeIf(String::isNotEmpty) } }
+        val labels = obj.optJSONObject("labels")?.let { o -> o.keys().asSequence().mapNotNull { k -> o.optString(k).takeIf(String::isNotBlank)?.let { k to it } }.toMap(LinkedHashMap()) }
+        return Data(hidden ?: LinkedHashSet(), labels ?: LinkedHashMap())
+    }
+
+    fun edit(change: (Data) -> Unit) {
+        val data = read().also(change)
+        val json = JSONObject().put("hidden", JSONArray(data.hidden.toList())).put("labels", JSONObject(data.labels.toMap()))
+        prefs.edit().putString(KEY, Versioned.write(VERSION, json)).apply()
+        changed()
+    }
+
+    private companion object {
+        const val KEY = "customizations"
+        const val VERSION = 1
     }
 }

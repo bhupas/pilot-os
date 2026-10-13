@@ -1,5 +1,39 @@
 package dev.omalauncher.ui
 
+import dev.omalauncher.IconPack
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.layout.offset
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
+import dev.omalauncher.BuildConfig
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.Image
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.background
@@ -20,6 +54,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -27,69 +62,493 @@ import dev.omalauncher.Runtime
 import dev.omalauncher.linux.JobState
 import dev.omalauncher.linux.LinuxState
 
-/** The launcher's settings hub, opened from the gear next to the drawer's search. */
+/** Settings' categories, each a page of its own off the top one, as Android's Settings app has them. */
+enum class SettingsPage(
+    val title: String,
+) {
+    Home("home screen"),
+    AppList("app list"),
+    Style("wallpaper & style"),
+    Gestures("gestures"),
+    Making("assistant & making"),
+    Linux("linux"),
+    About("about"),
+}
+
+/**
+ * The launcher's settings, opened from the gear next to the drawer's search, structured as Android's Settings
+ * app: a top page of categories, each with what's in it, and a page per category ([page]; null is the top).
+ */
 @Composable
 fun SettingsScreen(
     runtime: Runtime,
+    page: SettingsPage?,
+    /** Opens a category's page, or the top page again with null. */
+    onPage: (SettingsPage?) -> Unit,
     onDismiss: () -> Unit,
     onStyle: () -> Unit,
-    onAgents: () -> Unit,
     onPackages: () -> Unit,
     onStore: () -> Unit,
+    /** Asks what to make, then has the agent make the widget or tool. */
+    onNewWidget: () -> Unit,
+    /** Asks what to build, then has the agent build the Linux app. */
+    onNewApp: () -> Unit,
     onLinux: () -> Unit,
     onLicenses: () -> Unit,
-    onGestures: () -> Unit,
+    onHiddenApps: () -> Unit,
+    onAgents: () -> Unit,
+    onPermissions: () -> Unit,
 ) {
     val context = LocalContext.current
     val linux by runtime.bootstrap.state.collectAsState()
     val installed = linux == LinuxState.Installed
-    OverlayPanel("settings", onDismiss, contentWidth = ReadingWidth) {
-        val linuxStatus =
-            when (val l = linux) {
-                LinuxState.Installed -> "installed · remove"
-                is LinuxState.Installing -> "installing" + (l.progress?.let { " ${(it * 100).toInt()}%" } ?: "") + " · ${l.stage.label}"
-                is LinuxState.Failed -> "setup stopped · retry"
-                LinuxState.Removing -> "removing…"
-                else -> "not installed · install Arch Linux for terminal apps and agents"
-            }
-        val rows =
-            listOf(
-                Triple("style", runtime.themes.current?.title ?: "theme, background, home screen", onStyle),
-                Triple("gestures", "swipe up: ${runtime.gestures.swipeUp.label}", onGestures),
-                Triple("linux", linuxStatus, onLinux),
-                if (installed) {
-                    Triple("coding agents", runtime.agents.default?.let { "default: ${it.name}" } ?: "install Claude Code, OpenCode, …", onAgents)
-                } else {
-                    Triple("coding agents", "needs linux", onLinux)
-                },
-                Triple("packages", if (installed) "install Linux apps and tools with pacman and the AUR" else "needs linux", if (installed) onPackages else onLinux),
-                Triple("widget store", "add widgets to the home screen", onStore),
-                Triple("android settings", "the phone's system settings") {
-                    context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                },
-                Triple("licenses", "open source software in Omalauncher", onLicenses),
-            )
-        if (installed) {
-            LaunchedEffect(Unit) { runtime.updates.check() }
-            UpdatesRow(runtime)
-            SetupUpdates(runtime)
+    val linuxStatus =
+        when (val l = linux) {
+            LinuxState.Installed -> "installed · remove"
+            is LinuxState.Installing -> "installing" + (l.progress?.let { " ${(it * 100).toInt()}%" } ?: "") + " · ${l.stage.label}"
+            is LinuxState.Failed -> "setup stopped · retry"
+            LinuxState.Removing -> "removing…"
+            else -> "not installed · install Arch Linux for terminal apps and agents"
         }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(rows, key = { it.first }) { (title, subtitle, onClick) ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(LauncherStyle.shape(12.dp))
-                        .background(Palette.surface)
-                        .clickable(onClick = onClick)
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        BasicText(title, style = Mono.copy(fontSize = TextSize.Item))
-                        BasicText(subtitle, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
+    val store = runtime.themes
+    val apps = runtime.androidApps
+    val theme = if (store.usesDevice) "device default" else store.current?.title ?: "theme"
+    if (installed) LaunchedEffect(Unit) { runtime.updates.check() }
+    // Kept while a category is open, so Back lands where the user was.
+    val topScroll = rememberScrollState()
+    // Kept too: Back from a result's page comes back to the results, as Pixel's settings search does.
+    var search by remember { mutableStateOf("") }
+
+    fun open(entry: SettingEntry) = entry.page?.let(onPage) ?: onPermissions()
+
+    if (page == null) {
+        OverlayPanel("settings", onDismiss, contentWidth = ReadingWidth) {
+            Column(Modifier.verticalScroll(topScroll).padding(bottom = 24.dp)) {
+                val results = remember(search) { searchSettingEntries(search) }
+                SearchField(search, { search = it }, onGo = { results.firstOrNull()?.let(::open) }, "Search settings", Modifier.padding(top = 4.dp, bottom = 8.dp))
+                if (search.isNotBlank()) {
+                    // Every matching row across the pages; a tap opens its page.
+                    if (results.isEmpty()) {
+                        BasicText("No settings match", Modifier.fillMaxWidth().padding(vertical = 32.dp), style = Mono.copy(color = Palette.muted, textAlign = TextAlign.Center))
+                    } else {
+                        Spacer(Modifier.height(4.dp))
+                        GroupCard(*results.map { entry -> @Composable { NavRow(pageIcon(entry.page), entry.title, entry.page?.title ?: "permissions") { open(entry) } } }.toTypedArray())
                     }
-                    Symbol(Glyph.ChevronRight, Palette.accent, fontSize = TextSize.Title)
+                } else {
+                    TopPageRows(runtime, installed, linuxStatus, theme, onPage, onPermissions)
+                }
+            }
+        }
+        return
+    }
+
+    OverlayPanel(page.title, onDismiss = { onPage(null) }, contentWidth = ReadingWidth) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+            when (page) {
+                SettingsPage.Home -> {
+                    // The home styles setup offered, one tap apart.
+                    GroupTitle("home style")
+                    HomeStyleGrid(store, store.wallpaper, height = 240.dp)
+                    Group(
+                        "layout",
+                        { NavRow(Icons.Toolbox, "widgets", "add one: built in, yours, from the store, or Android's", onStore) },
+                        { ChoiceRow(Icons.Copy, "pages", listOf("automatic", "1", "2", "3", "4", "5"), LauncherStyle.pageCount.coerceIn(0, 5)) { store.setPageCount(it) } },
+                        { SwitchRow(Icons.Info, "status bar", LauncherStyle.statusBar, store::setStatusBar) },
+                    )
+                    // What the card above search swipes through, and in what order.
+                    val order = LauncherStyle.glanceOrder
+                    Group(
+                        "glance card",
+                        { SwitchRow(Icons.Calendar, "glance card above search", LauncherStyle.glanceCard, store::setGlanceCard) },
+                        *if (!LauncherStyle.glanceCard) {
+                            emptyArray()
+                        } else {
+                            order.mapIndexed { i, page ->
+                                @Composable {
+                                    PickRow(
+                                        page.icon,
+                                        page.label,
+                                        on = page !in LauncherStyle.glanceHidden,
+                                        onToggle = { on -> store.setGlancePages(order, if (on) LauncherStyle.glanceHidden - page else LauncherStyle.glanceHidden + page) },
+                                        onMove = if (i > 0) ({ store.setGlancePages(order.toMutableList().apply { add(i - 1, removeAt(i)) }, LauncherStyle.glanceHidden) }) else null,
+                                    )
+                                }
+                            }.toTypedArray()
+                        },
+                    )
+                }
+                SettingsPage.AppList -> {
+                    Group(
+                        "look",
+                        { ChoiceRow(Icons.TextFile, "style", listOf("text", "icons"), if (LauncherStyle.textAppList) 0 else 1) { store.setTextAppList(it == 0) } },
+                    )
+                    Group(
+                        "finding apps",
+                        { SwitchRow(Icons.Forward, "open single match", LauncherStyle.openSingleMatch, store::setOpenSingleMatch) },
+                        {
+                            NavRow(Icons.Hidden, "hidden apps", (apps.hidden.size + runtime.hiddenApps.all.size).let { if (it == 0) "none · long-press an app to hide it" else "$it hidden from the app list" }, onHiddenApps)
+                        },
+                    )
+                    // Which widgets sit in the row atop the list, and in what order, as the glance card's pages.
+                    val row = toolRow(runtime).map { (it as AppHit.Builtin).file }
+                    // Every widget that opens as an app, the tools first.
+                    val tools = widgetApps(runtime).map { it as AppHit.Builtin }
+                    // The row's in its order, then the rest.
+                    val listed = row.mapNotNull { name -> tools.firstOrNull { it.file == name } } + tools.filter { it.file !in row }
+                    Group(
+                        "top row",
+                        { SwitchRow(Icons.Tool, "mini apps above the list", row.isNotEmpty()) { on -> store.setToolRow(if (on) null else emptyList()) } },
+                        // How full it is, so a dimmed one isn't a puzzle.
+                        *if (row.isEmpty()) emptyArray() else arrayOf<@Composable () -> Unit>({ BasicText(if (row.size < TOOL_ROW_MAX) "${row.size} of $TOOL_ROW_MAX picked" else "$TOOL_ROW_MAX of $TOOL_ROW_MAX picked: switch one off to pick another", Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 12.dp), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small)) }),
+                        *if (row.isEmpty()) {
+                            emptyArray()
+                        } else {
+                            listed.map { tool ->
+                                val name = tool.file
+                                val i = row.indexOf(name)
+                                val pick: @Composable () -> Unit = {
+                                    PickRow(
+                                        tool.glyph,
+                                        tool.label,
+                                        on = i >= 0,
+                                        // Four at most: with the row full, the others wait until one is switched off.
+                                        enabled = i >= 0 || row.size < TOOL_ROW_MAX,
+                                        onToggle = { on -> if (!on) store.setToolRow(row - name) else if (row.size < TOOL_ROW_MAX) store.setToolRow(row + name) },
+                                        onMove = if (i > 0) ({ store.setToolRow(row.toMutableList().apply { add(i - 1, removeAt(i)) }) }) else null,
+                                    )
+                                }
+                                pick
+                            }.toTypedArray()
+                        },
+                    )
+                }
+                SettingsPage.Style -> {
+                    val packs = remember { listOf<Pair<String?, String>>(null to "none") + IconPack.installed(context) }
+                    Group("theme", { NavRow(Icons.Appearance, "wallpaper and themes", "$theme · launcher, widgets, Linux and Android", onStyle) })
+                    Group(
+                        "icons",
+                        { ChoiceRow(Icons.Apps, "icon pack", packs.map { it.second }, packs.indexOfFirst { it.first == apps.iconPack }.coerceAtLeast(0)) { apps.useIconPack(packs[it].first) } },
+                        { SwitchRow(Icons.Image, "monochrome icons", LauncherStyle.monochromeIcons, store::setMonochromeIcons) },
+                    )
+                    Group(
+                        "effects",
+                        { ChoiceRow(Icons.Appearance, "dim wallpaper", DIM_LEVELS.map { if (it == 0) "off" else "$it%" }, DIM_LEVELS.indexOf(LauncherStyle.wallpaperDim).coerceAtLeast(0)) { store.setWallpaperDim(DIM_LEVELS[it]) } },
+                        { ChoiceRow(Icons.Image, "transparency", Transparency.entries.map { it.label }, LauncherStyle.drawerTransparency.ordinal) { store.setDrawerTransparency(Transparency.entries[it]) } },
+                        { ChoiceRow(Icons.Appearance, "blur", Blur.entries.map { it.label }, LauncherStyle.drawerBlur.ordinal) { store.setDrawerBlur(Blur.entries[it]) } },
+                    )
+                }
+                SettingsPage.Gestures -> {
+                    Group(
+                        "on empty space",
+                        { ChoiceRow(Icons.Search, "swipe up", SWIPE_UP.map { it.label }, SWIPE_UP.indexOf(LauncherStyle.swipeUp).coerceAtLeast(0)) { store.setSwipeUp(SWIPE_UP[it]) } },
+                        { ChoiceRow(Icons.Chevron, "swipe down", GESTURES.map { it.label }, GESTURES.indexOf(LauncherStyle.swipeDown)) { store.setSwipeDown(GESTURES[it]) } },
+                        { ChoiceRow(Icons.Check, "double tap", GESTURES.map { it.label }, GESTURES.indexOf(LauncherStyle.doubleTap)) { store.setDoubleTap(GESTURES[it]) } },
+                        { ChoiceRow(Icons.Gear, "long press", LONG_PRESS.map { it.label }, LONG_PRESS.indexOf(LauncherStyle.longPress).coerceAtLeast(0)) { store.setLongPress(LONG_PRESS[it]) } },
+                    )
+                    BasicText(
+                        "Swipe up to the app list opens it with the keyboard down to browse; to search, with it up, ready to type. Locking the screen needs Omalauncher turned on in Android's accessibility settings.",
+                        Modifier.padding(start = 4.dp, top = 8.dp, end = 4.dp),
+                        style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
+                    )
+                }
+                SettingsPage.Making -> {
+                    Group(
+                        "make",
+                        { NavRow(Icons.Agent, "make a widget", "describe it, or type /widget and what it does in search", onNewWidget) },
+                        { NavRow(Icons.Terminal, "make an app", "describe it, or type /app and what it does in search", onNewApp) },
+                    )
+                    Group(
+                        "stores",
+                        { NavRow(Icons.Toolbox, "widgets", "add one: built in, yours, from the store, or Android's", onStore) },
+                        { NavRow(Icons.Folder, "Linux apps", if (installed) "install apps and tools from Arch Linux and the AUR" else "needs Linux: set it up first", if (installed) onPackages else onLinux) },
+                    )
+                    // Letting agents use the phone is in Permissions, with the rest of what Android has to allow.
+                    Group("assistants", { NavRow(Icons.Search, "assistants and search", "install assistants, and pick what the search bar asks", onAgents) })
+                }
+                SettingsPage.Linux -> {
+                    if (installed) {
+                        GroupTitle("updates")
+                        UpdatesRow(runtime)
+                        SetupUpdates(runtime)
+                    }
+                    Group("system", { NavRow(Icons.Terminal, "linux", linuxStatus, onLinux) })
+                }
+                SettingsPage.About -> {
+                    // The page is About already: no section label over its one card.
+                    Spacer(Modifier.height(8.dp))
+                    GroupCard(
+                        { NavRow(Icons.TextFile, "licenses", "open source software in Omalauncher", onLicenses) },
+                        {
+                            Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 16.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                RowIcon(Icons.Info)
+                                BasicText("Version", Modifier.weight(1f), style = Mono.copy(fontSize = TextSize.Item))
+                                BasicText(BuildConfig.VERSION_NAME, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Item))
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** A top-level settings row, as Android's Settings app has them: an icon in a tonal circle, the name, and what's inside. */
+@Composable
+private fun CategoryRow(
+    icon: ImageVector,
+    title: String,
+    summary: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 72.dp).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RowIcon(icon, Palette.tonal)
+        Column(Modifier.weight(1f)) {
+            BasicText(sentenceCase(title), style = Mono.copy(fontSize = TextSize.Large))
+            BasicText(sentenceCase(summary), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** Settings' top page without a search: the suggestion cards while there's something to do, then the categories. */
+@Composable
+private fun TopPageRows(
+    runtime: Runtime,
+    installed: Boolean,
+    linuxStatus: String,
+    theme: String,
+    onPage: (SettingsPage?) -> Unit,
+    onPermissions: () -> Unit,
+) {
+    val context = LocalContext.current
+    // A suggestion card at the top, as Android's, only while there's something to do.
+    if (installed) {
+        val updates = runtime.updates
+        if ((updates.pending?.count ?: 0) > 0 || updates.job is JobState.Working) UpdatesRow(runtime)
+        SetupUpdates(runtime)
+    }
+    Spacer(Modifier.height(4.dp))
+    GroupCard(
+        { CategoryRow(Icons.Apps, SettingsPage.Home, "${LauncherStyle.home.label} home, widgets, status bar", onPage) },
+        { CategoryRow(Icons.TextFile, SettingsPage.AppList, "${if (LauncherStyle.textAppList) "text" else "icons"}, widget row, hidden apps", onPage) },
+        { CategoryRow(Icons.Appearance, SettingsPage.Style, "$theme, icon pack, blur", onPage) },
+        { CategoryRow(Icons.Touch, SettingsPage.Gestures, "swipe down, double tap, long press", onPage) },
+    )
+    Spacer(Modifier.height(12.dp))
+    GroupCard(
+        { CategoryRow(Icons.Agent, SettingsPage.Making, listOfNotNull(runtime.agents.default?.name, "make widgets and apps, stores").joinToString(), onPage) },
+        { CategoryRow(Icons.Terminal, SettingsPage.Linux, if (installed) "installed, system updates" else linuxStatus, onPage) },
+    )
+    Spacer(Modifier.height(12.dp))
+    GroupCard(
+        { CategoryRow(Icons.Shield, "permissions", if (BuildConfig.FULL_CONTROL) "microphone, phone control, notifications and more" else "microphone, contacts, notifications and more", onPermissions) },
+        { CategoryRow(Icons.Gear, "android settings", "the phone's system settings") { context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } },
+        { CategoryRow(Icons.Info, SettingsPage.About, "version ${BuildConfig.VERSION_NAME}, licenses", onPage) },
+    )
+}
+
+/** A category's icon, as its row on the top page has it; null is the permissions screen. */
+private fun pageIcon(page: SettingsPage?): ImageVector =
+    when (page) {
+        SettingsPage.Home -> Icons.Apps
+        SettingsPage.AppList -> Icons.TextFile
+        SettingsPage.Style -> Icons.Appearance
+        SettingsPage.Gestures -> Icons.Touch
+        SettingsPage.Making -> Icons.Agent
+        SettingsPage.Linux -> Icons.Terminal
+        SettingsPage.About -> Icons.Info
+        null -> Icons.Shield
+    }
+
+/** A top-level row opening [page]. */
+@Composable
+private fun CategoryRow(
+    icon: ImageVector,
+    page: SettingsPage,
+    summary: String,
+    onPage: (SettingsPage?) -> Unit,
+) = CategoryRow(icon, page.title, summary) { onPage(page) }
+
+/** What a swipe up can open: the app list either way, ready to type or to browse. */
+private val SWIPE_UP = listOf(Gesture.Apps, Gesture.Search)
+
+/** The gestures a swipe down or a double tap can do; the app list has its own swipe (up). */
+private val GESTURES = listOf(Gesture.None, Gesture.Notifications, Gesture.Lock, Gesture.Search, Gesture.Apps)
+
+/** A long press opens these settings unless set otherwise. */
+private val LONG_PRESS = listOf(Gesture.Menu, Gesture.Settings) + GESTURES
+
+/** How many tools the app list's row can hold; five fit a phone's width, as MINIMAA's do. */
+
+/** How much darker the wallpaper can be drawn, in percent. */
+private val DIM_LEVELS = listOf(0, 20, 35, 50)
+
+/** A GNOME preferences group: a bold title over its rows on one card, a hairline between them. */
+@Composable
+internal fun Group(
+    title: String,
+    vararg rows: @Composable () -> Unit,
+) {
+    GroupTitle(title)
+    GroupCard(*rows)
+}
+
+/** Something a list picks and orders (the glance card's pages, the widget row's widgets): on or off, and an arrow moving it a place earlier (the first has none). */
+@Composable
+private fun PickRow(
+    icon: ImageVector,
+    label: String,
+    on: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onMove: (() -> Unit)?,
+    /** False dims it and takes no taps: the list has all it can hold. */
+    enabled: Boolean = true,
+) {
+    Row(
+        Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.4f).clickable(enabled = enabled) { onToggle(!on) }.padding(start = 14.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RowIcon(icon)
+        BasicText(sentenceCase(label), Modifier.weight(1f), style = Mono.copy(fontSize = TextSize.Item, color = if (on) Palette.foreground else Palette.muted))
+        if (onMove != null) IconButton(Icons.Chevron, "move $label up", onClick = onMove) else Spacer(Modifier.size(48.dp))
+        Spacer(Modifier.width(8.dp))
+        Switch(on)
+    }
+}
+
+/** A section's label: accent, sentence case, above its card. */
+@Composable
+internal fun GroupTitle(title: String) =
+    BasicText(
+        sentenceCase(title),
+        Modifier.padding(start = 8.dp, top = 24.dp, bottom = 8.dp),
+        style = Mono.copy(color = Palette.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+    )
+
+/** A group's rows on one rounded card with a hairline edge, a hairline between them. */
+@Composable
+internal fun GroupCard(vararg rows: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(LauncherStyle.shape(28.dp)).background(Palette.surface)) {
+        rows.forEachIndexed { i, row ->
+            if (i > 0) Box(Modifier.padding(start = 64.dp).fillMaxWidth().height(1.dp).background(Palette.border))
+            row()
+        }
+    }
+}
+
+/**
+ * A row of a [GroupCard] that a lazy list draws one item at a time: the [first] rounds the card's top, the [last]
+ * its bottom, and a hairline from [inset] goes above every other one, as between a group card's rows.
+ */
+internal fun Modifier.groupedRow(
+    first: Boolean,
+    last: Boolean,
+    inset: Dp = 64.dp,
+    /** Tonal for a picked row (docs/DESIGN.md). */
+    fill: Color = Palette.surface,
+): Modifier {
+    val top = if (first) 28.dp else 0.dp
+    val bottom = if (last) 28.dp else 0.dp
+    return clip(RoundedCornerShape(topStart = top, topEnd = top, bottomEnd = bottom, bottomStart = bottom))
+        .background(fill)
+        .drawBehind { if (!first) drawLine(Palette.border, Offset(inset.toPx(), 0f), Offset(size.width, 0f), 1.dp.toPx()) }
+}
+
+/** A row's icon, in a soft circle; settings' top page has it in a tonal one. */
+@Composable
+internal fun RowIcon(
+    icon: ImageVector,
+    circle: Color = Palette.foreground.copy(alpha = 0.07f),
+) {
+    Box(Modifier.padding(end = 14.dp).size(36.dp).clip(CircleShape).background(circle), contentAlignment = Alignment.Center) {
+        Image(icon, null, Modifier.size(18.dp), colorFilter = ColorFilter.tint(Palette.foreground))
+    }
+}
+
+/** An on/off row, as libadwaita's switch rows: the switch white on its track when on. */
+@Composable
+internal fun SwitchRow(
+    icon: ImageVector,
+    title: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(start = 14.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RowIcon(icon)
+        BasicText(sentenceCase(title), Modifier.weight(1f), style = Mono.copy(fontSize = TextSize.Item))
+        Switch(checked)
+    }
+}
+
+@Composable
+/** Material's switch: off, an outlined track with a small muted knob; on, the accent track with a large knob. */
+internal fun Switch(checked: Boolean) {
+    val knob by animateDpAsState(if (checked) 24.dp else 16.dp, label = "switch")
+    val x by animateDpAsState(if (checked) 24.dp else 6.dp, label = "switch")
+    Box(
+        Modifier
+            .size(width = 52.dp, height = 32.dp)
+            .clip(CircleShape)
+            .background(if (checked) Palette.accent else Palette.surface)
+            .border(2.dp, if (checked) Palette.accent else Palette.muted, CircleShape),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(Modifier.offset(x = x - (knob - 16.dp) / 2).size(knob).clip(CircleShape).background(if (checked) Palette.onAccent else Palette.muted))
+    }
+}
+
+/** A row that opens a page, as libadwaita's action rows with a chevron. */
+@Composable
+internal fun NavRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RowIcon(icon)
+        Column(Modifier.weight(1f)) {
+            BasicText(sentenceCase(title), style = Mono.copy(fontSize = TextSize.Item))
+            BasicText(sentenceCase(subtitle), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
+        }
+        Image(Icons.Forward, null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(Palette.muted))
+    }
+}
+
+/** A row picking one of [options], as libadwaita's combo rows: the choice at its end, the others in a popover. */
+@Composable
+private fun ChoiceRow(
+    icon: ImageVector,
+    title: String,
+    options: List<String>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().clickable { open = true }.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RowIcon(icon)
+        BasicText(sentenceCase(title), Modifier.weight(1f), style = Mono.copy(fontSize = TextSize.Item))
+        BasicText(sentenceCase(options.getOrElse(selected) { "" }), Modifier.padding(end = 6.dp), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Item))
+        Image(Icons.Forward, null, Modifier.size(18.dp), colorFilter = ColorFilter.tint(Palette.muted))
+        // The choices in a sheet from the bottom, as the widget sheets: a radio dot each, the current one filled.
+        if (open) {
+            TileSheet(sentenceCase(title), null, onDismiss = { open = false }) {
+                options.forEachIndexed { i, option ->
+                    SheetOption(option, i == selected) {
+                        onSelect(i)
+                        open = false
+                    }
                 }
             }
         }
@@ -107,17 +566,17 @@ private fun SetupUpdates(runtime: Runtime) {
         Modifier
             .fillMaxWidth()
             .padding(bottom = 8.dp)
-            .clip(LauncherStyle.shape(12.dp))
+            .clip(LauncherStyle.shape(28.dp))
             .background(Palette.surface)
-            .padding(14.dp),
+            .padding(horizontal = 20.dp, vertical = 16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             BasicText(
-                if (working != null) "updating the system: ${working.action.lowercase()}…" else "a system update didn't finish",
+                if (working != null) "Updating the system: ${working.action.lowercase()}…" else "A system update didn't finish",
                 Modifier.weight(1f),
-                style = Mono.copy(color = if (failed != null) Palette.red else Palette.accent),
+                style = Mono.copy(color = if (failed != null) Palette.red else Palette.muted),
             )
-            if (failed != null) BracketAction("retry", Palette.accent, runtime::retryUpdates)
+            if (failed != null) ActionButton("retry", Palette.accent, runtime::retryUpdates)
         }
         JobLog(state)
     }
@@ -147,25 +606,25 @@ private fun UpdatesRow(runtime: Runtime) {
         Modifier
             .fillMaxWidth()
             .padding(bottom = 8.dp)
-            .clip(LauncherStyle.shape(12.dp))
+            .clip(LauncherStyle.shape(28.dp))
             .background(Palette.surface)
-            .padding(14.dp),
+            .padding(horizontal = 20.dp, vertical = 16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                BasicText("system updates", style = Mono.copy(fontSize = TextSize.Item))
+                BasicText("System updates", style = Mono.copy(fontSize = TextSize.Item))
                 BasicText(
-                    status,
-                    style = Mono.copy(color = if ((pending?.count ?: 0) > 0 && !working) Palette.accent else Palette.muted, fontSize = TextSize.Small),
+                    sentenceCase(status),
+                    style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
                     maxLines = 3,
                 )
             }
             when {
                 working || updates.checking -> {}
-                (pending?.count ?: 0) > 0 -> BracketAction("update all", Palette.accent, runtime::updateSystem)
+                (pending?.count ?: 0) > 0 -> ActionButton("update all", Palette.accent, runtime::updateSystem)
                 else -> {
                     val scope = rememberCoroutineScope()
-                    BracketAction("check", Palette.muted) { scope.launch { updates.check(force = true) } }
+                    ActionButton("check", Palette.muted) { scope.launch { updates.check(force = true) } }
                 }
             }
         }
@@ -182,3 +641,4 @@ private fun ago(millis: Long): String {
         else -> "${minutes / (24 * 60)}d ago"
     }
 }
+

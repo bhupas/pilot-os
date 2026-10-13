@@ -1,0 +1,60 @@
+widget "timer" {
+  meta { owl: 8; icon: "timer"; description: "A countdown that rings when it's done, even with the launcher closed. Presets from 1 minute to an hour."; version: "2.0"; license: "MIT"; category: "time" }
+
+  source now = clock every 1s
+  state endsAt = 0 persist           // an absolute time, so a restart picks up where it was
+  state length = 5 * 60 persist
+  let left = endsAt > now ? endsAt - now : 0
+  let running = left > 0
+  let shown = running ? left : length
+  let clock = "${pad(floor(shown / 60), 2, "0")}:${pad(shown % 60, 2, "0")}"
+
+  at endsAt {
+    notify("timer", "${length / 60} min is up")
+    endsAt = 0
+  }
+
+  // The tile: the time left, and start or stop.
+  Column {
+    gap: 8
+    align: center
+    fill: true
+    Box {
+      weight: 1
+      fill: width
+      align: center
+      Ring { visible: (rows ?? 3) >= 3; fill: true; thickness: 6; value: running ? left / length : 1; color: running ? accent : muted; animate value: tween(900ms, "linear") }
+      Text { text: clock; style: title; align: center; fill: width }
+    }
+    Text { text: running ? "stop" : "start"; bold: true; align: center; fill: width; background: running ? surface : accent; color: running ? foreground : background; radius: 14; padding: [0, 6]; onTap: endsAt = running ? 0 : now + length }
+  }
+
+  // The whole tool.
+  screen {
+    title: "timer"
+    Column {
+      gap: 20
+      fill: true
+      padding: [0, 4, 0, 24]
+      Box {
+        weight: 1
+        fill: width
+        align: center
+        Ring { size: min((screenWidth ?? 360) - 64, 300); thickness: 10; value: running ? left / length : 1; color: running ? accent : border; animate value: tween(900ms, "linear") }
+        Text { text: clock; fontSize: 60; bold: true; align: center; fill: width }
+      }
+      Text { text: "Presets"; fontSize: 14; bold: true; color: accent; padding: [4, 0, 0, 0] }
+      Row {
+        gap: 6
+        for m in [1, 5, 10, 25, 60] {
+          Text { text: "${m}m"; fontSize: 16; weight: 1; align: center; color: foreground; background: m * 60 == length ? mix(surface, accent, 0.22) : surface; radius: 24; padding: [0, 14]; onTap: { length = m * 60; endsAt = 0 } }
+        }
+      }
+      Row {
+        gap: 12
+        Text { text: running ? "Stop" : "Start"; fontSize: 16; bold: true; align: center; weight: 2; background: accent; color: background; radius: 24; padding: [0, 14]; onTap: endsAt = running ? 0 : now + length }
+        Text { text: "+1 min"; fontSize: 16; align: center; weight: 1; background: surface; color: foreground; radius: 24; padding: [0, 14]; onTap: endsAt = running ? endsAt + 60 : endsAt }
+      }
+    }
+  }
+}

@@ -23,6 +23,8 @@ class Managed(
     val file: File,
     val policy: Policy,
     val executable: Boolean = false,
+    /** A [Policy.Seeded] copy of this other managed file: ours too while it's what we last wrote there. */
+    val copyOf: File? = null,
     val content: () -> ByteArray,
 ) {
     companion object {
@@ -60,7 +62,12 @@ class ManagedFiles(
                     Policy.Owned -> true
                     // Missing but recorded: the user deleted it. Unrecorded but carrying the marker
                     // launchers before the manifest wrote: ours, unless the user removed the marker.
-                    Policy.Seeded -> if (current == null) before == null else current == before || (before == null && isLegacyOurs(m.file))
+                    Policy.Seeded ->
+                        if (current == null) {
+                            before == null
+                        } else {
+                            current == before || (before == null && (isLegacyOurs(m.file) || m.copyOf?.let { current == recorded[it.relativeTo(base).path] } == true))
+                        }
                 }
             if (!write) {
                 // Edited or deleted defaults keep what we last wrote on record, so they stay the user's, removal included.

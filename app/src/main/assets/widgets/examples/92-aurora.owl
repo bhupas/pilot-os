@@ -1,31 +1,48 @@
 widget "aurora" {
+  meta { owl: 8; description: "Slow aurora waves in your theme's colors behind the word omarchy, drawn by a GPU shader. Tap it to see it full screen." }
   page: 3
   order: 3
   size: 6x3
   minSize: 3x1
   padding: 0
 
+  onTap: screen()
+
   // An AGSL shader (Android 13+). size and time are provided; declare your own
   // uniforms and pass them in `uniforms`. Theme colors follow theme changes.
-  Box {
-    fill: true
-    align: center
-    Shader {
-      fallback: surface
-      uniforms: { a: accent, b: magenta }
-      code: """
-        uniform half4 a;
-        uniform half4 b;
+  component Aurora() {
+    Box {
+      fill: true
+      align: center
+      Shader {
+        fallback: surface
+        uniforms: { a: accent, b: magenta }
+        code: """
+          uniform half4 a;
+          uniform half4 b;
 
-        half4 main(float2 p) {
-          float2 uv = p / size;
-          float w = sin(uv.x * 5.0 + time * 0.6) * 0.5 + 0.5;
-          float v = sin(uv.y * 3.0 - time * 0.4 + w * 2.5) * 0.5 + 0.5;
-          half4 c = mix(a, b, v);
-          return half4(c.rgb * (0.25 + 0.35 * w * v), 1.0);
-        }
-      """
+          half4 main(float2 p) {
+            float2 uv = p / size;
+            float w = sin(uv.x * 5.0 + time * 0.6) * 0.5 + 0.5;
+            float v = sin(uv.y * 3.0 - time * 0.4 + w * 2.5) * 0.5 + 0.5;
+            half4 c = mix(a, b, v);
+            return half4(c.rgb * (0.25 + 0.35 * w * v), 1.0);
+          }
+        """
+      }
+      Text { text: "omarchy"; style: huge; color: foreground; align: center }
     }
-    Text { text: "omarchy"; style: huge; color: foreground; align: center }
+  }
+
+  Aurora { }
+
+  // Nothing more to show than the waves themselves, big.
+  screen {
+    title: "aurora"
+    Column {
+      fill: true
+      padding: [0, 4, 0, 24]
+      Box { weight: 1; fill: width; radius: 28; clip: true; Aurora { } }
+    }
   }
 }

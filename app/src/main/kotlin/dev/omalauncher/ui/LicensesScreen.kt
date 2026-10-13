@@ -2,7 +2,10 @@ package dev.omalauncher.ui
 
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,7 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -23,7 +26,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.omalauncher.BuildConfig
@@ -83,7 +85,23 @@ private val COMPONENTS =
             "Copyright (c) David Heinemeier Hansson",
             "https://github.com/omacom/omarchy",
         ),
+        Component(
+            "Adwaita Fonts",
+            "Adwaita Mono, GNOME's monospace font, for code and terminals",
+            "ofl-1.1",
+            "Copyright (c) 2016, The Inter Project Authors; (c) 2015-2025, Renzhi Li; (c) 2025, Jamie Gravendeel; (c) 2025, Florian Müllner. " +
+                "Licensed under the SIL Open Font License 1.1.",
+            "https://gitlab.gnome.org/GNOME/adwaita-fonts",
+        ),
+        Component(
+            "Google Sans Flex",
+            "Google's interface font, for all text but code and terminals",
+            "ofl-1.1",
+            "Copyright 2015 The Google Sans Flex Authors. Licensed under the SIL Open Font License 1.1.",
+            "https://github.com/googlefonts/googlesans-flex",
+        ),
         Component("Nerd Fonts", "symbol font", "mit", "Copyright (c) 2014 Ryan L McIntyre", "https://www.nerdfonts.com"),
+        Component("shadcn/ui", "the components apps made on the phone start from", "mit", "Copyright (c) 2023 shadcn", "https://ui.shadcn.com"),
         Component(
             "Weather Icons",
             "weather glyphs in the symbol font",
@@ -132,39 +150,53 @@ private val COMPONENTS =
         Component("JSON-java", "reads and writes JSON", "public-domain", "Public Domain.", "https://github.com/stleary/JSON-java"),
     )
 
+/** The licenses' names as people write them, by their file in assets/licenses. */
+private val LICENSE_NAMES =
+    mapOf(
+        "apache-2.0" to "Apache 2.0",
+        "bsd-3-clause" to "BSD 3-Clause",
+        "gpl-2.0" to "GPL 2.0",
+        "lgpl-3.0" to "LGPL 3.0",
+        "mit" to "MIT",
+        "ofl-1.1" to "OFL 1.1",
+        "public-domain" to "Public domain",
+    )
+
 /** Third-party notices, opened from settings. Tapping an entry shows its full license text. */
 @Composable
 fun LicensesScreen(onDismiss: () -> Unit) {
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     OverlayPanel("licenses", onDismiss, contentWidth = ReadingWidth) {
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn {
             item {
                 BasicText(
-                    "Omalauncher ${BuildConfig.VERSION_NAME} · © 2026 Simon Schubert\n\nIt includes the open source software below.",
+                    "Omalauncher ${BuildConfig.VERSION_NAME} · © 2026 Simon Schubert\n\nIt includes the open source software below. Tap one for its license.",
                     style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             }
-            items(COMPONENTS, key = { it.name }) { c ->
+            item { GroupTitle("open source software") }
+            // One grouped list, as settings' lists; an open entry grows in place.
+            itemsIndexed(COMPONENTS, key = { _, c -> c.name }) { i, c ->
                 val expanded = open == c.name
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .clip(LauncherStyle.shape(12.dp))
-                        .background(Palette.surface)
+                        .groupedRow(first = i == 0, last = i == COMPONENTS.lastIndex, inset = 20.dp, fill = if (expanded) Palette.tonal else Palette.surface)
                         .clickable { open = if (expanded) null else c.name }
-                        .padding(14.dp),
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             BasicText(c.name, style = Mono.copy(fontSize = TextSize.Item))
-                            BasicText("${c.license} · ${c.use}", style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
+                            BasicText("${LICENSE_NAMES[c.license] ?: c.license} · ${c.use}", style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
                         }
-                        Symbol(if (expanded) Glyph.ChevronDown else Glyph.ChevronRight, Palette.accent, fontSize = TextSize.Title)
+                        Image(Icons.Chevron, null, Modifier.size(24.dp).rotate(if (expanded) 0f else 180f), colorFilter = ColorFilter.tint(Palette.muted))
                     }
                     if (expanded) Details(c)
                 }
             }
+            item { Spacer(Modifier.height(24.dp)) }
         }
     }
 }
@@ -191,8 +223,8 @@ private fun Details(c: Component) {
     BasicText(c.notice, style = small)
     Spacer(Modifier.height(10.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        BracketAction("website", Palette.accent) { open(c.url) }
-        c.source?.let { BracketAction("source code", Palette.accent) { open(it) } }
+        ActionButton("website", Palette.accent) { open(c.url) }
+        c.source?.let { ActionButton("source code", Palette.accent) { open(it) } }
     }
     text?.let {
         Spacer(Modifier.height(10.dp))

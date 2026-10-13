@@ -1,11 +1,28 @@
 package dev.omalauncher.ui
 
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.SideEffect
+import kotlinx.coroutines.delay
+import androidx.compose.ui.platform.LocalView
+import android.view.View
+import android.provider.Settings
+import android.os.Build
+import android.content.Intent
+import android.app.Activity
+import dev.omalauncher.linux.LinuxState
+import dev.omalauncher.linux.newAppCommand
+import dev.omalauncher.widgets.newWidgetCommand
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import dev.omalauncher.WEBAPP_COMMAND
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -24,6 +41,9 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -32,6 +52,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,14 +60,19 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
+import dev.omalauncher.AndroidApp
 import dev.omalauncher.Runtime
 import dev.omalauncher.theme.Style
 import dev.omalauncher.theme.StyleStore
@@ -63,14 +89,20 @@ fun LauncherRoot(
 ) {
     state.bindScope()
     val ready = runtime.launcherReady
-    // With our live wallpaper active the window is transparent and Android draws the wallpaper behind it.
-    val showOwnBackground = !ready || !runtime.themes.liveWallpaperActive
+    // With our live wallpaper active, or no theme, the window is transparent and Android draws the wallpaper behind it.
+    val showOwnBackground = !ready || !(runtime.themes.liveWallpaperActive || runtime.themes.usesDevice)
     Box(
         Modifier
             .fillMaxSize()
             .then(if (showOwnBackground) Modifier.background(Palette.background) else Modifier),
     ) {
-        if (ready) DesktopScreen(runtime, state) else SetupScreen(runtime)
+        // Glass anywhere on home (cards, the bar, tools' screens) blurs the wallpaper we draw; Android's own
+        // (a live one, the device's) it can't.
+        val wallpaper = runtime.themes.wallpaper.takeIf { !runtime.themes.liveWallpaperActive && !runtime.themes.usesDevice }
+        val backdrop = remember(wallpaper) { wallpaper?.let { Backdrop(it) { state.wallpaperOffset } } }
+        CompositionLocalProvider(LocalBackdrop provides backdrop) {
+            if (ready) DesktopScreen(runtime, state) else SetupScreen(runtime)
+        }
     }
 }
 
@@ -80,6 +112,7 @@ private fun DesktopScreen(
     state: LauncherState,
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     // Something that needs Linux was asked for (a terminal, Super+Enter): offer to install it.
     LaunchedEffect(runtime.linuxWanted) {
         if (runtime.linuxWanted) {
@@ -95,22 +128,56 @@ private fun DesktopScreen(
             state.sharing != null -> state.sharing = null
             state.linuxOpen -> state.linuxOpen = false
             state.licensesOpen -> state.licensesOpen = false
-            state.gesturesOpen -> state.gesturesOpen = false
+            state.hiddenAppsOpen -> state.hiddenAppsOpen = false
+            state.permissionsOpen -> state.permissionsOpen = false
             state.agentsOpen -> state.agentsOpen = false
             state.storeOpen -> state.storeOpen = false
-            state.themeBrowserOpen -> state.themeBrowserOpen = false
             state.styleOpen -> state.styleOpen = false
             state.packagesOpen -> state.packagesOpen = false
+            // Only while settings shows: a page left over from settings closed another way mustn't swallow a Back.
+            state.settingsOpen && state.settingsPage != null -> state.settingsPage = null
             state.settingsOpen -> state.settingsOpen = false
             runtime.widgets.openScreen != null -> runtime.widgets.openScreen = null
-            else -> state.close()
+            state.chatOpen != null -> state.chatOpen = null
+            // Search, as Google's: the keyboard takes the first Back, the next one closes the panel (and clears it, below).
+            else -> {
+                focusManager.clearFocus()
+                state.close()
+            }
+        }
+    }
+
+    fun launch(hit: AppHit) {
+        runtime.usage.record(hit.key)
+        state.query = ""
+        state.closeNow()
+        when (hit) {
+            is AppHit.Linux -> runtime.launch(hit.app)
+            is AppHit.Android -> runtime.androidApps.open(hit.app)
+            is AppHit.Builtin ->
+                when {
+                    hit.id.startsWith(TOOL) -> runtime.widgets.tools.firstOrNull { it.file.name == hit.id.removePrefix(TOOL) }?.let(runtime.widgets::openTool)
+                    hit.id.startsWith(SCREEN) -> runtime.widgets.openScreen = hit.id.removePrefix(SCREEN)
+                    hit.id == "settings" -> state.settingsOpen = true
+                    hit.id == "chat" -> state.chatOpen = runtime.chatSession()
+                    hit.id == "store" -> state.storeOpen = true
+                    // Linux's app store; without Linux, its install sheet.
+                    hit.id == "packages" -> if (runtime.bootstrap.state.value == LinuxState.Installed) state.packagesOpen = true else state.linuxOpen = true
+                    // Agents live in Linux: without it, its install sheet.
+                    else -> state.agentsOpen = true
+                }
         }
     }
 
     if (!runtime.themes.liveWallpaperActive) {
         runtime.themes.wallpaper?.let { bmp ->
-            // Read while drawing, so swiping pages only redraws this.
-            Canvas(Modifier.fillMaxSize()) {
+            // Read while drawing, so swiping pages only redraws this. Blurs as the app grid opens, as GNOME's overview does.
+            Canvas(
+                Modifier.fillMaxSize().graphicsLayer {
+                    val radius = state.drawer.value * LauncherStyle.drawerBlur.radius.toPx()
+                    renderEffect = if (radius > 1f) BlurEffect(radius, radius) else null
+                },
+            ) {
                 val src = wallpaperCrop(bmp.width, bmp.height, size.width.toInt(), size.height.toInt(), state.wallpaperOffset)
                 drawImage(
                     bmp,
@@ -122,32 +189,44 @@ private fun DesktopScreen(
             }
         }
     }
+    // Settings › appearance: the wallpaper, ours or Android's, a little darker under home.
+    if (LauncherStyle.wallpaperDim > 0) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = LauncherStyle.wallpaperDim / 100f)))
     SystemBarFrames()
+    StatusBar(LauncherStyle.statusBar)
     val covered = remember(state) { { state.homeCovered || runtime.widgets.openScreen != null } }
+    // Only the pages home shows widgets.
+    val pages = LauncherStyle.home == HomeLayout.Pages
+    // Widgets on hidden pages pause; with only the bar on home, every one does.
+    LaunchedEffect(pages) { runtime.widgets.pagesShown = pages }
+    LaunchedEffect(pages, LauncherStyle.hero) { runtime.widgets.heroWidget = LauncherStyle.hero.takeIf { !pages && it.endsWith(".owl") } }
     CompositionLocalProvider(LocalHomeCovered provides covered) {
-        Column(Modifier.fillMaxSize().safePadding()) {
-            HomeScreen(runtime, state, Modifier.weight(1f))
+        // Home fades out as the app list comes up, so only the (blurred) wallpaper shows through it, as in GNOME's overview.
+        Column(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - state.drawer.value.coerceIn(0f, 1f) }.safePadding()) {
+            // Linux setup while it runs, or why it stopped: above every home style and page, until it's done.
+            SetupCard(runtime, onOpen = { state.linuxOpen = true }, Modifier.padding(horizontal = 12.dp).padding(top = 8.dp, bottom = 4.dp))
+            // The bar and the glance card are drawn over home's bottom: the pages leave room for them (HomeScreen), and
+            // so do the other styles, so nothing of theirs sits behind the card.
+            val below = with(LocalDensity.current) { if (homeSide() != null) 0.dp else (state.barHeight.takeIf { it > 0 }?.toDp() ?: (PromptBarHeight + 12.dp)) + state.cardHeight.toDp() }
+            when (LauncherStyle.home) {
+                HomeLayout.Pages -> PagesHome(runtime, state, Modifier.weight(1f))
+                HomeLayout.Minimal -> MinimalHome(runtime, state, ::launch, Modifier.weight(1f).padding(bottom = below))
+                HomeLayout.Bar -> BarHome(runtime, state, Modifier.weight(1f).padding(bottom = below))
+            }
         }
     }
-    HomeMenu(runtime, state)
 
     // Only whether it shows is read here; the animation itself runs in the layer, without recomposing.
     val panelShown by remember(state) { derivedStateOf { state.drawer.value > 0.01f } }
-    // Closing it forgets the search, like stock drawers: the next swipe up shows every app, not the old results.
+    // Closed (Back, a tap beside it, a swipe down), search starts over next time, as Google's does.
     LaunchedEffect(panelShown) { if (!panelShown) state.query = "" }
     val search by remember(runtime, state) { derivedStateOf { searchApps(runtime, state.query) } }
     val highlighted = search.highlighted(state.picked)
 
-    fun launch(hit: AppHit) {
-        runtime.usage.record(hit.key)
-        state.query = ""
-        state.closeNow()
-        when (hit) {
-            is AppHit.Linux -> runtime.launch(hit.app)
-            is AppHit.Android -> runtime.androidApps.open(hit.app)
-        }
-    }
-
+    val renaming = remember { mutableStateOf<AndroidApp?>(null) }
+    // Linux apps and widgets the user asked to uninstall or delete, waiting on their yes.
+    val uninstalling = remember { mutableStateOf<dev.omalauncher.linux.LinuxApp?>(null) }
+    val deleting = remember { mutableStateOf<dev.omalauncher.widgets.WidgetSpec?>(null) }
+    val scope = rememberCoroutineScope()
     val handlers =
         remember(runtime, state, context) {
             AppHandlers(
@@ -157,6 +236,7 @@ private fun DesktopScreen(
                     when (hit) {
                         is AppHit.Linux -> runtime.widgets.shortcuts.addLinux(hit.app, state.currentPage)
                         is AppHit.Android -> runtime.widgets.shortcuts.addAndroid(hit.app, state.currentPage)
+                        is AppHit.Builtin -> runtime.widgets.tools.firstOrNull { TOOL + it.file.name == hit.id }?.let { runtime.widgets.pinTool(it, state.currentPage) }
                     }
                     state.close()
                 },
@@ -165,27 +245,84 @@ private fun DesktopScreen(
                     runtime.androidApps.openInfo(app)
                 },
                 uninstall = { app -> runtime.androidApps.uninstall(app) },
+                hide = { app -> runtime.androidApps.hide(app) },
+                rename = { app -> renaming.value = app },
+                shortcuts = { app ->
+                    runtime.androidApps.shortcuts(app).map { shortcut ->
+                        (shortcut.shortLabel ?: shortcut.longLabel ?: shortcut.id).toString() to {
+                            state.query = ""
+                            state.closeNow()
+                            runtime.androidApps.startShortcut(shortcut)
+                        }
+                    }
+                },
+                screenTime = { app ->
+                    state.closeNow()
+                    // Digital Wellbeing's page for the app; phones without it get the app's info instead.
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APP_USAGE_SETTINGS)
+                                .putExtra(Intent.EXTRA_PACKAGE_NAME, app.component.packageName)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }.onFailure { runtime.androidApps.openInfo(app) }
+                },
+                pinned = { hit -> homeShortcut(runtime, hit) != null },
+                unpin = { hit -> homeShortcut(runtime, hit)?.let(runtime.widgets::removeFromHome) },
+                assistant = { if (chatApp(runtime).isNotEmpty()) runtime.chatAgent().name else null },
+                ask = { hit ->
+                    state.query = ""
+                    state.closeNow()
+                    // Only a start: the user says what to do in it, and sends it.
+                    state.chatOpen = runtime.chatSession().also { it.draft = "In ${hit.label}, " }
+                },
+                hideOther = { hit -> runtime.hiddenApps.hide(hit.key, hit.label) },
+                uninstallLinux = { app -> uninstalling.value = app },
+                // A web app goes with its folder; a Linux app with its package.
+                packaged = { app -> app.isWebApp || linuxPackageFiles(runtime, app).any { java.io.File(runtime.proot.rootfs, it.removePrefix("/")).exists() } },
+                widget = { hit ->
+                    val file = hit.id.removePrefix(TOOL).removePrefix(SCREEN)
+                    runtime.widgets.specs.firstOrNull { it.file.name == file }
+                },
+                removeWidget = { spec -> runtime.widgets.removeFromHome(dev.omalauncher.widgets.WidgetItem(spec)) },
+                widgetOnHome = { spec -> runtime.widgets.isOnHome(spec) },
+                uninstallable = { spec -> !runtime.widgets.isShippedTool(spec) },
+                uninstallWidget = { spec -> deleting.value = spec },
             )
         }
+    // Settings › app list: once what's typed matches a single app, it opens, a moment later in case more is typed.
+    LaunchedEffect(search) {
+        val only = search.hits.singleOrNull() ?: return@LaunchedEffect
+        if (!LauncherStyle.openSingleMatch || Calculator.isSum(state.query)) return@LaunchedEffect
+        delay(350)
+        handlers.launch(only)
+    }
 
+    val screenHeight = with(LocalDensity.current) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
     if (panelShown) {
-        // Near-opaque like stock drawers: home widgets bleeding through made icons hard to read.
+        // GNOME's overview: the blurred wallpaper under the apps, as clear and blurred as settings › app list says.
         Box(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer { alpha = state.drawer.value.coerceAtMost(1f) }
-                .background(Palette.background.copy(alpha = 0.97f))
+                .background(Palette.background.copy(alpha = LauncherStyle.drawerTransparency.alpha))
                 .clickable { state.close() }
-                .drawerSwipe(state)
+                .draggable(
+                    orientation = Orientation.Vertical,
+                    state = rememberDraggableState { dy -> state.dragBy(-dy / screenHeight) },
+                    onDragStopped = { velocity -> state.settle(velocity) },
+                )
+                // Sideways between the personal and work tabs, when there's a work profile.
                 .swipeTabs(runtime, state),
         )
     }
     // The bar and the panel above it; the keyboard lifts both. Nothing here takes touches while the panel is closed,
-    // except the bar. A phone's landscape folds them into a rail beside the grid, and unfolds them over it, centered.
-    val side = homeSide()
+    // except the bar. A phone's landscape folds them into a rail beside the grid, and unfolds them over it, centered;
+    // with no grid (only the bar on home) they stay at the bottom.
+    val side = if (pages) homeSide() else null
     if (side != null && !panelShown) {
         if (runtime.terminals.active == null) {
-            SideRail(runtime, state, handlers, side, Modifier.fillMaxSize().safePadding())
+            SideRail(runtime, state, side, Modifier.fillMaxSize().safePadding())
         }
     } else {
         Column(
@@ -204,10 +341,6 @@ private fun DesktopScreen(
                         highlighted = highlighted,
                         handlers = handlers,
                         onAsk = { state.promptRequest = PromptRequest.Send },
-                        onSettings = {
-                            state.closeNow()
-                            state.settingsOpen = true
-                        },
                         modifier =
                             Modifier.graphicsLayer {
                                 val progress = state.drawer.value
@@ -218,12 +351,16 @@ private fun DesktopScreen(
                 }
             }
             // Hidden while a terminal tile types: it would sit on the keyboard, over the tile.
-            if (runtime.terminals.active == null || runtime.terminals.keyboardLeaving) {
-                // Home only: the open app list has everything.
-                // Swiping up from either does what it does on home, as from the dock on stock launchers.
-                if (LauncherStyle.recentApps && !panelShown) RecentStrip(runtime, handlers, Modifier.homeSwipe(runtime, state))
+            if (runtime.terminals.active == null) {
+                // As Searcho's home: a card of glanceable pages right on the bar; the pages keep room for it.
+                val card = LauncherStyle.glanceCard && LauncherStyle.glancePages.isNotEmpty() && !panelShown && side == null
+                if (card) {
+                    SearchCard(runtime, Modifier.onSizeChanged { state.cardHeight = it.height }.padding(horizontal = 12.dp).padding(bottom = 8.dp))
+                } else {
+                    SideEffect { state.cardHeight = 0 }
+                }
                 // Insets itself by the grid gap, so it lines up with the tiles and the gap still takes taps.
-                PromptBar(runtime, state, search = search, highlighted = highlighted, onLaunch = handlers.launch, modifier = Modifier.homeSwipe(runtime, state))
+                PromptBar(runtime, state, search = search, highlighted = highlighted, onLaunch = handlers.launch)
             }
         }
     }
@@ -231,6 +368,84 @@ private fun DesktopScreen(
     // Full-screen panels draw over the bar.
     ThemesOverlay(runtime, state)
     StyleErrors(runtime.style)
+
+    uninstalling.value?.let { app ->
+        ConfirmDialog(
+            "Uninstall ${app.name}?",
+            if (app.isWebApp) "The app and what it saved go for good." else "Its Linux package goes, with what only it needed.",
+            "uninstall",
+            onDismiss = { uninstalling.value = null },
+        ) {
+            uninstalling.value = null
+            scope.launch {
+                if (app.isWebApp) {
+                    withContext(Dispatchers.IO) { uninstallWebApp(runtime, app) }
+                } else {
+                    val owner = linuxPackageFiles(runtime, app).firstNotNullOfOrNull { runtime.pacman.owner(it) }
+                    if (owner != null && runtime.pacman.remove(owner)) {
+                        // The launcher's own entry for it (Lazygit's) would stay behind, running nothing.
+                        java.io.File(runtime.proot.applications, "${app.id}.desktop").delete()
+                    }
+                }
+                runtime.refreshApps()
+            }
+        }
+    }
+    deleting.value?.let { spec ->
+        ConfirmDialog(
+            "Uninstall ${sentenceCase(spec.name)}?",
+            "It leaves home and the app list for good, with what it saved.",
+            "uninstall",
+            onDismiss = { deleting.value = null },
+        ) {
+            deleting.value = null
+            runtime.widgets.uninstall(spec)
+        }
+    }
+    renaming.value?.let { app ->
+        TextDialog(
+            "rename",
+            app.label,
+            "rename",
+            hint = "Leave it empty for ${runtime.androidApps.originalLabel(app)}.",
+            allowBlank = true,
+            onDismiss = { renaming.value = null },
+        ) { name ->
+            renaming.value = null
+            runtime.androidApps.rename(app, name)
+        }
+    }
+}
+
+/**
+ * Deletes a web app: its folder, only if it's one of ~/apps (agents make them there; anything else could be the
+ * user's), and its desktop entry, which takes it out of the list. Blocking.
+ */
+private fun uninstallWebApp(
+    runtime: Runtime,
+    app: dev.omalauncher.linux.LinuxApp,
+) {
+    val dir = app.exec.removePrefix("$WEBAPP_COMMAND ").trim().trim('"', '\'').replaceFirst(Regex("^~"), "/root")
+    val apps = java.io.File(runtime.proot.home, "apps")
+    val folder = runtime.proot.hostFile(dir).canonicalFile
+    if (folder.parentFile == apps.canonicalFile) folder.deleteRecursively()
+    java.io.File(runtime.proot.applications, "${app.id}.desktop").delete()
+}
+
+/** Linux apps that can't be uninstalled from the list: the terminal, home's fetch and Files, which the launcher needs. */
+private val ESSENTIAL_LINUX = setOf("foot", "fastfetch", "omarchy-files")
+
+/**
+ * Guest paths a package would own if [app] comes from one: its own entry, or the program the launcher's entry for it
+ * runs (Lazygit's). None for the launcher's essentials and the assistants, which their own screen installs.
+ */
+private fun linuxPackageFiles(
+    runtime: Runtime,
+    app: dev.omalauncher.linux.LinuxApp,
+): List<String> {
+    val program = app.exec.substringBefore(' ').takeIf { it.isNotEmpty() && '/' !in it && it != "bash" }
+    if (app.id in ESSENTIAL_LINUX || runtime.agents.installed.any { it.bin == program }) return emptyList()
+    return listOfNotNull("/usr/share/applications/${app.id}.desktop", program?.let { "/usr/bin/$it" })
 }
 
 /**
@@ -247,14 +462,15 @@ private fun StyleErrors(style: StyleStore) {
             Modifier
                 .widthIn(max = ReadingWidth)
                 .fillMaxWidth()
-                .frame(2.dp, Palette.red, Palette.background)
+                .clip(LauncherStyle.shape(28.dp))
+                .background(Palette.surface)
                 .clickable { hidden = hidden + shown }
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
         ) {
-            BasicText("style.toml: ${if (shown.size == 1) "1 problem" else "${shown.size} problems"}", style = Mono.copy(color = Palette.red))
+            BasicText("style.toml: ${if (shown.size == 1) "1 problem" else "${shown.size} problems"}", style = Mono.copy(color = Palette.red, fontWeight = FontWeight.SemiBold))
             for (line in shown.take(MAX_ERRORS)) BasicText(line, style = Mono.copy(fontSize = TextSize.Small))
             val more = if (shown.size > MAX_ERRORS) "${shown.size - MAX_ERRORS} more in errors.txt · " else ""
-            BasicText("${more}tap to hide", style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
+            BasicText("${more}Tap to hide", style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
         }
     }
 }
@@ -267,31 +483,108 @@ private fun ThemesOverlay(
     state: LauncherState,
 ) {
     // A widget's screen first: what it opens (themes, agents) draws on top of it.
+    // Tools and widgets' screens are glass over the wallpaper, as home's cards; one may raise the keyboard as it opens.
     runtime.widgets.screenInstance()?.let { (spec, inst) ->
         CompositionLocalProvider(LocalInputFocus provides true) {
             WidgetScreenPanel(spec, inst, onDismiss = { runtime.widgets.openScreen = null })
         }
     }
+    // A terminal tile that was tapped, full screen; Back (home's) puts it back.
+    runtime.terminals.active?.let { term ->
+        val widget = runtime.widgets.specs.firstOrNull { runtime.widgets.instance(it)?.owns(term) == true }
+        FullScreenTerminal(term, widget?.name?.let(::sentenceCase) ?: "Terminal", runtime.keyboard)
+    }
+    // Claude Code's chat, in the launcher's own UI; closing it keeps the session running for next time.
+    state.chatOpen?.let { session ->
+        AgentChatScreen(runtime, session, onDismiss = { state.chatOpen = null })
+    }
+    // A long press on home: what stock launchers offer there, each one tap away.
+    if (state.homeMenuOpen) {
+        TileSheet("Home", null, onDismiss = { state.homeMenuOpen = false }) {
+            SheetRow(Icons.Appearance, "Wallpaper & style") {
+                state.homeMenuOpen = false
+                state.styleOpen = true
+            }
+            SheetRow(Icons.Toolbox, "Widgets") {
+                state.homeMenuOpen = false
+                state.storeOpen = true
+            }
+            SheetRow(Icons.Agent, "Make a widget") {
+                state.homeMenuOpen = false
+                make(runtime, state, Making.Widget, "")
+            }
+            SheetRow(Icons.Apps, "Pages") {
+                state.homeMenuOpen = false
+                state.pagesOpen = true
+            }
+            SheetRow(Icons.Gear, "Settings") {
+                state.homeMenuOpen = false
+                state.settingsOpen = true
+            }
+        }
+    }
+    if (state.pagesOpen) PagesSheet(runtime, state, onDismiss = { state.pagesOpen = false })
     // Settings first so the screens it opens draw on top of it.
     if (state.settingsOpen) {
         SettingsScreen(
             runtime,
+            page = state.settingsPage,
+            onPage = { state.settingsPage = it },
             onDismiss = { state.settingsOpen = false },
             onStyle = { state.styleOpen = true },
-            onAgents = { state.agentsOpen = true },
             onPackages = { state.packagesOpen = true },
             onStore = { state.storeOpen = true },
+            onNewWidget = { state.describing = true },
+            onNewApp = { state.describingApp = true },
             onLinux = { state.linuxOpen = true },
             onLicenses = { state.licensesOpen = true },
-            onGestures = { state.gesturesOpen = true },
+            onHiddenApps = { state.hiddenAppsOpen = true },
+            onAgents = { state.agentsOpen = true },
+            onPermissions = { state.permissionsOpen = true },
         )
     }
+    if (state.hiddenAppsOpen) HiddenAppsScreen(runtime, onDismiss = { state.hiddenAppsOpen = false })
+    if (state.permissionsOpen) PermissionsScreen(onDismiss = { state.permissionsOpen = false })
     if (state.packagesOpen) PackagesScreen(runtime, onDismiss = { state.packagesOpen = false })
-    if (state.styleOpen) StyleScreen(runtime, onDismiss = { state.styleOpen = false }, onBrowse = { state.themeBrowserOpen = true })
-    if (state.themeBrowserOpen) ThemeCatalogScreen(runtime.themes, onDismiss = { state.themeBrowserOpen = false })
-    if (state.storeOpen) StoreScreen(runtime.widgets, runtime.agents.installed, state.currentPage, runtime.themes.picked, onDismiss = { state.storeOpen = false })
+    if (state.styleOpen) StyleScreen(runtime, onDismiss = { state.styleOpen = false })
+    if (state.describingApp) {
+        // As for widgets: what to build first, so the agent can build it without asking.
+        TextDialog(
+            "new app",
+            "",
+            "build it",
+            hint = "What should it do? \"A tip calculator\", \"a markdown notes app\", \"a pomodoro timer\"…",
+            onDismiss = { state.describingApp = false },
+        ) { description ->
+            state.describingApp = false
+            make(runtime, state, Making.App, description)
+        }
+    }
+    if (state.describing) {
+        // What it should do comes first, so the agent can build it without asking.
+        TextDialog(
+            "make a widget",
+            "",
+            "make it",
+            hint = "What should it do? \"A water tracker with a daily goal of 8\", \"a tip calculator\", \"bitcoin price\"…",
+            onDismiss = { state.describing = false },
+        ) { description ->
+            state.describing = false
+            make(runtime, state, null, description)
+        }
+    }
+    if (state.storeOpen) StoreScreen(
+            runtime.widgets,
+            runtime.agents.installed,
+            state.currentPage,
+            runtime.themes.picked,
+            onMake = { state.describing = true },
+            // Home, with the new tile on the page that was showing.
+            onAdded = { state.closeScreens() },
+            onAddClock = { runtime.themes.setHomeClock(true) },
+            onDismiss = { state.storeOpen = false },
+        )
     if (state.licensesOpen) LicensesScreen(onDismiss = { state.licensesOpen = false })
-    if (state.gesturesOpen) GesturesScreen(runtime, onDismiss = { state.gesturesOpen = false })
     if (state.linuxOpen) LinuxScreen(runtime, onDismiss = { state.linuxOpen = false })
     state.shared?.let { link ->
         SharedWidgetScreen(
@@ -339,6 +632,56 @@ private fun ThemesOverlay(
                 runtime.terminal(agent.bin, agent.name, agent)
             },
         )
+    }
+}
+
+/** [hit]'s shortcut on home (maybe in a folder), or null if it isn't there; tools aren't shortcuts. */
+private fun homeShortcut(
+    runtime: Runtime,
+    hit: AppHit,
+): dev.omalauncher.widgets.Shortcut? {
+    val key =
+        when (hit) {
+            is AppHit.Android -> dev.omalauncher.widgets.androidShortcutKey(hit.app)
+            is AppHit.Linux -> dev.omalauncher.widgets.linuxShortcutKey(hit.app)
+            is AppHit.Builtin -> return null
+        }
+    return runtime.widgets.shortcuts.items.firstOrNull { it.key == key }
+}
+
+/**
+ * Has the default agent make [making] (null: a widget or tool, as the dialog asks) that does [description]: in the
+ * chat for Claude Code, in a terminal for the others. With nothing described yet, asks what it should do first;
+ * agents run in Linux, so without it, or without an agent, opens the way to get them.
+ */
+internal fun make(
+    runtime: Runtime,
+    state: LauncherState,
+    making: Making?,
+    description: String,
+) {
+    if (description.isBlank()) {
+        if (making == Making.App) state.describingApp = true else state.describing = true
+        return
+    }
+    val agent = runtime.agents.default
+    when {
+        !runtime.bootstrap.isInstalled -> state.linuxOpen = true
+        agent == null -> state.agentsOpen = true
+        agent.bin in CHAT_AGENTS -> {
+            state.closeScreens()
+            val chat = runtime.chatSession()
+            chat.send(if (making == Making.App) "Make me an app: $description" else "Make me a widget: $description")
+            state.chatOpen = chat
+        }
+        else -> {
+            state.closeScreens()
+            when (making) {
+                Making.App -> runtime.terminal(newAppCommand(agent.bin, description), "New app", agent)
+                Making.Widget -> runtime.terminal(newWidgetCommand(agent.bin, description), "New widget", agent)
+                null -> runtime.terminal(newWidgetCommand(agent.bin, description), "New widget", agent)
+            }
+        }
     }
 }
 
@@ -400,4 +743,25 @@ private fun Band(
             drawRect(border, r.topLeft, r.size)
         },
     )
+}
+
+/** Shows or hides Android's status bar over the launcher; hidden, a swipe down from the top edge shows it for a moment. */
+@Composable
+private fun StatusBar(shown: Boolean) {
+    val view = LocalView.current
+    LaunchedEffect(shown) {
+        val window = (view.context as? Activity)?.window ?: return@LaunchedEffect
+        if (Build.VERSION.SDK_INT >= 30) {
+            val bars = window.insetsController ?: return@LaunchedEffect
+            if (shown) {
+                bars.show(android.view.WindowInsets.Type.statusBars())
+            } else {
+                bars.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                bars.hide(android.view.WindowInsets.Type.statusBars())
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            view.systemUiVisibility = if (shown) 0 else View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        }
+    }
 }

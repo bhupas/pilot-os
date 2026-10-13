@@ -2,4 +2,7 @@
 <resources>
     <string name="wallpaper_label">Omarchy</string>
     <string name="wallpaper_description">The current Omarchy theme background. System colors follow the theme.</string>
+    <string name="gestures_label">Omalauncher</string>
+    <string name="share_label">Ask agent</string>
+    <string name="gestures_description">Lets a double tap or a swipe down on the home screen lock the phone or pull down the notifications. It reads nothing on the screen and sends nothing anywhere.</string>
 </resources>

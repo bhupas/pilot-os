@@ -112,7 +112,9 @@ class WidgetLayout(
     /**
      * Gives widgets that have no cell yet one at their declared size, in the
      * first free spot. Saved cells are never rewritten here: a temporarily
-     * small page (keyboard, rotation) must not destroy the user's layout.
+     * small page (keyboard, rotation) must not destroy the user's layout. The
+     * one exception is a cell lying on an earlier tile's, which a tile brings
+     * from another page (an update moved it): it gets a free spot instead.
      *
      * Returns the items that don't fit at their size; they get no cell, so
      * the caller can move them to a page with room instead of squeezing them
@@ -127,14 +129,24 @@ class WidgetLayout(
         grid = cols to rows
         var changed = false
         val homeless = ArrayList<HomeItem>()
+        val taken = ArrayList<Cell>()
         for (item in items) {
-            if (cells[item.key] != null) continue
+            val saved = cells[item.key]?.let { if (item.resizable) it else it.copy(w = 1, h = 1) }
+            if (saved != null) {
+                if (taken.none { it.overlaps(saved) }) {
+                    taken += saved
+                    continue
+                }
+                cells.remove(item.key)
+            }
             val spot = freeSpot(item, items, cols, rows)
             if (spot == null) {
                 homeless += item
+                changed = changed || saved != null
                 continue
             }
             cells[item.key] = spot
+            taken += spot
             changed = true
         }
         if (changed) save()
