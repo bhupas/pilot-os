@@ -134,7 +134,7 @@ fun StyleScreen(
             val builtIn = theme.dirs.size > 1
             ConfirmDialog(
                 "Remove ${theme.title}?",
-                if (builtIn) "Your changes to it go; Omarchy's version stays." else "It's deleted from the phone and from Linux.",
+                if (builtIn) "Your changes to it go; the original stays." else "It's deleted from the phone and from Linux.",
                 "remove",
                 onDismiss = { removing = null },
             ) {
@@ -174,7 +174,7 @@ private fun ThemeSection(
         if (store.usesDevice) {
             "The launcher and its widgets follow your phone's colors and wallpaper. Linux keeps the last theme you picked."
         } else {
-            "Sets the launcher, its widgets and Linux (terminals, apps, Omarchy's configs) at once. Android's own wallpaper and system colors follow with the button under Background."
+            "Sets the launcher, its widgets and Linux (terminals, apps and their configs) at once. Android's own wallpaper and system colors follow with the button under Background."
         },
         Modifier.padding(top = 10.dp, start = 4.dp, end = 4.dp),
         style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
@@ -337,7 +337,7 @@ private val PREVIEW =
 @Composable
 private fun SectionLabel(text: String) = GroupTitle(text)
 
-/** A choice of views as tabs (docs/DESIGN.md): [options] side by side on a rounded track, the picked one tonal. */
+/** A choice of views as tabs (docs/DESIGN_SYSTEM.md): [options] side by side on a rounded track, the picked one tonal. */
 @Composable
 internal fun ToggleGroup(
     options: List<String>,

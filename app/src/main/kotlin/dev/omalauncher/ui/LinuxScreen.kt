@@ -143,7 +143,7 @@ private fun Installed(runtime: Runtime) {
         Column(Modifier.weight(1f).padding(start = 16.dp)) {
             BasicText("Linux is ready", style = Mono.copy(fontSize = 22.sp, fontWeight = FontWeight.SemiBold))
             BasicText(
-                "Arch Linux · " + (used?.let { "${formatSize(it)} on this phone" } ?: "measuring…"),
+                "Pilot OS Linux · " + (used?.let { "${formatSize(it)} on this phone" } ?: "measuring…"),
                 style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
             )
         }

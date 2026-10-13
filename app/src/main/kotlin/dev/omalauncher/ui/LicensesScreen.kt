@@ -58,7 +58,7 @@ private val COMPONENTS =
             "PRoot",
             "runs the optional Linux system",
             "gpl-2.0",
-            "Copyright (C) 2015 STMicroelectronics. Built from Termux's 5.1.107.96 with omalauncher's patches; the binary's libtalloc.so.2 dependency is renamed to libtalloc.so.",
+            "Copyright (C) 2015 STMicroelectronics. Built from Termux's 5.1.107.96 with Omalauncher's patches; the binary's libtalloc.so.2 dependency is renamed to libtalloc.so.",
             "https://proot-me.github.io",
             source = "https://github.com/SimonSchubert/omalauncher/tree/main/patches/proot",
         ),
@@ -170,7 +170,7 @@ fun LicensesScreen(onDismiss: () -> Unit) {
         LazyColumn {
             item {
                 BasicText(
-                    "Omalauncher ${BuildConfig.VERSION_NAME} · © 2026 Simon Schubert\n\nIt includes the open source software below. Tap one for its license.",
+                    "Pilot OS ${BuildConfig.VERSION_NAME}, based on Omalauncher, © 2026 Simon Schubert and contributors (MIT)\n\nIt includes the open source software below. Tap one for its license.",
                     style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                 )

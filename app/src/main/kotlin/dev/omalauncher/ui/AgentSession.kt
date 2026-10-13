@@ -303,7 +303,7 @@ class AgentSession(
         if (awake?.isHeld == true) return
         awake =
             runtime.context.getSystemService(android.os.PowerManager::class.java)
-                .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "omalauncher:agent-turn")
+                .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "pilot-os:agent-turn")
                 .apply { acquire(10 * 60 * 1000L) }
     }
 

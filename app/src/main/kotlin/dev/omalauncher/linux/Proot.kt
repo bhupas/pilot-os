@@ -23,7 +23,7 @@ class Proot(
     /** The guest user's home, /root, and the launcher's places in it. */
     val home = File(rootfs, "root")
     val applications = File(home, ".local/share/applications")
-    val launcherConfig = File(home, ".config/omalauncher")
+    val launcherConfig = File(home, ".config/pilot-os")
 
     /**
      * A listable stand-in for /sys: apps may only read /sys/devices/system/cpu,
@@ -44,8 +44,8 @@ class Proot(
     private val dataBinds =
         listOf(
             "$GUEST_HOME/.local/share/omarchy" to LauncherData.omarchyDir(context),
-            "$GUEST_HOME/.config/omalauncher/widgets" to LauncherData.widgetsDir(context),
-            "$GUEST_HOME/.config/omalauncher/style" to LauncherData.styleDir(context),
+            "$GUEST_HOME/.config/pilot-os/widgets" to LauncherData.widgetsDir(context),
+            "$GUEST_HOME/.config/pilot-os/style" to LauncherData.styleDir(context),
             "$GUEST_HOME/.config/omarchy/themes" to LauncherData.userThemesDir(context),
             "$GUEST_HOME/.config/omarchy/backgrounds" to LauncherData.userBackgroundsDir(context),
         )

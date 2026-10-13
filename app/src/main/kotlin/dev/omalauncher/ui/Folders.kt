@@ -185,7 +185,7 @@ internal fun FolderPanel(
             Modifier
                 .offset { IntOffset(p.left, p.top) }
                 .size(with(density) { p.width.toDp() }, with(density) { p.height.toDp() })
-                // A borderless card, as a sheet is (docs/DESIGN.md).
+                // A borderless card, as a sheet is (docs/DESIGN_SYSTEM.md).
                 .clip(LauncherStyle.shape(28.dp))
                 .background(Palette.popover),
         )

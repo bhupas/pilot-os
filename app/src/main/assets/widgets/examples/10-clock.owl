@@ -1,5 +1,5 @@
 widget "clock" {
-  meta { owl: 8; description: "The time and date in big type, with the Omarchy theme's name. Tap it for the seconds, the week, UTC and the style screen." }
+  meta { owl: 8; description: "The time and date in big type, with the theme's name. Tap it for the seconds, the week, UTC and the style screen." }
   page: 1
   order: 1
   size: 6x3
@@ -40,7 +40,7 @@ widget "clock" {
     // Two rows only fit the time and date.
     if (rows ?? 3) >= 3 && theme != null {
       Spacer { size: 8 }
-      Text { text: "omarchy · ${theme}"; style: muted }
+      Text { text: "pilot os · ${theme}"; style: muted }
     }
   }
 
@@ -75,7 +75,7 @@ widget "clock" {
         background: surface
         radius: 28
         clip: true
-        Item { label: "Omarchy theme"; value: theme ?? "Comes with Linux" }
+        Item { label: "Theme"; value: theme ?? "Comes with Linux" }
       }
       Text { text: "Change the style"; fontSize: 16; bold: true; align: center; fill: width; background: accent; color: background; radius: 24; padding: [24, 14]; onTap: launcher("style") }
     }

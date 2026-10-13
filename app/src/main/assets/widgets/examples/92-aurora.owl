@@ -1,5 +1,5 @@
 widget "aurora" {
-  meta { owl: 8; description: "Slow aurora waves in your theme's colors behind the word omarchy, drawn by a GPU shader. Tap it to see it full screen." }
+  meta { owl: 8; description: "Slow aurora waves in your theme's colors behind the words pilot os, drawn by a GPU shader. Tap it to see it full screen." }
   page: 3
   order: 3
   size: 6x3
@@ -30,7 +30,7 @@ widget "aurora" {
           }
         """
       }
-      Text { text: "omarchy"; style: huge; color: foreground; align: center }
+      Text { text: "pilot os"; style: huge; color: foreground; align: center }
     }
   }
 

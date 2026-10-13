@@ -235,7 +235,7 @@ internal fun TerminalKeyboard(runtime: Runtime) {
 }
 
 /** What home's terminals run: fastfetch, so it's plain this is Linux, then a shell. */
-internal const val HOME_TERMINAL = "fastfetch -c /usr/local/share/omalauncher/fastfetch.jsonc; exec bash"
+internal const val HOME_TERMINAL = "fastfetch -c /usr/local/share/pilot-os/fastfetch.jsonc; exec bash"
 
 /**
  * The live terminal on the minimal and search homes, as the pages home has its terminal tile: fastfetch, then a shell,

@@ -39,7 +39,7 @@ fun hexColor(hex: String?): Color? {
 }
 
 /**
- * Google's interface font, Google Sans Flex (SIL OFL 1.1), as Google's own apps use it (docs/DESIGN.md). One variable
+ * Google's interface font, Google Sans Flex (SIL OFL 1.1), as Google's own apps use it (docs/DESIGN_SYSTEM.md). One variable
  * font file; each weight is an instance of it.
  */
 @OptIn(ExperimentalTextApi::class)
@@ -145,7 +145,7 @@ object Palette {
     val onAccent get() = current.onAccent
     val primary get() = current.primary
 
-    /** The accent tinted into the surface: selected or highlighted things and secondary buttons (docs/DESIGN.md). */
+    /** The accent tinted into the surface: selected or highlighted things and secondary buttons (docs/DESIGN_SYSTEM.md). */
     val tonal get() = androidx.compose.ui.graphics.lerp(current.surface, current.accent, 0.22f)
     val border get() = current.border
     val red get() = current.red
@@ -186,7 +186,7 @@ object LauncherStyle {
 
     /**
      * What widgets multiply their corner radius by (owl's `corners`): 1, as the launcher's frames are always
-     * round (docs/DESIGN.md).
+     * round (docs/DESIGN_SYSTEM.md).
      */
     const val cornerScale = 1f
 
@@ -487,7 +487,7 @@ object TextSize {
 }
 
 
-/** Sentence case, for every title, button and label (docs/DESIGN.md): only the first letter, if it's lower case. */
+/** Sentence case, for every title, button and label (docs/DESIGN_SYSTEM.md): only the first letter, if it's lower case. */
 fun sentenceCase(text: String): String = if (text.firstOrNull()?.isLowerCase() == true) text.replaceFirstChar { it.uppercase() } else text
 
 /**

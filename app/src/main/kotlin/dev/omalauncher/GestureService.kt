@@ -51,7 +51,7 @@ class GestureService : AccessibilityService() {
         }
 
         private fun askToEnable(context: Context) {
-            Toast.makeText(context, "Turn on Omalauncher to lock the screen with a gesture", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "Turn on Pilot OS to lock the screen with a gesture", Toast.LENGTH_LONG).show()
             val service = if (BuildConfig.FULL_CONTROL) dev.omalauncher.linux.AndroidBridge.AGENT_SERVICE else GestureService::class.java.name
             dev.omalauncher.linux.openAccessibilitySettings(context, service)
         }

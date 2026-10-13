@@ -9,16 +9,16 @@
 # store-previews-demo.sh. The launcher renders each tile off screen
 # (WidgetEngine.previewThemes) and takes every theme's colors while it does.
 #
-#   scripts/store-previews.sh [store repo, default ../omarchy-widgets] [widget name...]
+#   scripts/store-previews.sh [store repo, default ../widget-store] [widget name...]
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-STORE="${1:-$HERE/../../omarchy-widgets}"
+STORE="${1:-$HERE/../../widget-store}"
 shift || true
 export ANDROID_SERIAL="${ANDROID_SERIAL:-emulator-5554}"
 DEFAULT_THEME=tokyo-night
-APP=/data/data/dev.omalauncher/files/widgets
-STATE=/data/data/dev.omalauncher/files/widget-state
+APP=/data/data/dev.pilot_os.debug/files/widgets
+STATE=/data/data/dev.pilot_os.debug/files/widget-state
 WORK="$(mktemp -d)"
 
 adb root >/dev/null
@@ -70,11 +70,11 @@ PY
 
 # Runs store-previews-demo.sh in the guest (through the debug build's exec intent) and waits for it.
 demo() {
-  printf 'bash ~/.config/omalauncher/widgets/.demo.sh %s; touch ~/.config/omalauncher/widgets/.demo.done\n' "$1" > "$WORK/run.sh"
+  printf 'bash ~/.config/pilot-os/widgets/.demo.sh %s; touch ~/.config/pilot-os/widgets/.demo.done\n' "$1" > "$WORK/run.sh"
   put "$HERE/store-previews-demo.sh" .demo.sh
   put "$WORK/run.sh" .demo-run.sh
   adb shell "rm -f $APP/.demo.done"
-  adb shell am start -n dev.omalauncher/.MainActivity --es exec "'bash .config/omalauncher/widgets/.demo-run.sh'" >/dev/null
+  adb shell am start -n dev.pilot_os.debug/dev.omalauncher.MainActivity --es exec "'bash .config/pilot-os/widgets/.demo-run.sh'" >/dev/null
   wait_for 60 "test -f $APP/.demo.done" || echo "demo $1 didn't finish" >&2
   adb shell "rm -f $APP/.demo.sh $APP/.demo-run.sh $APP/.demo.done"
 }

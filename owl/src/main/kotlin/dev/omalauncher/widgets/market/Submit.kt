@@ -31,9 +31,9 @@ object Submit {
                 if (description.isNotBlank()) appendLine().appendLine("> $description")
                 appendLine()
                 appendLine("- file: https://${Paste.HOST}/$pasteId.txt (gone after ${Paste.STORE_DAYS} days)")
-                appendLine("- open in Omalauncher: ${Share.pasteLink(pasteId)}")
+                appendLine("- open in Pilot OS: ${Share.pasteLink(pasteId)}")
                 appendLine()
-                append("Sent from Omalauncher.")
+                append("Sent from Pilot OS.")
             }
         return "https://github.com/$repo/issues/new?title=${encode("Add widget: $name")}&body=${encode(body)}"
     }

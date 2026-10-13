@@ -82,7 +82,8 @@ class GuestThemeConfig(
         // btop rewrites its config on exit; from then on it's the user's.
         copy("config/btop/btop.conf", ".config/btop/btop.conf")
         files.add(Managed.text(File(proot.rootfs, "usr/local/bin/btop"), Policy.Owned, executable = true) { BTOP })
-        copy("icon.txt", ".config/omarchy/branding/about.txt")
+        // fastfetch's logo in Omarchy's config: Pilot OS's mark rather than Omarchy's.
+        seed(".config/omarchy/branding/about.txt") { PILOT_LOGO }
         copy("config/starship.toml", ".config/starship.toml")
         copy("config/lazygit/config.yml", ".config/lazygit/config.yml")
         copy("config/tmux/tmux.conf", ".config/tmux/tmux.conf")
@@ -178,16 +179,30 @@ class GuestThemeConfig(
         val BTOP =
             """
             #!/bin/sh
-            # omalauncher: btop with fewer boxes in a narrow terminal (see GuestThemeConfig.kt)
+            # Pilot OS: btop with fewer boxes in a narrow terminal (see GuestThemeConfig.kt)
             [ ${'$'}# -eq 0 ] || exec /usr/bin/btop "${'$'}@"
             cols=${'$'}(stty size 2>/dev/null | cut -d' ' -f2)
             cols=${'$'}{cols:-80}
             [ "${'$'}cols" -ge 80 ] && exec /usr/bin/btop
             [ "${'$'}cols" -ge 60 ] && exec /usr/bin/btop -p 1
             conf=${'$'}{XDG_CONFIG_HOME:-${'$'}HOME/.config}/btop/btop.conf
-            narrow=/tmp/omalauncher-btop-narrow.conf
+            narrow=/tmp/pilot-os-btop-narrow.conf
             { grep -v -e '^shown_boxes' -e '^presets' "${'$'}conf" 2>/dev/null; echo 'shown_boxes = "proc"'; echo 'presets = "proc:0:default"'; } > "${'$'}narrow"
             exec /usr/bin/btop -c "${'$'}narrow"
+            """.trimIndent() + "\n"
+
+        /** Pilot OS's mark, a P whose bowl holds the pilot light, for fastfetch. */
+        val PILOT_LOGO =
+            """
+            ▄▄▄▄▄▄▄▄▄▄▄
+            ███▀▀▀▀▀▀▀███▄
+            ███   ▄▄    ███
+            ███  ████   ███
+            ███   ▀▀    ███
+            ███▄▄▄▄▄▄▄███▀
+            ███
+            ███
+            ▀▀▀
             """.trimIndent() + "\n"
 
         val BASHRC =

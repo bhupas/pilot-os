@@ -1,5 +1,5 @@
 widget "scripts" {
-  meta { owl: 8; description: "A row for every script in ~/.config/omalauncher/scripts, showing the first line it prints. Tap it for each script's output in full." }
+  meta { owl: 8; description: "A row for every script in ~/.config/pilot-os/scripts, showing the first line it prints. Tap it for each script's output in full." }
   page: 4
   order: 1
   size: 6x3
@@ -7,11 +7,11 @@ widget "scripts" {
 
   requires { pacman: ["jq"] }
 
-  // Every file in ~/.config/omalauncher/scripts is a row showing the first line it prints.
+  // Every file in ~/.config/pilot-os/scripts is a row showing the first line it prints.
   // A line of JSON like {"text": "3 failing", "color": "red"} sets the text and its color.
   // Scripts run side by side, 5 s each at most; tap a row to run one in a terminal.
   source rows = cmd("""
-    d=~/.config/omalauncher/scripts
+    d=~/.config/pilot-os/scripts
     if [ ! -d "$d" ]; then
       mkdir -p "$d"
       printf '#!/bin/sh\n# Every script in this folder is a row on the scripts widget.\necho "$(df -h --output=avail / | tail -1 | tr -d " ") free"\n' > "$d/disk.sh"
@@ -39,7 +39,7 @@ widget "scripts" {
     gap: 4
     Text { text: "SCRIPTS"; style: label; color: muted }
     if rows != null && len(rows) == 0 {
-      Text { text: "put scripts in ~/.config/omalauncher/scripts"; style: small; color: muted }
+      Text { text: "put scripts in ~/.config/pilot-os/scripts"; style: small; color: muted }
     }
     Column {
       scroll: true
@@ -86,11 +86,11 @@ widget "scripts" {
         }
       }
       if rows != null && len(rows) == 0 {
-        Text { text: "Put scripts in ~/.config/omalauncher/scripts: each one becomes a row."; fontSize: 16; color: muted }
+        Text { text: "Put scripts in ~/.config/pilot-os/scripts: each one becomes a row."; fontSize: 16; color: muted }
       }
       Row {
         gap: 12
-        Text { text: "Open the folder"; fontSize: 16; bold: true; align: center; weight: 2; background: accent; color: background; radius: 24; padding: [16, 14]; onTap: terminal("cd ~/.config/omalauncher/scripts && ls", "scripts") }
+        Text { text: "Open the folder"; fontSize: 16; bold: true; align: center; weight: 2; background: accent; color: background; radius: 24; padding: [16, 14]; onTap: terminal("cd ~/.config/pilot-os/scripts && ls", "scripts") }
         Text { text: "Run again"; fontSize: 16; align: center; weight: 1; background: surface; color: foreground; radius: 24; padding: [16, 14]; onTap: refresh() }
       }
     }

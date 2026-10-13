@@ -25,7 +25,7 @@ class ShareTest {
 
     @Test fun aWidgetSurvivesTheRoundTrip() {
         val link = Share.link(widget)
-        assertTrue(link.startsWith("https://bhupas.github.io/omarchy-widgets/w#owl1."))
+        assertTrue(link.startsWith("https://bhupas.github.io/pilot-os-widgets/w#owl1."))
         assertTrue(Share.fits(link))
         assertEquals(widget, Share.decode(link))
         assertEquals(widget, Share.decode(link.substringAfter('#')))
@@ -220,7 +220,7 @@ class ShareTest {
 
     @Test fun aPasteLinkCarriesOnlyTheId() {
         val link = Share.pasteLink("4HD3FB7KD")
-        assertEquals("https://bhupas.github.io/omarchy-widgets/w#dpaste.4HD3FB7KD", link)
+        assertEquals("https://bhupas.github.io/pilot-os-widgets/w#dpaste.4HD3FB7KD", link)
         assertEquals("4HD3FB7KD", Share.pasteId(link))
         assertEquals("4HD3FB7KD", Share.pasteId("dpaste.4HD3FB7KD\n"))
         assertNull(Share.pasteId(Share.link(widget)))

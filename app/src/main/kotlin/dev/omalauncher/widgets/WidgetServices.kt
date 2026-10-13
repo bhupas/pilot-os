@@ -435,7 +435,7 @@ class WidgetServices(
                 try {
                     connection.connectTimeout = timeoutSeconds * 1000
                     connection.readTimeout = timeoutSeconds * 1000
-                    connection.setRequestProperty("User-Agent", "omalauncher-widgets")
+                    connection.setRequestProperty("User-Agent", "pilot-os-widgets")
                     headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
                     val code = connection.responseCode
                     val stream = if (code >= 400) connection.errorStream else connection.inputStream

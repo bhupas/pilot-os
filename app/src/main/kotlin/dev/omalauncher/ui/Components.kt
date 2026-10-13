@@ -53,7 +53,7 @@ fun OverlayPanel(
     actions: @Composable RowScope.() -> Unit = {},
     /** Glass, as home's cards: the wallpaper blurred behind it (tools' screens). */
     glass: Boolean = false,
-    /** The title large and left-aligned under the bar, as Google's apps (and agents' web apps) have it (docs/DESIGN.md). */
+    /** The title large and left-aligned under the bar, as Google's apps (and agents' web apps) have it (docs/DESIGN_SYSTEM.md). */
     largeTitle: Boolean = true,
     contentWidth: Dp = Dp.Unspecified,
     content: @Composable ColumnScope.() -> Unit,
@@ -136,7 +136,7 @@ fun IconButton(
 }
 
 /**
- * A tonal pill button, 48 tall (docs/DESIGN.md), its label in sentence case. [color] colors the label:
+ * A tonal pill button, 48 tall (docs/DESIGN_SYSTEM.md), its label in sentence case. [color] colors the label:
  * the accent (drawn as the foreground) for the action a screen is about, red for destructive ones,
  * muted for a quiet no. The one main action of a screen is a PrimaryButton instead.
  */

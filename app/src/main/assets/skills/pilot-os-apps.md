@@ -1,21 +1,21 @@
 ---
-name: omalauncher-apps
-description: Build apps for the Omalauncher Android launcher this Arch Linux runs in. An app is a React + Tailwind + shadcn/ui web app that the launcher shows as a native-looking Android app in the phone's app list, in the launcher's theme; command-line programs are terminal apps. Use when asked to make, port or fix an app here.
+name: pilot-os-apps
+description: Build apps for the Pilot OS Android launcher this Arch Linux runs in. An app is a React + Tailwind + shadcn/ui web app that the launcher shows as a native-looking Android app in the phone's app list, in the launcher's theme; command-line programs are terminal apps. Use when asked to make, port or fix an app here.
 ---
 
-# Apps for Omalauncher
+# Apps for Pilot OS
 
 This Arch Linux runs in proot inside an Android launcher. An app you make is a **web app built with
 shadcn/ui** (React, TypeScript, Tailwind CSS): the launcher opens it full screen in Android's own
 WebView, as its own app in Recents, in the launcher's colours and font. Don't ask the user anything
 while you build: choose sensible defaults and say what you chose.
 
-(A home-screen widget or a tiny one-screen tool is the `omalauncher-widgets` skill instead.)
+(A home-screen widget or a tiny one-screen tool is the `pilot-os-widgets` skill instead.)
 
 ## Start it
 
 ```sh
-omalauncher-new-app groceries      # lowercase letters, digits and -; pick another name if it's taken
+pilot-new-app groceries      # lowercase letters, digits and -; pick another name if it's taken
 cd ~/apps/groceries
 ```
 
@@ -40,7 +40,7 @@ app must build offline.
   [Desktop Entry]
   Type=Application
   Name=Groceries
-  Exec=omalauncher-webapp /root/apps/groceries
+  Exec=pilot-webapp /root/apps/groceries
   Terminal=false
   ```
 
@@ -64,7 +64,7 @@ selected tabs and chips tinted with the accent. Keep it that way:
 
 Drawn in the launcher's theme:
 
-- **The theme comes from the launcher.** `index.html` links `/omalauncher-theme.css`, which sets
+- **The theme comes from the launcher.** `index.html` links `/pilot-theme.css`, which sets
   shadcn's variables (`--background`, `--primary` = the theme's accent, `--card`, `--muted`,
   `--border`...) and the font, and puts `dark` on `<html>` for dark themes. So: **colours only
   through the theme classes** (`bg-background`, `bg-card`, `text-foreground`,
@@ -97,7 +97,7 @@ Drawn in the launcher's theme:
 
 ## What else the launcher gives every app
 
-- `await omalauncher.run("command")` runs a shell command in Linux, in the app's directory, and
+- `await pilot.run("command")` runs a shell command in Linux, in the app's directory, and
   gives `{code, out}`. The first time, the phone asks the user to allow it, so use it only when the
   app needs Linux (files outside the app, programs, the system).
 - `fetch()` to the internet works (APIs that allow it); links to other sites open in the browser.
@@ -114,7 +114,7 @@ foot. foot's colours come from the launcher's theme, so use the terminal's 16 co
 their screen for a minute, and they may rather just use it. Offer "Try it on my phone" and "No, I'll
 try it myself". Only if they want it:
 
-1. Open it on the phone: `omalauncher-webapp ~/apps/<name>`.
+1. Open it on the phone: `pilot-webapp ~/apps/<name>`.
 2. Look: `android screenshot /tmp/<name>.png` and read the PNG; `android screen` lists what's on it.
    Tap through it with `android tap <text>` and check every screen, the empty state and Back.
 3. Check: 360 px wide with nothing cut off; theme colours only; the floating button and the bottom

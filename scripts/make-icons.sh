@@ -16,5 +16,5 @@ for svg in art/icons/agent-*.svg; do
     name=$(basename "$svg" .svg)
     rsvg-convert -w 192 -h 192 "$svg" -o "$res/${name//-/_}.png"
 done
-rsvg-convert -w 512 -h 512 art/app-icon.svg | magick - -background '#16161e' -flatten -alpha off \
+rsvg-convert -w 512 -h 512 art/app-icon.svg | magick - -background '#0e1018' -flatten -alpha off \
     fastlane/metadata/android/en-US/images/icon.png

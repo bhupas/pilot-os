@@ -31,10 +31,10 @@ class Market(
 ) {
     companion object {
         /** The marketplace repo: widgets are submitted there as pull requests. */
-        const val REPO = "bhupas/omarchy-widgets"
+        const val REPO = "bhupas/pilot-os-widgets"
 
         /** Where its CI publishes index.json and the reviewed files. */
-        const val BASE = "https://bhupas.github.io/omarchy-widgets/"
+        const val BASE = "https://bhupas.github.io/pilot-os-widgets/"
 
         private const val VERSION = 1
     }

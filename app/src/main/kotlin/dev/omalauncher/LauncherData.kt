@@ -31,10 +31,10 @@ object LauncherData {
     /** The user's extra backgrounds, per theme. The guest sees ~/.config/omarchy/backgrounds. */
     fun userBackgroundsDir(context: Context) = File(context.filesDir, "backgrounds")
 
-    /** Widget files. The guest sees ~/.config/omalauncher/widgets. */
+    /** Widget files. The guest sees ~/.config/pilot-os/widgets. */
     fun widgetsDir(context: Context) = File(context.filesDir, "widgets")
 
-    /** style.toml and its defaults; see [dev.omalauncher.theme.StyleStore]. The guest sees ~/.config/omalauncher/style. */
+    /** style.toml and its defaults; see [dev.omalauncher.theme.StyleStore]. The guest sees ~/.config/pilot-os/style. */
     fun styleDir(context: Context) = File(context.filesDir, "style")
 
     /** Manifest of the launcher-side [dev.omalauncher.upgrade.Provisioner]; the guest's is managed.json. */

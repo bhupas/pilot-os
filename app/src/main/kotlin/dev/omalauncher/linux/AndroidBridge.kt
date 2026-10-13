@@ -158,10 +158,10 @@ class AndroidBridge(
 
     /** Why the screen can't be used, with Android's accessibility settings opened when the user can turn it on. */
     private fun off(): String {
-        if (!BuildConfig.FULL_CONTROL) return "android: this build can't read or use the screen; that needs Omalauncher's agent build."
+        if (!BuildConfig.FULL_CONTROL) return "android: this build can't read or use the screen; that needs Pilot OS's agent build."
         openAccessibilitySettings(context, AGENT_SERVICE)
         return "android: full control is off. Android's accessibility settings are open on the phone: ask the user to " +
-            "turn on \"Omalauncher\" there, then try again."
+            "turn on \"Pilot OS\" there, then try again."
     }
 
     /** The shim: /usr/local/bin precedes /usr/bin. */
@@ -170,7 +170,7 @@ class AndroidBridge(
             Managed.text(File(proot.rootfs, "usr/local/bin/android"), Policy.Owned, executable = true) {
                 """
                 #!/bin/sh
-                # omalauncher: use the phone from Linux; run `android help` (see AndroidBridge.kt)
+                # Pilot OS: use the phone from Linux; run `android help` (see AndroidBridge.kt)
                 [ ${'$'}# -eq 0 ] && set -- help
                 dir=${Proot.GUEST_RUNTIME_DIR}/android
                 id=${'$'}${'$'}.${'$'}(date +%s%N)
@@ -190,15 +190,15 @@ class AndroidBridge(
             },
             // What web apps' desktop entries run; the launcher opens them itself, this is for a terminal.
             Managed.text(File(proot.rootfs, "usr/local/bin/${dev.omalauncher.WEBAPP_COMMAND}"), Policy.Owned, executable = true) {
-                "#!/bin/sh\n# omalauncher: open a web app (a directory with index.html) on the phone; see WebAppActivity.kt\nexec android webapp \"${'$'}{1:-.}\"\n"
+                "#!/bin/sh\n# Pilot OS: open a web app (a directory with index.html) on the phone; see WebAppActivity.kt\nexec android webapp \"${'$'}{1:-.}\"\n"
             },
-            // Agents start apps from this template with omalauncher-new-app (see the omalauncher-apps skill).
-            Managed(File(proot.rootfs, "usr/local/bin/omalauncher-new-app"), Policy.Owned, executable = true) { context.assets.open("omalauncher-new-app.sh").use { it.readBytes() } },
+            // Agents start apps from this template with pilot-new-app (see the pilot-os-apps skill).
+            Managed(File(proot.rootfs, "usr/local/bin/pilot-new-app"), Policy.Owned, executable = true) { context.assets.open("pilot-new-app.sh").use { it.readBytes() } },
             // What home's terminal tiles show first (HOME_TERMINAL): fastfetch, sized for a tile.
-            Managed(File(proot.rootfs, "usr/local/share/omalauncher/fastfetch.jsonc"), Policy.Owned) { context.assets.open("fastfetch-home.jsonc").use { it.readBytes() } },
+            Managed(File(proot.rootfs, "usr/local/share/pilot-os/fastfetch.jsonc"), Policy.Owned) { context.assets.open("fastfetch-home.jsonc").use { it.readBytes() } },
         ) +
             assetFiles(APP_TEMPLATE).map { path ->
-                Managed(File(proot.rootfs, "usr/local/share/omalauncher/app-template/" + path.removePrefix("$APP_TEMPLATE/")), Policy.Owned) {
+                Managed(File(proot.rootfs, "usr/local/share/pilot-os/app-template/" + path.removePrefix("$APP_TEMPLATE/")), Policy.Owned) {
                     context.assets.open(path).use { it.readBytes() }
                 }
             }

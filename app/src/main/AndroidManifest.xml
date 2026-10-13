@@ -56,7 +56,7 @@
         android:name=".App"
         android:extractNativeLibs="true"
         android:icon="@mipmap/ic_launcher"
-        android:label="Omalauncher"
+        android:label="Pilot OS"
         android:theme="@style/Theme.Omalauncher"
         android:usesCleartextTraffic="true">
 
@@ -76,12 +76,13 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- A widget shared as a link or QR code: https://bhupas.github.io/omarchy-widgets/w#owl1.<data> (widgets/market/Share.kt);
-                 links from the store this one was forked from still open. -->
+            <!-- A widget shared as a link or QR code: https://bhupas.github.io/pilot-os-widgets/w#owl1.<data> (widgets/market/Share.kt);
+                 links from before the store's rename, and from the store it was forked from, still open. -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="bhupas.github.io" android:pathPrefix="/pilot-os-widgets/w" />
                 <data android:scheme="https" android:host="bhupas.github.io" android:pathPrefix="/omarchy-widgets/w" />
                 <data android:scheme="https" android:host="simonschubert.github.io" android:pathPrefix="/omarchy-widgets/w" />
             </intent-filter>
@@ -237,7 +238,7 @@
         <service
             android:name=".widgets.runtime.MediaListener"
             android:exported="true"
-            android:label="Omalauncher widgets"
+            android:label="Pilot OS widgets"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />

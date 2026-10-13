@@ -69,7 +69,7 @@ internal enum class Permission(
     NotificationAccess("Notification access", "Show what's playing and your notifications in widgets"),
     Alarms("Alarms and reminders", "Send messages you schedule for your assistant on time", since = 31),
     PhoneControl("Phone control", "Your assistant opens apps, taps and types for you"),
-    Home("Home app", "Open Omalauncher when you press home"),
+    Home("Home app", "Open Pilot OS when you press home"),
     ;
 
     companion object {
@@ -250,7 +250,7 @@ private fun PermissionRow(
         Column(Modifier.weight(1f).padding(end = 8.dp)) {
             BasicText(permission.title, style = Mono.copy(fontSize = TextSize.Item))
             // Android's switch for it is in accessibility settings, under the launcher's name: say so until it's on.
-            val why = if (permission == Permission.PhoneControl && !allowed) "${permission.why}: turn on Omalauncher" else permission.why
+            val why = if (permission == Permission.PhoneControl && !allowed) "${permission.why}: turn on Pilot OS" else permission.why
             BasicText(why, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
         }
         if (allowed) {
@@ -282,7 +282,7 @@ internal fun PermissionsScreen(onDismiss: () -> Unit) {
     OverlayPanel("permissions", onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             BasicText(
-                "What Omalauncher can use, and what for. Allow anything you skipped when you set it up.",
+                "What Pilot OS can use, and what for. Allow anything you skipped when you set it up.",
                 Modifier.padding(start = 8.dp, end = 8.dp),
                 style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
             )

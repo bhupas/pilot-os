@@ -14,7 +14,8 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "dev.omalauncher"
+        // The Kotlin namespace stays dev.omalauncher so upstream merges and the JNI names keep working.
+        applicationId = "dev.pilot_os"
         minSdk = 29
         targetSdk = 37
         versionCode = 11

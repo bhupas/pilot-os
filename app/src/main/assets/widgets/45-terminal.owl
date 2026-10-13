@@ -8,5 +8,5 @@ widget "terminal" {
   meta { owl: 8; description: "A real Linux shell in a tile, opening with fastfetch. Tap it to type full screen; Back puts it back." }
 
   // Fastfetch first, so it's plain this phone runs Linux, then a real shell. Tap it to type; Back lets go.
-  Terminal { command: "fastfetch -c /usr/local/share/omalauncher/fastfetch.jsonc; exec bash" }
+  Terminal { command: "fastfetch -c /usr/local/share/pilot-os/fastfetch.jsonc; exec bash" }
 }

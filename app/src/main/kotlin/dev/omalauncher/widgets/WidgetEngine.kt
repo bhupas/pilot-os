@@ -64,7 +64,7 @@ class WidgetSpec(
 }
 
 /**
- * Loads widgets (`*.owl`) from [dir], ~/.config/omalauncher/widgets in the guest,
+ * Loads widgets (`*.owl`) from [dir], ~/.config/pilot-os/widgets in the guest,
  * reloads files as they change, and runs each widget's sources while its
  * page is on screen. Commands run inside the guest, never with Android
  * permissions.
@@ -973,7 +973,7 @@ class WidgetEngine(
         // Codex reads its standing instructions from ~/.codex, not the home folder.
         listOf("AGENTS.md", "CLAUDE.md", ".codex/AGENTS.md").map { Managed.text(File(proot.home, it), Policy.Seeded) { AGENT_POINTER } } +
             // Claude Code skills: loaded by themselves whenever a widget, a tool, a Linux app or something on the phone is asked for.
-            listOf("omalauncher-widgets", "omalauncher-apps", "omalauncher-android").map { skill ->
+            listOf("pilot-os-widgets", "pilot-os-apps", "pilot-os-android").map { skill ->
                 Managed(File(proot.home, ".claude/skills/$skill/SKILL.md"), Policy.Seeded) { context.assets.open("skills/$skill.md").use { it.readBytes() } }
             } +
             listOf("owl-check", "owl-send").map { bin ->
@@ -986,7 +986,7 @@ class WidgetEngine(
         private const val TERMINAL_PREFIX = "terminal-"
 
         /** The widgets dir, relative to the guest home. */
-        const val GUEST_DIR = ".config/omalauncher/widgets"
+        const val GUEST_DIR = ".config/pilot-os/widgets"
 
         /** Cal's tile was put on home once; removed, it stays off. */
         private const val PINNED_CAL = "pinned_cal"
@@ -995,14 +995,14 @@ class WidgetEngine(
         private const val PINNED_NOTES = "pinned_notes"
 
         private const val AGENT_POINTER =
-            "# omalauncher\n\nThis Arch system runs inside an Android launcher. Home-screen widgets are `.owl` files in " +
+            "# Pilot OS\n\nThis Arch Linux system runs inside Pilot OS, an Android home screen. Home-screen widgets are `.owl` files in " +
                 "~/$GUEST_DIR, written in a small declarative language documented in README.md there. " +
                 "Saved files show up on the phone within seconds. After saving, run `owl-check <file>`: it prints the errors " +
                 "and the path of a PNG of the tile, drawn with live data; look at it to check the layout. " +
                 "examples/ holds more widgets to learn from or move up to use. To make widgets (tiles that can also open full screen) follow " +
-                "~/.claude/skills/omalauncher-widgets/SKILL.md, and for apps (web apps the launcher shows as Android apps) ~/.claude/skills/omalauncher-apps/SKILL.md. To do " +
+                "~/.claude/skills/pilot-os-widgets/SKILL.md, and for apps (web apps the launcher shows as Android apps) ~/.claude/skills/pilot-os-apps/SKILL.md. To do " +
                 "things on the phone itself (open apps, read and use the screen), use the `android` command as " +
-                "~/.claude/skills/omalauncher-android/SKILL.md says. Scripts, cron jobs and hooks can set a running " +
+                "~/.claude/skills/pilot-os-android/SKILL.md says. Scripts, cron jobs and hooks can set a running " +
                 "widget's state or refresh it with `owl-send <file> set <state> <value>` and `owl-send <file> refresh`.\n\n" +
                 "The launcher's look (theme, background, tile spacing and borders, corners, the system bars' colors, the " +
                 "terminals' font) is ~/${StyleStore.GUEST_DIR}/${StyleStore.FILE}; ${StyleStore.DEFAULTS} next to it lists every " +

@@ -67,7 +67,7 @@ internal fun Fab(
     onClick: () -> Unit,
 ) {
     Box(
-        // The floating +: a rounded square in the main action's color (docs/DESIGN.md).
+        // The floating +: a rounded square in the main action's color (docs/DESIGN_SYSTEM.md).
         modifier.size(56.dp).clip(LauncherStyle.shape(20.dp)).background(Palette.primary).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -119,7 +119,7 @@ internal fun Places(
     ) {
         items(places) { (label, target) ->
             val active = path == target
-            // Chips (docs/DESIGN.md): 12 round, the current place tonal.
+            // Chips (docs/DESIGN_SYSTEM.md): 12 round, the current place tonal.
             BasicText(
                 sentenceCase(label),
                 Modifier

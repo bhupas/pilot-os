@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- An O in Hyprland's cyan-to-green border, open at the corner where a block cursor sits.
+<!-- Pilot OS: a P whose bowl is a ring around a pilot light.
      Master copy: art/app-icon.svg. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
@@ -8,17 +8,22 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
     <path
-        android:pathData="M75,57V44a11,11 0,0 0,-11 -11H44a11,11 0,0 0,-11 11V64a11,11 0,0 0,11 11H57"
-        android:strokeWidth="6"
+        android:pathData="M41,72V38M54,37a13,13 0,1 1,0 26a13,13 0,1 1,0 -26z"
+        android:strokeWidth="7.5"
         android:strokeLineCap="round">
         <aapt:attr name="android:strokeColor">
-            <gradient android:type="linear" android:startX="30" android:startY="30" android:endX="78" android:endY="78">
-                <item android:offset="0" android:color="#FF33CCFF" />
-                <item android:offset="1" android:color="#FF00FF99" />
+            <gradient android:type="linear" android:startX="36" android:startY="31" android:endX="72" android:endY="78">
+                <item android:offset="0" android:color="#FFFFFFFF" />
+                <item android:offset="1" android:color="#FFC9D1E6" />
             </gradient>
         </aapt:attr>
     </path>
-    <path
-        android:fillColor="#FFC0CAF5"
-        android:pathData="M67.5,65h5a2.5,2.5 0,0 1,2.5 2.5v5a2.5,2.5 0,0 1,-2.5 2.5h-5a2.5,2.5 0,0 1,-2.5 -2.5v-5a2.5,2.5 0,0 1,2.5 -2.5z" />
+    <path android:pathData="M54,50m-4.25,0a4.25,4.25 0,1 1,8.5 0a4.25,4.25 0,1 1,-8.5 0">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="52.5" android:centerY="48.5" android:gradientRadius="6">
+                <item android:offset="0" android:color="#FFFFD27A" />
+                <item android:offset="1" android:color="#FFFF7A3D" />
+            </gradient>
+        </aapt:attr>
+    </path>
 </vector>

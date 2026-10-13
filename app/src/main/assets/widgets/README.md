@@ -7,7 +7,7 @@ and it appears within a second. Then run `owl-check <file>`:
 ```
 $ owl-check 50-memory.owl
 50-memory.owl: compiles
-  preview: ~/.config/omalauncher/widgets/.preview/50-memory.owl.png (3x4 cells, 528x712 px, with live data); look at it to check the layout
+  preview: ~/.config/pilot-os/widgets/.preview/50-memory.owl.png (3x4 cells, 528x712 px, with live data); look at it to check the layout
 ```
 
 A widget with a `screen { }` (see Screens) gets a second picture, of the screen as it opens.
@@ -20,7 +20,7 @@ can't see the phone. Terminal tiles aren't previewed. Errors also go to
 `.errors/<file>.txt`, and the tile shows them.
 
 Widgets sit on a 6-column grid of roughly square cells (a phone has about 12
-rows), bordered like Omarchy windows and colored by the current Omarchy
+rows), bordered like Omarchy windows and colored by the current
 theme. Users move and resize them on the phone.
 
 `examples/` holds more widgets (clocks, system stats, processes, shaders, ...).
@@ -327,7 +327,7 @@ tile, and a tap on that tile opens the tool.
 Leave out `size`, `minSize` and `page`, and declare `meta { owl: 8 }`.
 
 **Look like Google's apps** (Material 3 Expressive, in the launcher's theme; the same rules as
-the launcher's own screens and agents' web apps, see docs/DESIGN.md in the launcher's source).
+the launcher's own screens and agents' web apps, see docs/DESIGN_SYSTEM.md in the launcher's source).
 Inside a screen, text is Google Sans Flex unless a Text says `font: mono`. Use mono for code or
 aligned numbers. The launcher draws the screen's title, large at the top left: don't repeat it.
 
@@ -609,7 +609,7 @@ widget "grok" {
 ## Sharing
 
 The **widget store** (long-press empty space on the home screen) installs reviewed widgets from
-https://github.com/bhupas/omarchy-widgets. To publish one you made, long-press it and tap
+https://github.com/bhupas/pilot-os-widgets. To publish one you made, long-press it and tap
 **publish**: the default agent opens a pull request there with the GitHub CLI (or an issue, if it
 can't). By hand, open a pull request that adds it as `widgets/<github-username>/<name>/widget.owl`.
 The store needs:
@@ -625,7 +625,7 @@ The repo's CI checks the rules and summarizes every command for the reviewer. St
 the page you're on; `page:` and `order:` in the file only apply to widgets you add yourself.
 
 To pass a widget on without the store, share it as a link or QR code: the whole file is in it,
-after the `#` of `https://bhupas.github.io/omarchy-widgets/w#owl1.<data>` (raw DEFLATE, then
+after the `#` of `https://bhupas.github.io/pilot-os-widgets/w#owl1.<data>` (raw DEFLATE, then
 unpadded base64url), so it never reaches a server. One code holds about 2.9 KB of that, which most
 widgets under 6 KB fit. Scanning it opens the launcher, which lists every command the widget runs and
 flags risky ones before it adds it as `shared-<name>.owl`: nobody reviewed it. On Omarchy, the Widgets

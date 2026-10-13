@@ -69,14 +69,14 @@ class OpenBridge(
             Managed.text(File(bin, "xdg-open"), Policy.Owned, executable = true) {
                 """
                 #!/bin/sh
-                # omalauncher: opens URLs in the Android browser (see OpenBridge.kt)
+                # Pilot OS: opens URLs in the Android browser (see OpenBridge.kt)
                 timeout 2 sh -c 'printf "%s\n" "${'$'}1" > $guestFifo' sh "${'$'}1"
                 """.trimIndent() + "\n"
             },
             Managed.text(File(bin, FILES_COMMAND), Policy.Owned, executable = true) {
                 """
                 #!/bin/sh
-                # omalauncher: opens the launcher's Files app, at a folder if given (see OpenBridge.kt)
+                # Pilot OS: opens the launcher's Files app, at a folder if given (see OpenBridge.kt)
                 dir=${'$'}(realpath -- "${'$'}{1:-.}" 2>/dev/null) || dir=${'$'}PWD
                 [ -d "${'$'}dir" ] || dir=${'$'}(dirname -- "${'$'}dir")
                 timeout 2 sh -c 'printf "%s\n" "${'$'}1" > $guestFifo' sh "$FILES_PREFIX${'$'}dir"

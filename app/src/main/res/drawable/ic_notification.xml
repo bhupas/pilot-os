@@ -1,18 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The launcher icon's mark, scaled from 30..78 of its 108 grid to 2..22. -->
+<!-- The launcher icon's mark, scaled from its 33..75 box in the 108 grid to 3..21. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <group android:scaleX="0.41667" android:scaleY="0.41667" android:translateX="-10.5" android:translateY="-10.5">
+    <group android:scaleX="0.42857" android:scaleY="0.42857" android:translateX="-11.14" android:translateY="-11.14">
         <path
-            android:pathData="M75,57V44a11,11 0,0 0,-11 -11H44a11,11 0,0 0,-11 11V64a11,11 0,0 0,11 11H57"
+            android:pathData="M41,72V38M54,37a13,13 0,1 1,0 26a13,13 0,1 1,0 -26z"
             android:strokeColor="#FFFFFFFF"
-            android:strokeWidth="6"
+            android:strokeWidth="7.5"
             android:strokeLineCap="round" />
         <path
             android:fillColor="#FFFFFFFF"
-            android:pathData="M67.5,65h5a2.5,2.5 0,0 1,2.5 2.5v5a2.5,2.5 0,0 1,-2.5 2.5h-5a2.5,2.5 0,0 1,-2.5 -2.5v-5a2.5,2.5 0,0 1,2.5 -2.5z" />
+            android:pathData="M54,50m-4.25,0a4.25,4.25 0,1 1,8.5 0a4.25,4.25 0,1 1,-8.5 0" />
     </group>
 </vector>

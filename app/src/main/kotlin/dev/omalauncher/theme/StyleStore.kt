@@ -28,7 +28,7 @@ private const val TAG = "style"
 
 /**
  * The launcher's [Style], kept in [StyleFile] in the launcher's data, which
- * Linux sees as ~/.config/omalauncher/style/style.toml. The Style menu changes
+ * Linux sees as ~/.config/pilot-os/style/style.toml. The Style menu changes
  * it through [update]; an agent or the user editing the file changes it too,
  * and [onExternalChange] hears about that. What couldn't be read goes into
  * errors.txt next to it. Main thread.
@@ -241,7 +241,7 @@ class StyleStore(
         private const val MAX_OURS = 8
 
         /** Where Linux sees [FILE] and the rest, relative to the guest home. */
-        const val GUEST_DIR = ".config/omalauncher/style"
+        const val GUEST_DIR = ".config/pilot-os/style"
 
         /**
          * Launchers before style.toml kept these in SharedPreferences, under the

@@ -1,10 +1,10 @@
 #!/bin/sh
-# omalauncher: start a phone app in ~/apps/<name>, React + Tailwind + every shadcn/ui component, in the launcher's
-# theme (see the omalauncher-apps skill). The packages are installed once, in the shared template, and linked into
-# each app, so a new app takes seconds. `omalauncher-new-app --prepare` only installs them.
+# Pilot OS: start a phone app in ~/apps/<name>, React + Tailwind + every shadcn/ui component, in the launcher's
+# theme (see the pilot-os-apps skill). The packages are installed once, in the shared template, and linked into
+# each app, so a new app takes seconds. `pilot-new-app --prepare` only installs them.
 set -e
-tpl=/usr/local/share/omalauncher/app-template
-stamp=$tpl/node_modules/.omalauncher-lock
+tpl=/usr/local/share/pilot-os/app-template
+stamp=$tpl/node_modules/.pilot-lock
 
 prepare() {
   command -v npm >/dev/null || pacman -S --needed --noconfirm npm
@@ -20,7 +20,7 @@ if [ "$1" = --prepare ]; then prepare; exit 0; fi
 
 name=$1
 case $name in
-  '' | -* | *[!a-z0-9-]*) echo "usage: omalauncher-new-app <name>  (lowercase letters, digits and -)" >&2; exit 2 ;;
+  '' | -* | *[!a-z0-9-]*) echo "usage: pilot-new-app <name>  (lowercase letters, digits and -)" >&2; exit 2 ;;
 esac
 app=$HOME/apps/$name
 if [ -e "$app" ]; then echo "$app already exists: pick another name" >&2; exit 1; fi

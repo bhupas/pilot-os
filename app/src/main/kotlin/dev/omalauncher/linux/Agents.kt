@@ -79,8 +79,8 @@ fun newAppCommand(
     description: String,
 ): String {
     val prompt =
-        "Build me this app: \"${description.replace("\"", "'")}\". Follow ~/.claude/skills/omalauncher-apps/SKILL.md: a " +
-            "shadcn/ui web app the launcher shows as an Android app in its theme (start it with omalauncher-new-app), unless it's better in a terminal, with a desktop " +
+        "Build me this app: \"${description.replace("\"", "'")}\". Follow ~/.claude/skills/pilot-os-apps/SKILL.md: a " +
+            "shadcn/ui web app the launcher shows as an Android app in its theme (start it with pilot-new-app), unless it's better in a terminal, with a desktop " +
             "entry so it shows up in my app list. Don't ask me anything while you build; choose sensible defaults. When it " +
             "works, tell me in two lines what you built."
     return "mkdir -p ~/apps && cd ~/apps && ${agentInvocation(agentBin, prompt)}; exec bash"
@@ -193,7 +193,7 @@ class AgentStore(
             val untrusted = (listOf(AGENT_HOME) + also).filterNot { projects.optJSONObject(it)?.optBoolean("hasTrustDialogAccepted") == true }
             if (untrusted.isEmpty()) return
             for (dir in untrusted) (projects.optJSONObject(dir) ?: JSONObject().also { projects.put(dir, it) }).put("hasTrustDialogAccepted", true)
-            val tmp = File(proot.home, ".claude.json.omalauncher")
+            val tmp = File(proot.home, ".claude.json.pilot-os")
             tmp.writeText(json.toString(2))
             tmp.renameTo(config)
         }.onFailure { Log.w("agents", "cannot mark the agents' folders trusted for Claude Code", it) }

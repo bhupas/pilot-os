@@ -1,11 +1,11 @@
-// Home's terminal tiles open with this: Arch's small logo and a few short lines, narrow enough for a phone's tile
+// Home's terminal tiles open with this: Pilot OS's small mark and a few short lines, narrow enough for a phone's tile
 // at a large font (about 40 columns) and short enough for its nine rows with the prompt.
 {
-  "logo": { "source": "arch_small", "color": { "1": "blue" }, "padding": { "left": 1, "right": 1 } },
+  "logo": { "type": "data", "source": "$1█▀▀▀▄\n$1█ $2●$1 █\n$1█▄▄▄▀\n$1█\n$1▀", "color": { "1": "white", "2": "yellow" }, "padding": { "left": 1, "right": 1 } },
   "display": { "separator": " ", "key": { "width": 6 }, "color": { "keys": "blue", "title": "blue" } },
   "modules": [
     "title",
-    { "type": "os", "key": "os", "format": "{name}" },
+    { "type": "os", "key": "os", "format": "Pilot OS ({name})" },
     { "type": "uptime", "key": "up", "format": "{days}d {hours}h {minutes}m" },
     { "type": "packages", "key": "pkgs", "format": "{all}" },
     { "type": "shell", "key": "sh", "format": "{pretty-name}" },

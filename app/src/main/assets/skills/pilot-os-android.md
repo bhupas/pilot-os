@@ -1,11 +1,11 @@
 ---
-name: omalauncher-android
+name: pilot-os-android
 description: Use the Android phone this Linux runs on with the `android` command: open apps, read what's on the screen, tap, type, swipe and take screenshots. Use when asked to do something on the phone or in an Android app (send a message, set an alarm, change a setting, look something up in an app), or to check what the phone shows.
 ---
 
 # Using the phone
 
-This Arch Linux runs inside Omalauncher, the phone's launcher. The `android` command lets you use
+This Arch Linux runs inside Pilot OS, the phone's launcher. The `android` command lets you use
 the phone as the user would. Run `android help` for every command.
 
 ## The loop
@@ -70,6 +70,6 @@ position after another app came to the front does nothing; you get the current s
 
 ## If it says full control is off
 
-Android's accessibility settings open on the phone. Ask the user to turn on "Omalauncher"
+Android's accessibility settings open on the phone. Ask the user to turn on "Pilot OS"
 there, then run the command again. In the Play version of the launcher, `android` can only list
 and open apps.

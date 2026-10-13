@@ -204,10 +204,10 @@ class Bootstrap(
             Step("cliamp-$CLIAMP_VERSION", Stage.Packages, "Installing the music player", network = true) { installCliamp() },
             // Before the agents, so they can build things from their first session; installed systems get it in the background.
             Step("devtools-1", Stage.Packages, "Installing Python and Node.js", network = true, optional = true) { guest(pacmanInstall(DEV_PACKAGES)) },
-            // The packages apps are built from (see omalauncher-new-app), so the first app an agent makes needn't wait for them.
+            // The packages apps are built from (see pilot-new-app), so the first app an agent makes needn't wait for them.
             Step("apptemplate-1", Stage.Packages, "Getting app building ready", network = true, optional = true) {
                 provisioner.sync()
-                guest("omalauncher-new-app --prepare")
+                guest("pilot-new-app --prepare")
             },
             // Omarchy's themes were a step here ("omarchy-<ref>") until Linux became optional; ThemeStore fetches them now.
         )

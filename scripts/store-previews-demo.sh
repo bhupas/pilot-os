@@ -33,10 +33,10 @@ case "$*" in
   api*) echo 4 ;;
   *review-requested*) echo 2 ;;
   search*) cat <<'JSON'
-[{"title":"Add previews for every widget","url":"https://github.com/","repository":{"name":"omarchy-widgets"},"updatedAt":"2026-10-07T09:00:00Z"},
- {"title":"Store: categories, search and a detail page","url":"https://github.com/","repository":{"name":"omarchy-widgets"},"updatedAt":"2026-10-06T09:00:00Z"},
+[{"title":"Add previews for every widget","url":"https://github.com/","repository":{"name":"pilot-os-widgets"},"updatedAt":"2026-10-07T09:00:00Z"},
+ {"title":"Store: categories, search and a detail page","url":"https://github.com/","repository":{"name":"pilot-os-widgets"},"updatedAt":"2026-10-06T09:00:00Z"},
  {"title":"Fix wrapping of long command lines","url":"https://github.com/","repository":{"name":"omarchy-proot"},"updatedAt":"2026-10-05T09:00:00Z"},
- {"title":"Bump the checker to owl 2","url":"https://github.com/","repository":{"name":"omarchy-widgets"},"updatedAt":"2026-10-04T09:00:00Z"}]
+ {"title":"Bump the checker to owl 2","url":"https://github.com/","repository":{"name":"pilot-os-widgets"},"updatedAt":"2026-10-04T09:00:00Z"}]
 JSON
     ;;
 esac
@@ -127,7 +127,7 @@ chmod +x /usr/local/bin/python3
 aside "$history"
 cat > "$demo/claude.sh" <<'EOF'
 demo=/tmp/store-previews-demo
-mkdir -p "$demo/bin" ~/.claude/sessions ~/Projects/omarchy-widgets ~/Projects/website
+mkdir -p "$demo/bin" ~/.claude/sessions ~/Projects/pilot-os-widgets ~/Projects/website
 ln -sf /usr/bin/python3 "$demo/bin/claude"
 ms=$(( $(date +%s) * 1000 ))
 claude() {
@@ -146,7 +146,7 @@ while True:
     "$sid" "${cwd##*/}" "$status" "$cwd" $(( ms - 40000 )) $(( ms - ago * 60000 )) > ~/.claude/sessions/"$pid".json
   printf '{"display":"%s","sessionId":"%s"}\n' "$prompt" "$sid" >> ~/.claude/history.jsonl
 }
-claude ~/Projects/omarchy-widgets demo-widgets busy 410 0.3 "render the themed previews for the new widgets" 52
+claude ~/Projects/pilot-os-widgets demo-widgets busy 410 0.3 "render the themed previews for the new widgets" 52
 claude ~/Projects/website demo-website idle 280 0 "fix the header on small screens" 140
 sleep 0.5
 EOF

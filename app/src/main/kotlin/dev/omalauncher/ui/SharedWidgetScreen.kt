@@ -79,7 +79,7 @@ fun SharedWidgetScreen(
             }
             Spacer(Modifier.height(4.dp))
             BasicText(
-                "Only add it if you trust whoever sent it. It runs the commands below in Arch as you, with your files and the network.",
+                "Only add it if you trust whoever sent it. It runs the commands below in Linux as you, with your files and the network.",
                 Modifier.fillMaxWidth().clip(LauncherStyle.shape(16.dp)).background(Palette.red.copy(alpha = 0.12f)).padding(horizontal = 14.dp, vertical = 12.dp),
                 style = Mono.copy(color = Palette.red, fontSize = TextSize.Small),
             )
@@ -110,7 +110,7 @@ fun SharedWidgetScreen(
                     }
                     if (!engine.linux && p?.needsLinux == true) {
                         BasicText(
-                            "Needs Linux: it runs commands in Arch, so it waits as a placeholder until you install Linux in settings",
+                            "Needs Linux: it runs commands in Linux, so it waits as a placeholder until you install Linux in settings",
                             style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
                         )
                     }
@@ -122,12 +122,12 @@ fun SharedWidgetScreen(
                 for (risk in shared.risks) BasicText(sentenceCase(risk), style = Mono.copy(color = Palette.red, fontSize = TextSize.Small))
                 val packages = shared.requires.entries.joinToString("; ") { (m, l) -> "$m: ${l.joinToString(", ")}" }.ifEmpty { "none" }
                 BasicText("Installs packages: $packages", style = Mono.copy(fontSize = TextSize.Small))
-                BasicText(if (shared.commands.isEmpty()) "Runs no commands" else "Runs these commands in Arch:", style = Mono.copy(fontSize = TextSize.Small))
+                BasicText(if (shared.commands.isEmpty()) "Runs no commands" else "Runs these commands in Linux:", style = Mono.copy(fontSize = TextSize.Small))
                 for (c in shared.commands) CommandBlock(c.trimEnd())
             }
 
             Spacer(Modifier.height(4.dp))
-            // Text buttons, as small actions are (docs/DESIGN.md).
+            // Text buttons, as small actions are (docs/DESIGN_SYSTEM.md).
             BasicText(
                 if (showSource) "Hide the file" else "Show the whole file",
                 Modifier.clickable { showSource = !showSource }.padding(vertical = 14.dp),
