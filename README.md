@@ -15,10 +15,11 @@ Schubert, and keeps Omarchy's themes.
 
 ## Screenshots
 
-![The home screen in twelve Omarchy themes, each with different widgets](art/collage.png)
+![Pilot OS: home with At a Glance, the app list, search with each result's type, the chat and the Widget Store](art/screenshots.png)
 
-These show the widget grid in twelve themes from before the Pilot OS redesign. New screenshots
-are coming.
+Home with its widgets and At a Glance, the app list, search tagging what each result is, the
+agent's chat, and the Widget Store. `scripts/render-screenshots.sh` makes this and the Play
+screenshots from the captures in `store/screenshots/raw/`.
 
 ## Features
 

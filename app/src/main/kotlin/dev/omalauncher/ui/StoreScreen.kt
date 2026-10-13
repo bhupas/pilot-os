@@ -177,7 +177,7 @@ fun StoreScreen(
     // Beside the list, the list stays, and back leaves the store.
     val covering = detail?.takeUnless { wide }
     OverlayPanel(
-        covering?.name ?: "widgets",
+        covering?.name ?: "Widget Store",
         onDismiss = { if (covering != null) closeDetail() else onDismiss() },
         actions = { if (covering == null) IconButton(Icons.Refresh, "refresh", onClick = { scope.launch { market.refresh() } }) },
     ) {

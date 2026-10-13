@@ -70,7 +70,7 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Debug builds: `adb shell am start -n dev.pilot_os.debug/dev.omalauncher.MainActivity --es exec foot`,
-     * or `--es theme kanagawa` to apply a theme (scripts/collage-captures.sh).
+     * or `--es theme kanagawa` to apply a theme.
      */
     private fun handleDebugExec(intent: Intent) {
         if (!BuildConfig.DEBUG) return

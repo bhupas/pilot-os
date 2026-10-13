@@ -548,7 +548,7 @@ private fun ThemesOverlay(
                 state.homeMenuOpen = false
                 state.styleOpen = true
             }
-            SheetRow(Icons.Toolbox, "Widgets") {
+            SheetRow(Icons.Toolbox, "Widget Store") {
                 state.homeMenuOpen = false
                 state.storeOpen = true
             }
@@ -695,11 +695,6 @@ private fun homeShortcut(
 }
 
 /**
- * Has the default agent make [making] (null: a widget or tool, as the dialog asks) that does [description]: in the
- * chat for Claude Code, in a terminal for the others. With nothing described yet, asks what it should do first;
- * agents run in Linux, so without it, or without an agent, opens the way to get them.
- */
-/**
  * Edits a widget with the agent, in the chat (../docs/WIDGETS.md): it opens with a draft naming the widget and its file,
  * for the user to say what to change; with a [problem] (its packages didn't install) the fix is asked for at once.
  * An agent the chat can't run gets a terminal on the widget instead; without Linux or an agent, their setup.
@@ -727,6 +722,11 @@ internal fun editWidget(
     }
 }
 
+/**
+ * Has the default agent make [making] (null: a widget or tool, as the dialog asks) that does [description]: in the
+ * chat for Claude Code, in a terminal for the others. With nothing described yet, asks what it should do first;
+ * agents run in Linux, so without it, or without an agent, opens the way to get them.
+ */
 internal fun make(
     runtime: Runtime,
     state: LauncherState,

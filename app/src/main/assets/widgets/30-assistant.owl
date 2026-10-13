@@ -63,6 +63,6 @@ widget "assistant" {
       Text { text: ready ? idea : linux ? "Set up an assistant" : "Linux is setting up…"; fontSize: 16; color: ready ? foreground : muted; maxLines: 1; weight: 1 }
     }
     Spacer { weight: 1 }
-    Text { text: hasLast ? "Last chat, ${when}: ${lastText}" : "Uses your phone · type /widget or /app to make one"; style: small; color: muted; maxLines: 1 }
+    Text { text: hasLast ? "Last chat, ${when}: ${lastText}" : "Uses your phone · type /create widget to make one"; style: small; color: muted; maxLines: 1 }
   }
 }
