@@ -1,5 +1,8 @@
 package dev.omalauncher.ui
 
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.EnterTransition
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.SideEffect
 import kotlinx.coroutines.delay
@@ -522,7 +525,8 @@ private fun ThemesOverlay(
 ) {
     // A widget's screen first: what it opens (themes, agents) draws on top of it.
     // Tools and widgets' screens are glass over the wallpaper, as home's cards; one may raise the keyboard as it opens.
-    runtime.widgets.screenInstance()?.let { (spec, inst) ->
+    // Every full-screen page arrives and leaves the same way (PageTransition).
+    PageTransitionFor(runtime.widgets.screenInstance()) { (spec, inst) ->
         CompositionLocalProvider(LocalInputFocus provides true) {
             WidgetScreenPanel(spec, inst, onDismiss = { runtime.widgets.openScreen = null })
         }
@@ -533,7 +537,8 @@ private fun ThemesOverlay(
         FullScreenTerminal(term, widget?.name?.let(::sentenceCase) ?: "Terminal", runtime.keyboard)
     }
     // Claude Code's chat, in the launcher's own UI; closing it keeps the session running for next time.
-    state.chatOpen?.let { session ->
+    // The chat rises by itself as it opens; closed with Back, it sinks away as a swipe down sends it.
+    PageTransitionFor(state.chatOpen, enter = EnterTransition.None, exit = slideOutVertically(Motion.exit()) { it } + fadeOut(Motion.exit())) { session ->
         AgentChatScreen(runtime, session, onDismiss = { state.chatOpen = null })
     }
     // A long press on home: what stock launchers offer there, each one tap away.
@@ -563,7 +568,7 @@ private fun ThemesOverlay(
     }
     if (state.pagesOpen) PagesSheet(runtime, state, onDismiss = { state.pagesOpen = false })
     // Settings first so the screens it opens draw on top of it.
-    if (state.settingsOpen) {
+    PageTransition(state.settingsOpen) {
         SettingsScreen(
             runtime,
             page = state.settingsPage,
@@ -581,10 +586,10 @@ private fun ThemesOverlay(
             onPermissions = { state.permissionsOpen = true },
         )
     }
-    if (state.hiddenAppsOpen) HiddenAppsScreen(runtime, onDismiss = { state.hiddenAppsOpen = false })
-    if (state.permissionsOpen) PermissionsScreen(onDismiss = { state.permissionsOpen = false })
-    if (state.packagesOpen) PackagesScreen(runtime, onDismiss = { state.packagesOpen = false })
-    if (state.styleOpen) StyleScreen(runtime, onDismiss = { state.styleOpen = false })
+    PageTransition(state.hiddenAppsOpen) { HiddenAppsScreen(runtime, onDismiss = { state.hiddenAppsOpen = false }) }
+    PageTransition(state.permissionsOpen) { PermissionsScreen(onDismiss = { state.permissionsOpen = false }) }
+    PageTransition(state.packagesOpen) { PackagesScreen(runtime, onDismiss = { state.packagesOpen = false }) }
+    PageTransition(state.styleOpen) { StyleScreen(runtime, onDismiss = { state.styleOpen = false }) }
     if (state.describingApp) {
         // As for widgets: what to build first, so the agent can build it without asking.
         TextDialog(
@@ -611,7 +616,8 @@ private fun ThemesOverlay(
             make(runtime, state, null, description)
         }
     }
-    if (state.storeOpen) StoreScreen(
+    PageTransition(state.storeOpen) {
+        StoreScreen(
             runtime.widgets,
             runtime.agents.installed,
             state.currentPage,
@@ -622,9 +628,10 @@ private fun ThemesOverlay(
             onAddClock = { runtime.themes.setHomeClock(true) },
             onDismiss = { state.storeOpen = false },
         )
-    if (state.licensesOpen) LicensesScreen(onDismiss = { state.licensesOpen = false })
-    if (state.linuxOpen) LinuxScreen(runtime, onDismiss = { state.linuxOpen = false })
-    state.shared?.let { link ->
+    }
+    PageTransition(state.licensesOpen) { LicensesScreen(onDismiss = { state.licensesOpen = false }) }
+    PageTransition(state.linuxOpen) { LinuxScreen(runtime, onDismiss = { state.linuxOpen = false }) }
+    PageTransitionFor(state.shared) { link ->
         SharedWidgetScreen(
             runtime.widgets,
             link,
@@ -637,7 +644,7 @@ private fun ThemesOverlay(
             onDismiss = { state.shared = null },
         )
     }
-    state.sharing?.let { spec ->
+    PageTransitionFor(state.sharing) { spec ->
         ShareWidgetScreen(
             spec,
             // Only your own: a widget from the store or from someone else isn't yours to submit.
@@ -661,7 +668,7 @@ private fun ThemesOverlay(
             onDismiss = { state.sharing = null },
         )
     }
-    if (state.agentsOpen) {
+    PageTransition(state.agentsOpen) {
         AgentsScreen(
             runtime,
             onDismiss = { state.agentsOpen = false },

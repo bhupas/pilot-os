@@ -1,5 +1,9 @@
 package dev.omalauncher.ui
 
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -53,10 +57,23 @@ internal fun WidgetTile(
     /** A long press, where its home has no grid to take it (HomeHero). */
     onLongPress: (() -> Unit)? = null,
 ) {
+    var pressed by remember { mutableStateOf(false) }
     Box(
         modifier
+            // A tile is big: it gives a little, not as much as an icon.
+            .pressScale(pressed, to = 0.98f)
             .frame(2.dp, if (focused) Palette.accent else Palette.border, radius = 18.dp)
-            .pointerInput(spec, onLongPress) { detectTapGestures(onLongPress = onLongPress?.let { hold -> { hold() } }, onTap = { onTap() }) },
+            .pointerInput(spec, onLongPress) {
+                detectTapGestures(
+                    onLongPress = onLongPress?.let { hold -> { hold() } },
+                    onPress = {
+                        pressed = true
+                        tryAwaitRelease()
+                        pressed = false
+                    },
+                    onTap = { onTap() },
+                )
+            },
     ) {
         // Glass: the wallpaper blurred behind it, the card tinted over it, both as settings › appearance say.
         Glass()

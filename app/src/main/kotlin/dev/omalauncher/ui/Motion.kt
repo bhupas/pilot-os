@@ -1,6 +1,14 @@
 package dev.omalauncher.ui
 
 import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
 import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.animation.core.Animatable
@@ -53,14 +61,52 @@ internal object Motion {
     fun <T> fastSpatial(): SpringSpec<T> = spring(dampingRatio = 0.9f, stiffness = 1400f)
 }
 
+/**
+ * A full-screen page (settings, the store, a mini app) arriving over home and leaving it, as all of Pilot OS's pages
+ * do: it fades in, rising a little and growing from just under its size, and leaves the same way, quicker.
+ */
+@Composable
+internal fun PageTransition(
+    visible: Boolean,
+    content: @Composable () -> Unit,
+) = AnimatedVisibility(visible, enter = PageEnter, exit = PageExit, label = "page") { content() }
+
+/** [PageTransition] for a page shown while [value] isn't null: the last value stays on screen while the page leaves. */
+@Composable
+internal fun <T : Any> PageTransitionFor(
+    value: T?,
+    enter: EnterTransition = PageEnter,
+    exit: ExitTransition = PageExit,
+    content: @Composable (T) -> Unit,
+) {
+    val last = remember { arrayOfNulls<Any>(1) }
+    if (value != null) last[0] = value
+    AnimatedVisibility(value != null, enter = enter, exit = exit, label = "page") {
+        @Suppress("UNCHECKED_CAST")
+        (last[0] as T?)?.let { content(it) }
+    }
+}
+
+private val PageEnter get() = fadeIn(Motion.enter()) + scaleIn(Motion.enter(), initialScale = 0.94f) + slideInVertically(Motion.enter()) { it / 24 }
+private val PageExit get() = fadeOut(Motion.exit()) + scaleOut(Motion.exit(), targetScale = 0.96f)
+
 /** How small a pressed tile or button gets: enough to feel it go down, not to look like it moved. */
 private const val PRESSED_SCALE = 0.96f
 
 /** Shrinks a little while [interaction] is pressed and springs back on release: the press state of tiles, cards and buttons. */
 @Composable
-internal fun Modifier.pressScale(interaction: InteractionSource): Modifier {
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) PRESSED_SCALE else 1f, Motion.fastSpatial(), label = "press")
+internal fun Modifier.pressScale(interaction: InteractionSource): Modifier = pressScale(interaction.collectIsPressedAsState().value)
+
+/**
+ * [pressScale] for taps handled by hand (detectTapGestures' onPress sets [pressed]). Big things, like a wide widget,
+ * shrink less ([to]), so they don't look like they moved.
+ */
+@Composable
+internal fun Modifier.pressScale(
+    pressed: Boolean,
+    to: Float = PRESSED_SCALE,
+): Modifier {
+    val scale by animateFloatAsState(if (pressed) to else 1f, Motion.fastSpatial(), label = "press")
     return graphicsLayer {
         scaleX = scale
         scaleY = scale

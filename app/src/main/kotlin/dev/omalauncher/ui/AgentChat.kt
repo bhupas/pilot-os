@@ -289,7 +289,8 @@ fun AgentChatScreen(
                         contentPadding = PaddingValues(vertical = 12.dp),
                     ) {
                         session.ask?.let { ask -> item(key = "ask") { AskView(ask) { session.answer(it) } } }
-                        items(session.entries.asReversed(), key = { it.id }) { Entry(it) }
+                        // A new message fades and slides into place rather than appearing.
+                        items(session.entries.asReversed(), key = { it.id }) { Box(Modifier.animateItem(placementSpec = Motion.spatial())) { Entry(it) } }
                     }
                 }
                 // While the agent uses the phone, a banner says what it's doing, so it's never a mystery.

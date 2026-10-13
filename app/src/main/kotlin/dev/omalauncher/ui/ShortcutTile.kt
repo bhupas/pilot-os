@@ -1,5 +1,9 @@
 package dev.omalauncher.ui
 
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -46,10 +50,21 @@ fun ShortcutTile(
 ) {
     val mono = LauncherStyle.monochromeIcons
     val spoken = spokenLabel(shortcut.label, shortcut.profile, clone)
+    var pressed by remember { mutableStateOf(false) }
     BoxWithConstraints(
         modifier
+            .pressScale(pressed)
             .alpha(if (paused) PausedAlpha else 1f)
-            .pointerInput(shortcut.key) { detectTapGestures(onTap = { onTap() }) }
+            .pointerInput(shortcut.key) {
+                detectTapGestures(
+                    onPress = {
+                        pressed = true
+                        tryAwaitRelease()
+                        pressed = false
+                    },
+                    onTap = { onTap() },
+                )
+            }
             .padding(2.dp),
     ) {
         // Label only when the tile is tall enough to fit it under the circle.

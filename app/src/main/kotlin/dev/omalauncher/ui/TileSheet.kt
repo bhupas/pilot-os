@@ -35,6 +35,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.launch
 
 /**
  * A sheet from the bottom of the screen over a dimmed home, as MINIMAA's long-press sheets are: a handle,
@@ -49,12 +58,33 @@ internal fun TileSheet(
     icon: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Popup(onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
-        // The dim fades in as the sheet rises (Motion), so a long press opens it rather than cuts to it.
-        Box(Modifier.fillMaxSize().entrance(from = 1f).background(Color.Black.copy(alpha = 0.4f)).clickable(interactionSource = null, indication = null, onClick = onDismiss), contentAlignment = Alignment.BottomCenter) {
+    // It rises with its dim as it opens and sinks away as it's dismissed (a tap beside it, Back), so a long press
+    // opens it rather than cutting to it (Motion). A row's action closes it at once: what it opens takes over.
+    val shown = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { shown.animateTo(1f, Motion.enter()) }
+    var leaving by remember { mutableStateOf(false) }
+
+    fun dismiss() {
+        if (leaving) return
+        leaving = true
+        scope.launch {
+            shown.animateTo(0f, Motion.exit())
+            onDismiss()
+        }
+    }
+    Popup(onDismissRequest = ::dismiss, properties = PopupProperties(focusable = true)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = shown.value }
+                .background(Color.Black.copy(alpha = 0.4f))
+                .clickable(interactionSource = null, indication = null, onClick = ::dismiss),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
             Column(
                 Modifier
-                    .entrance(from = 1f, rise = 48.dp)
+                    .graphicsLayer { translationY = (1f - shown.value) * 64.dp.toPx() }
                     .widthIn(max = 640.dp)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
