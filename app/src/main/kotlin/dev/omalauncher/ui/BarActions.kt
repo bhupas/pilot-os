@@ -19,13 +19,34 @@ internal enum class Making(
     App("app", "an app"),
 }
 
-/** A make shortcut typed in the bar: what to make, and what it should do (empty when not said yet). */
+/** Words that may come before what to make: "/create widget", "/make app", "/new widget". */
+private val MAKE_VERBS = setOf("create", "make", "new")
+
+/**
+ * A make shortcut typed in the bar (`/create widget`, or just `/widget`): what to make, and what it should do (empty
+ * when not said yet). Only "/" makes things, so search itself never offers to.
+ */
 internal fun makeShortcut(query: String): Pair<Making, String>? {
     val q = query.trimStart()
     if (!q.startsWith("/")) return null
-    val word = q.drop(1).substringBefore(' ').substringBefore('\n')
+    var rest = q.drop(1)
+    var word = rest.takeWhile { !it.isWhitespace() }
+    if (word.lowercase() in MAKE_VERBS) {
+        rest = rest.drop(word.length).trimStart()
+        word = rest.takeWhile { !it.isWhitespace() }
+    }
     val making = Making.entries.firstOrNull { it.word.equals(word, ignoreCase = true) } ?: return null
-    return making to q.drop(1 + word.length).trim()
+    return making to rest.drop(word.length).trim()
+}
+
+/** The commands "/" lists, as typed: `/create widget`, `/create app`. */
+internal val Making.command get() = "/create $word"
+
+/** The make commands that what's typed after "/" could still become, to tap instead of typing the rest. */
+internal fun makeCommands(query: String): List<Making> {
+    val typed = query.trimStart().lowercase().replace(Regex("\\s+"), " ")
+    if (!typed.startsWith("/")) return emptyList()
+    return Making.entries.filter { m -> listOf(m.command, "/make ${m.word}", "/new ${m.word}", "/${m.word}").any { it.startsWith(typed) } }
 }
 
 /** What Enter does when no app is highlighted: make something, copy a sum's answer, ask the agent, or search the web. */
@@ -45,14 +66,15 @@ internal sealed interface EnterAction {
 }
 
 /**
- * A make shortcut makes it; a sum is answered wherever you are; otherwise the search engine picked in the bar,
- * or the agent with Linux, the web without it.
+ * A make shortcut makes it (or, while one is still being typed, the first command it could become); a sum is
+ * answered wherever you are; otherwise the search engine picked in the bar, or the agent with Linux, the web without it.
  */
 internal fun enterAction(
     query: String,
     linux: Boolean,
 ): EnterAction =
     makeShortcut(query)?.let { (making, description) -> EnterAction.Make(making, description) }
+        ?: makeCommands(query).firstOrNull()?.let { EnterAction.Make(it, "") }
         ?: Calculator.evaluate(query)?.let { EnterAction.Copy(Calculator.format(it)) }
         ?: if (linux && LauncherStyle.searchEngine == null) EnterAction.Ask else EnterAction.Web
 

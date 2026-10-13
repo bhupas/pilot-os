@@ -308,6 +308,7 @@ internal fun ChatDialog(
 ) = Dialog(onDismissRequest = onDismiss) {
     Column(
         Modifier
+            .entrance()
             .fillMaxWidth()
             .shadow(16.dp, LauncherStyle.shape(28.dp))
             .clip(LauncherStyle.shape(28.dp))

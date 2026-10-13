@@ -81,8 +81,7 @@ import android.content.pm.PackageManager
 import android.content.Intent
 import android.Manifest
 import kotlinx.coroutines.launch
-import dev.omalauncher.widgets.editWidgetCommand
-import dev.omalauncher.widgets.fixDependenciesCommand
+import dev.omalauncher.widgets.dependencyProblem
 
 /** Home pages of JSON widgets on a snap grid, bordered and gapped like Omarchy windows. */
 @Composable
@@ -194,8 +193,11 @@ fun HomeScreen(
         state.requestedPage = null
     }
 
+    val feel = rememberHaptics()
+
     fun remove(item: HomeItem) {
         state.editing = null
+        feel.tick()
         engine.removeFromHome(item)
     }
 
@@ -212,12 +214,8 @@ fun HomeScreen(
         scope.launch { engine.addBundled(path, page, cell) }
     }
 
-    /** Opens the default agent on the widget's file; with no agent installed, the agents screen instead. */
-    fun edit(item: WidgetItem) {
-        state.editing = null
-        val agent = runtime.agents.default
-        if (agent == null) state.agentsOpen = true else runtime.terminal(editWidgetCommand(agent.bin, item.spec), "Edit ${item.spec.name}", agent)
-    }
+    /** Edits the widget with the agent, in the chat. */
+    fun edit(item: WidgetItem) = editWidget(runtime, state, item.spec)
 
     // Overlays below are siblings of the pager inside this Box, so they never change the page's size.
     val density = LocalDensity.current
@@ -333,7 +331,7 @@ fun HomeScreen(
                                 arrange.folder = item.key
                             }
                             SheetRow(Icons.Move, if (item.resizable) "Move and resize" else "Move") { resizing = item.key }
-                            if (item is WidgetItem) SheetRow(Icons.Edit, "Edit with ${runtime.agents.default?.name ?: "an assistant"}") { edit(item) }
+                            if (item is WidgetItem) SheetRow(Icons.Edit, "Edit widget") { edit(item) }
                             if (item is WidgetItem || item is AppWidgetItem) SheetRow(Icons.Refresh, "Replace with another widget") { replacing = true }
                             // As a QR code or link, or (your own) to the store. An agent's tile is a terminal, not a widget to pass on.
                             if (item is WidgetItem && !item.spec.file.name.startsWith("agent-")) {
@@ -372,14 +370,7 @@ fun HomeScreen(
                             waitsForLinux = if (engine.waitsForLinux(item.spec)) linuxState else null,
                             onInstallLinux = { state.linuxOpen = true },
                             opens = item.spec.program?.screen != null || engine.isTool(item.spec),
-                            onFix = { log ->
-                                val agent = runtime.agents.default
-                                if (agent == null) {
-                                    state.agentsOpen = true
-                                } else {
-                                    runtime.terminal(fixDependenciesCommand(agent.bin, item.spec, log), "Fix ${item.spec.name}", agent)
-                                }
-                            },
+                            onFix = { log -> editWidget(runtime, state, item.spec, dependencyProblem(item.spec, log)) },
                         )
                     }
                     is Shortcut ->

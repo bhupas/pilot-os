@@ -29,7 +29,7 @@ fun newWidgetCommand(
     description: String,
 ) = agentCommand(
     agentBin,
-    "Make me this: \"${description.replace("\"", "'")}\". Follow ~/.claude/skills/omalauncher-widgets/SKILL.md: one file " +
+    "Make me this: \"${description.replace("\"", "'")}\". Follow ~/.claude/skills/pilot-os-widgets/SKILL.md: one file " +
         "in tools/ with a tile for home and a screen { } that opens full screen. Don't ask me anything; choose sensible " +
         "defaults. $DEPENDENCIES $CHECK When it works, tell me in two lines what it does and how to change it.",
 )
@@ -112,12 +112,17 @@ fun fixDependenciesCommand(
     agentBin: String,
     spec: WidgetSpec,
     log: String,
-) = editWidgetCommand(
-    agentBin,
-    spec,
-    "installing its requirements (${spec.program?.requires.orEmpty().entries.joinToString { (m, p) -> "$m: ${p.joinToString(" ")}" }}) failed. " +
-        "The last lines from pacman were:\n$log\n",
-)
+) = editWidgetCommand(agentBin, spec, dependencyProblem(spec, log))
+
+/** What went wrong installing [spec]'s packages, for an agent to fix, with pacman's last lines ([log]). */
+fun dependencyProblem(
+    spec: WidgetSpec,
+    log: String,
+) = "installing its requirements (${spec.program?.requires.orEmpty().entries.joinToString { (m, p) -> "$m: ${p.joinToString(" ")}" }}) failed. " +
+    "The last lines from pacman were:\n$log\n"
+
+/** Where [spec]'s file is in Linux, as an agent opens it from anywhere. */
+fun WidgetSpec.guestPath() = "~/${WidgetEngine.GUEST_DIR}/" + (if (file.parentFile?.name == "tools") "tools/" else "") + file.name
 
 /** A terminal tile that opens straight into [agent] in [dev.omalauncher.linux.AGENT_HOME], and falls back to a shell when it exits. */
 fun agentWidget(agent: Agent): String {

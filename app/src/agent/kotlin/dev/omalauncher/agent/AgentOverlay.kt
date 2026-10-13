@@ -16,6 +16,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.LayerDrawable
 import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
@@ -178,18 +179,21 @@ class AgentOverlay(
                 },
             )
             addView(
-                label("Stop", 14f, Palette.foreground.toArgb(), bold = true).apply {
-                    gravity = Gravity.CENTER
-                    setPadding(px(16), 0, px(16), 0)
-                    // A tonal pill 36 tall, inside a 48 tall tap.
-                    background = InsetDrawable(rounded(Palette.tonal.toArgb(), 18f), 0, px(6), 0, px(6))
+                View(context).apply {
+                    // Stop as the chat's: a 36 disc holding a rounded square, inside a 48 tap.
+                    val disc = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(Palette.foreground.toArgb())
+                    }
+                    background = InsetDrawable(LayerDrawable(arrayOf(disc, InsetDrawable(rounded(Palette.background.toArgb(), 3f), px(12)))), px(6))
                     contentDescription = "Stop the agent"
                     setOnClickListener {
+                        performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 30) android.view.HapticFeedbackConstants.REJECT else android.view.HapticFeedbackConstants.LONG_PRESS)
                         onStop()
                         show(null)
                     }
                 },
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, px(48)),
+                LinearLayout.LayoutParams(px(48), px(48)),
             )
         }
 

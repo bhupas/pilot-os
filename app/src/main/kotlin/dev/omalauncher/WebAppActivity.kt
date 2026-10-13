@@ -31,16 +31,16 @@ import org.json.JSONObject
 import java.io.File
 import kotlin.concurrent.thread
 
-/** The guest command a web app's desktop entry runs: `Exec=omalauncher-webapp /root/apps/<name>`. */
-const val WEBAPP_COMMAND = "omalauncher-webapp"
+/** The guest command a web app's desktop entry runs: `Exec=pilot-webapp /root/apps/<name>`. */
+const val WEBAPP_COMMAND = "pilot-webapp"
 
 /**
  * A web app an agent made (HTML, CSS and JS in a directory such as /root/apps/<name>), shown as an Android app: full
  * screen, its own task in Recents, Back going back through its pages. Its files are served from
- * https://<name>.omalauncher.invalid/ (a name that never reaches the network, so each app keeps its own storage); a built
- * app (React + shadcn/ui from omalauncher-new-app) is served from its dist/. Added files: /omalauncher-theme.css, the
- * launcher's colors and font as shadcn's theme variables; /omalauncher.css, the same colors with plain-HTML building
- * blocks, for apps made before; and /omalauncher.js, whose `omalauncher.run(command)` runs a Linux command once the
+ * https://<name>.pilot.invalid/ (a name that never reaches the network, so each app keeps its own storage); a built
+ * app (React + shadcn/ui from pilot-new-app) is served from its dist/. Added files: /pilot-theme.css, the
+ * launcher's colors and font as shadcn's theme variables; /pilot.css, the same colors with plain-HTML building
+ * blocks, for apps made before; and /pilot.js, whose `pilot.run(command)` runs a Linux command once the
  * user has allowed this app to.
  */
 class WebAppActivity : ComponentActivity() {
@@ -60,7 +60,7 @@ class WebAppActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         guestDir = intent.data?.path?.trimEnd('/') ?: return finish()
         dir = runtime.proot.hostFile(guestDir).canonicalFile.let { d -> File(d, "dist").takeIf { File(it, "index.html").isFile } ?: d }
-        host = guestDir.substringAfterLast('/').lowercase().replace(Regex("[^a-z0-9-]"), "-").trim('-').ifEmpty { "app" } + ".omalauncher.invalid"
+        host = guestDir.substringAfterLast('/').lowercase().replace(Regex("[^a-z0-9-]"), "-").trim('-').ifEmpty { "app" } + ".pilot.invalid"
         val background = Palette.background.toArgb()
         applySystemBars(this, Palette.isLight)
         @Suppress("DEPRECATION")
@@ -73,7 +73,7 @@ class WebAppActivity : ComponentActivity() {
                 settings.allowFileAccess = false
                 webViewClient = Client()
                 webChromeClient = Chrome()
-                addJavascriptInterface(Bridge(), "omalauncherBridge")
+                addJavascriptInterface(Bridge(), "pilotBridge")
             }
         // The app's content sits between the bars and above the keyboard.
         root =
@@ -113,7 +113,7 @@ class WebAppActivity : ComponentActivity() {
         setTaskDescription(ActivityManager.TaskDescription(name, null, background))
         web.evaluateJavascript(
             "document.querySelectorAll('link[rel=stylesheet]').forEach(l=>{const p=new URL(l.href).pathname;" +
-                "if(p=='/omalauncher.css'||p=='/omalauncher-theme.css')l.href=p+'?'+Date.now()});$darkClass",
+                "if(p=='/pilot.css'||p=='/pilot-theme.css')l.href=p+'?'+Date.now()});$darkClass",
             null,
         )
     }
@@ -136,10 +136,10 @@ class WebAppActivity : ComponentActivity() {
             // Anything on the internet loads as in a browser; only the app's own name is served from here.
             if (request.url.host != host) return null
             return when (val path = request.url.path.orEmpty()) {
-                "/omalauncher.css" -> text("text/css", appCss().also { served = it })
-                "/omalauncher-theme.css" -> text("text/css", themeCss().also { served = appCss() })
-                "/omalauncher.js" -> text("text/javascript", APP_JS + darkClass)
-                "/omalauncher-sans.ttf" -> WebResourceResponse("font/ttf", null, resources.openRawResource(R.font.google_sans_flex))
+                "/pilot.css" -> text("text/css", appCss().also { served = it })
+                "/pilot-theme.css" -> text("text/css", themeCss().also { served = appCss() })
+                "/pilot.js" -> text("text/javascript", APP_JS + darkClass)
+                "/pilot-sans.ttf" -> WebResourceResponse("font/ttf", null, resources.openRawResource(R.font.google_sans_flex))
                 else -> appFile(path)
             }
         }
@@ -262,7 +262,7 @@ class WebAppActivity : ComponentActivity() {
                 "sidebar" to surface, "sidebar-foreground" to fg, "sidebar-primary" to accent, "sidebar-primary-foreground" to onAccent,
                 "sidebar-accent" to tonal, "sidebar-accent-foreground" to fg, "sidebar-border" to border, "sidebar-ring" to accent,
             )
-        return "@font-face{font-family:\"Google Sans Flex\";src:url(/omalauncher-sans.ttf);font-weight:100 1000}\n" +
+        return "@font-face{font-family:\"Google Sans Flex\";src:url(/pilot-sans.ttf);font-weight:100 1000}\n" +
             "html:root{color-scheme:${if (Palette.isLight) "light" else "dark"};" + vars.entries.joinToString("") { (k, v) -> "--$k:$v;" } + "}\n"
     }
 
@@ -275,7 +275,7 @@ class WebAppActivity : ComponentActivity() {
     /** Puts `dark` on the page's root while the launcher's theme is dark, for components' `dark:` styles. */
     private val darkClass get() = "\ndocument.documentElement.classList.toggle('dark',${!Palette.isLight});"
 
-    /** What the page calls through `window.omalauncherBridge`; its replies come back through [APP_JS]'s `_done`. */
+    /** What the page calls through `window.pilotBridge`; its replies come back through [APP_JS]'s `_done`. */
     private inner class Bridge {
         @JavascriptInterface
         fun run(
@@ -299,7 +299,7 @@ class WebAppActivity : ComponentActivity() {
         code: Int,
         out: String,
     ) {
-        if (!isDestroyed) web.evaluateJavascript("omalauncher._done($id,$code,${JSONObject.quote(out)})", null)
+        if (!isDestroyed) web.evaluateJavascript("pilot._done($id,$code,${JSONObject.quote(out)})", null)
     }
 
     /** Runs [command] in the app's directory in Linux: its exit code and output (both streams, the first megabyte). */
@@ -339,17 +339,17 @@ class WebAppActivity : ComponentActivity() {
         ) {
             val intent =
                 Intent(context, WebAppActivity::class.java)
-                    .setData(Uri.Builder().scheme("omalauncher-webapp").path(guestDir).build())
+                    .setData(Uri.Builder().scheme("pilot-webapp").path(guestDir).build())
                     .putExtra(NAME, name)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
-            context.startActivity(intent)
+            context.startActivity(intent, LaunchOrigin.options())
         }
     }
 }
 
-/** `omalauncher.run(command)`, a promise of `{code, out}`, over the bridge's callbacks; `omalauncher.toast(text)`. */
+/** `pilot.run(command)`, a promise of `{code, out}`, over the bridge's callbacks; `pilot.toast(text)`. */
 private const val APP_JS =
-    """(()=>{const w={};let n=1;window.omalauncher={run(c){return new Promise(r=>{const i=n++;w[i]=r;omalauncherBridge.run(i,String(c))})},
+    """(()=>{const w={};let n=1;window.pilot={run(c){return new Promise(r=>{const i=n++;w[i]=r;pilotBridge.run(i,String(c))})},
 _done(i,code,out){const r=w[i];delete w[i];if(r)r({code,out})},
 toast(t){const d=document.createElement("div");d.className="toast";d.textContent=t;document.body.appendChild(d);setTimeout(()=>d.remove(),2500)}}})();"""
 
@@ -360,7 +360,7 @@ toast(t){const d=document.createElement("div");d.className="toast";d.textContent
  * bottom sheet, toasts and an empty state. Colors come from the variables above.
  */
 private const val APP_CSS =
-    """@font-face{font-family:"Google Sans Flex";src:url(/omalauncher-sans.ttf);font-weight:100 1000}
+    """@font-face{font-family:"Google Sans Flex";src:url(/pilot-sans.ttf);font-weight:100 1000}
 :root{--tonal:color-mix(in srgb,var(--accent) 22%,var(--surface));--radius:28px}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;min-height:100%;background:var(--bg);color:var(--fg);font:16px/1.45 "Google Sans Flex",system-ui,sans-serif}

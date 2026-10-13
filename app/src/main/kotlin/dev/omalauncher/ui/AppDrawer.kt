@@ -51,6 +51,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -156,7 +158,77 @@ internal sealed interface AppHit {
     ) : AppHit {
         override val key get() = "b:$id"
     }
+
+    /** A widget on home, found by name in search: picking it shows the home page it's on. */
+    data class Widget(
+        val spec: WidgetSpec,
+    ) : AppHit {
+        override val key get() = "w:" + spec.file.name
+        override val label get() = sentenceCase(spec.name)
+    }
 }
+
+/**
+ * What something in Pilot OS is, so search, the app list and menus name it the same way (docs/MINI_APPS.md): an
+ * app (a full application: Android's, Linux's or Pilot OS's own), a mini app (a small OWL app that opens full screen),
+ * a web app (an app an agent built with web tech), a widget (a tile that lives on home) or a tool (a quick answer
+ * or switch: a sum, a setting, a toggle, a "/" command). [keywords] find them by type in search.
+ */
+internal enum class ItemKind(
+    val label: String,
+    val keywords: List<String>,
+) {
+    // Apps have no keyword: "app" would list every one of them.
+    App("App", emptyList()),
+    MiniApp("Mini app", listOf("mini app", "mini")),
+    WebApp("Web app", listOf("web app")),
+    Widget("Widget", listOf("widget", "tile")),
+    Tool("Tool", listOf("tool")),
+}
+
+internal val AppHit.itemKind: ItemKind
+    get() =
+        when (this) {
+            is AppHit.Linux -> if (app.isWebApp) ItemKind.WebApp else ItemKind.App
+            is AppHit.Builtin -> if (id.startsWith(TOOL) || id.startsWith(SCREEN)) ItemKind.MiniApp else ItemKind.App
+            is AppHit.Android -> ItemKind.App
+            is AppHit.Widget -> ItemKind.Widget
+        }
+
+/** Other words search finds it by: its type, where it runs, and for Pilot OS's own apps what else people call them. */
+private fun AppHit.keywords(): List<String> =
+    itemKind.keywords +
+        when (this) {
+            is AppHit.Linux -> if (app.isWebApp) emptyList() else listOf("linux", "linux app")
+            is AppHit.Builtin -> BUILTIN_KEYWORDS[id].orEmpty()
+            else -> emptyList()
+        }
+
+private val BUILTIN_KEYWORDS =
+    mapOf(
+        "settings" to listOf("preferences", "options", "pilot os"),
+        "store" to listOf("store", "marketplace", "install widgets"),
+        "packages" to listOf("packages", "install", "pacman", "aur"),
+        "agents" to listOf("assistant", "ai", "claude", "codex"),
+        "chat" to listOf("ai", "assistant", "ask", "claude", "codex"),
+    )
+
+/** The line under a result's name: where it runs or what it does, as the kind's tag beside it says what it is. */
+private fun AppHit.detail(runtime: Runtime): String? =
+    when (this) {
+        is AppHit.Linux -> if (app.isWebApp) null else "Linux"
+        is AppHit.Android ->
+            when {
+                app.profile == null -> null
+                app.clone -> "Clone"
+                else -> "Work profile"
+            }
+        is AppHit.Builtin -> runtime.widgets.specs.firstOrNull { it.file.name == file && (id.startsWith(TOOL) || id.startsWith(SCREEN)) }?.description() ?: "Pilot OS"
+        is AppHit.Widget -> spec.description() ?: "On home, page ${spec.page}"
+    }
+
+/** A widget's own description, from its meta { description }. */
+private fun WidgetSpec.description() = program?.meta?.get("description")?.text()?.takeIf { it.isNotBlank() }
 
 /** The drawer's tabs, each listing one profile's apps while the bar is empty. */
 enum class DrawerTab(
@@ -220,7 +292,7 @@ internal fun Modifier.swipeTabs(
 
 /** The launcher's own apps: search and agents, widgets and tools, and its settings, which a long press on home may be set not to open. */
 internal val BuiltinApps by lazy {
-    listOf(AppHit.Builtin("agents", "Search and agents", Icons.Agent), AppHit.Builtin("store", "Widgets", Icons.Toolbox), AppHit.Builtin("packages", "Linux apps", Icons.Store), AppHit.Builtin("settings", "Launcher settings", Icons.Gear))
+    listOf(AppHit.Builtin("agents", "Search and agents", Icons.Agent), AppHit.Builtin("store", "Widget Store", Icons.Toolbox), AppHit.Builtin("packages", "Linux apps", Icons.Store), AppHit.Builtin("settings", "Pilot OS settings", Icons.Gear))
 }
 
 /** The chat with the agent, listed while there's an agent it can talk to (Claude Code), so search and the list find it. */
@@ -248,7 +320,7 @@ internal val AppHit.Builtin.file get() = id.substringAfter(':')
 /** Linux's apps, web apps included, those hidden from the list left out. */
 internal fun linuxHits(runtime: Runtime): List<AppHit> = runtime.linuxApps.map { AppHit.Linux(it) }.filter { it.key !in runtime.hiddenApps.all }
 
-/** A web app an agent made with shadcn (`Exec=omalauncher-webapp <dir>`): listed apart from Linux's own apps. */
+/** A web app an agent made with shadcn (`Exec=pilot-webapp <dir>`): listed apart from Linux's own apps. */
 internal val dev.omalauncher.linux.LinuxApp.isWebApp get() = exec.startsWith("$WEBAPP_COMMAND ")
 
 /** A widget's screen { } listed as an app, by its file. */
@@ -288,13 +360,30 @@ internal class BarSearch(
 
 internal fun allApps(runtime: Runtime): List<AppHit> = linuxHits(runtime) + runtime.androidApps.apps.map { AppHit.Android(it) } + launcherApps(runtime)
 
+/** The widgets on home that search finds by name: those with a screen are listed as mini apps already. Home's pages only. */
+private fun homeWidgets(runtime: Runtime): List<AppHit> =
+    if (LauncherStyle.home != HomeLayout.Pages) {
+        emptyList()
+    } else {
+        runtime.widgets.specs.filter { it.program != null && it.program.screen == null && !runtime.widgets.isTool(it) && runtime.widgets.isOnHome(it) }.map { AppHit.Widget(it) }
+    }
+
 internal fun searchApps(
     runtime: Runtime,
     query: String,
 ): BarSearch {
-    if (query.isBlank()) return BarSearch(emptyList(), false)
+    // "/" is for commands: what's typed after it is no app's name.
+    if (query.isBlank() || query.trimStart().startsWith("/")) return BarSearch(emptyList(), false)
     val now = System.currentTimeMillis()
-    val ranked = rankMatches(allApps(runtime), query, { it.label }, boost = { (runtime.usage.score(it.key, now) * 10).toInt() }, alias = { it.alias })
+    val ranked =
+        rankMatches(
+            allApps(runtime) + homeWidgets(runtime),
+            query,
+            { it.label },
+            boost = { (runtime.usage.score(it.key, now) * 10).toInt() },
+            alias = { it.alias },
+            keywords = { it.keywords() },
+        )
     return BarSearch(ranked.map { it.first }, ranked.firstOrNull()?.let { isStrongMatch(it.second, query) } == true)
 }
 
@@ -384,28 +473,31 @@ private fun AppHit.actions(handlers: AppHandlers): List<AppAction> {
                 AppAction(Icons.Info, "App info") { handlers.info(app) },
                 if (app.system) null else AppAction(Icons.Delete, "Uninstall", red = true) { handlers.uninstall(app) },
             )
+        // Picked, it shows where it is on home; its own menu is there.
+        is AppHit.Widget -> emptyList()
     }
 }
 
-/** What an app is, under its name in its menu: Android apps need no word, as Pixel's menus show them. */
+/** What an app is, under its name in its menu: its type, and where it runs; a plain Android app needs no word, as Pixel's menus show them. */
 private val AppHit.kind: String?
     get() =
         when (this) {
-            is AppHit.Linux -> if (app.isWebApp) "Web app" else "Linux app"
-            is AppHit.Builtin -> if (id.startsWith(TOOL) || id.startsWith(SCREEN)) "Mini app" else "Launcher"
+            is AppHit.Linux -> if (app.isWebApp) "Web app" else "App · Linux"
+            is AppHit.Builtin -> if (itemKind == ItemKind.MiniApp) "Mini app" else "App · Pilot OS"
             // The briefcase or clone mark on the icon says it too, but not in the list by name.
             is AppHit.Android ->
                 when {
                     app.profile == null -> null
-                    app.clone -> "Clone"
-                    else -> "Work app"
+                    app.clone -> "App · Clone"
+                    else -> "App · Work profile"
                 }
+            is AppHit.Widget -> "Widget"
         }
 
 /** The app's own shortcuts, listed above its menu as stock launchers do; Linux apps have none. */
 private fun AppHit.shortcuts(handlers: AppHandlers): List<Pair<String, () -> Unit>> =
     when (this) {
-        is AppHit.Linux, is AppHit.Builtin -> emptyList()
+        is AppHit.Linux, is AppHit.Builtin, is AppHit.Widget -> emptyList()
         is AppHit.Android -> handlers.shortcuts(app)
     }
 
@@ -415,6 +507,7 @@ private fun AppHit.icons(runtime: Runtime): Triple<ImageBitmap?, ImageBitmap?, I
         is AppHit.Linux -> Triple(runtime.linuxIcons[app.id], runtime.linuxMasks[app.id], if (app.exec == FILES_COMMAND) Icons.Folder else null)
         is AppHit.Android -> Triple(runtime.androidApps.icons[app.key], runtime.androidApps.masks[app.key], null)
         is AppHit.Builtin -> Triple(null, null, glyph)
+        is AppHit.Widget -> Triple(null, null, Icons.Apps)
     }
 
 /**
@@ -431,23 +524,27 @@ private fun HitCell(
     val (icon, mask, glyph) = hit.icons(runtime)
     var menuOpen by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
+    val press = remember { MutableInteractionSource() }
     Column(
         Modifier
             .fillMaxWidth()
+            .pressScale(press)
             .alpha(if (hit.paused(runtime)) PausedAlpha else 1f)
             .clip(LauncherStyle.shape(16.dp))
             .then(if (selected) Modifier.background(Palette.tonal) else Modifier)
             .combinedClickable(
+                interactionSource = press,
+                indication = LocalIndication.current,
                 onClick = { handlers.launch(hit) },
                 onLongClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     menuOpen = true
                 },
-            ).padding(horizontal = 4.dp, vertical = 10.dp),
+            ).padding(horizontal = 4.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        AppIcon(hit.label, icon, mask, glyph, 52.dp, hit.spoken)
-        Spacer(Modifier.height(6.dp))
+        AppIcon(hit.label, icon, mask, glyph, 48.dp, hit.spoken)
+        Spacer(Modifier.height(4.dp))
         BasicText(hit.label, style = Mono.copy(fontSize = TextSize.Small, textAlign = TextAlign.Center), maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (menuOpen) AppSheet(runtime, hit, handlers, onDismiss = { menuOpen = false })
     }
@@ -517,6 +614,7 @@ internal fun AppPanel(
         }
 
     val context = LocalContext.current
+    val haptics = rememberHaptics()
     val linux = linuxState == LinuxState.Installed
 
     fun done() {
@@ -540,7 +638,7 @@ internal fun AppPanel(
     val answer = remember(query) { Calculator.evaluate(query) }
     // Kept until the next results arrive, so the card doesn't blink with every letter typed.
     val contacts by produceState(emptyList<Contact>(), query, contactsAllowed) {
-        if (!contactsAllowed || query.isBlank() || Calculator.isSum(query)) {
+        if (!contactsAllowed || query.isBlank() || Calculator.isSum(query) || query.trimStart().startsWith("/")) {
             value = emptyList()
             return@produceState
         }
@@ -550,6 +648,8 @@ internal fun AppPanel(
     val whatsApp = runtime.androidApps.apps.firstOrNull { it.component.packageName == WHATSAPP && it.profile == null }
     // What Enter does with no app picked; the bar's picker decides between the agent and a search engine.
     val enter = enterAction(query, linux)
+    // "/" and the start of a command: the commands card says what Enter does.
+    val commandMode = makeShortcut(query) == null && makeCommands(query).isNotEmpty()
 
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         // Full width: a wide screen fits more icons in each row rather than leaving the sides empty.
@@ -566,7 +666,7 @@ internal fun AppPanel(
                         Modifier.weight(1f).clipToBounds().swipeTabs(runtime, state),
                         transitionSpec = {
                             val sign = if (targetState.ordinal > initialState.ordinal) 1 else -1
-                            slideInHorizontally { it * sign } togetherWith slideOutHorizontally { -it * sign }
+                            slideInHorizontally(Motion.spatial()) { it * sign } togetherWith slideOutHorizontally(Motion.spatial()) { -it * sign }
                         },
                         label = "drawer tab",
                     ) { shown ->
@@ -591,6 +691,7 @@ internal fun AppPanel(
                             item(key = "answer") {
                                 // Enter copies it unless an app is picked, so it takes the highlight the enter row would.
                                 AnswerCard(query, Calculator.format(value), selected = highlighted == -1) {
+                                    haptics.confirm()
                                     copyToClipboard(context, Calculator.format(value))
                                     done()
                                 }
@@ -600,7 +701,12 @@ internal fun AppPanel(
                             if (LauncherStyle.textAppList) {
                                 // One card, the best match at its bottom by the bar (the list grows upward).
                                 search.hits.forEachIndexed { i, hit ->
-                                    item(key = "t:${hit.key}") { HitRow(runtime, hit, handlers, top = i == search.hits.lastIndex, bottom = i == 0, selected = i == highlighted) }
+                                    // Results slide to their new places as typing reorders them, rather than jumping.
+                                    item(key = "t:${hit.key}") {
+                                        Box(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = Motion.spatial())) {
+                                            HitRow(runtime, hit, handlers, top = i == search.hits.lastIndex, bottom = i == 0, selected = i == highlighted)
+                                        }
+                                    }
                                 }
                             } else {
                                 search.hits.chunked(columns).forEachIndexed { r, cells ->
@@ -612,30 +718,32 @@ internal fun AppPanel(
                                     }
                                 }
                             }
-                            item(key = "h:apps") { Section("Apps") }
+                            item(key = "h:apps") { Section("Results") }
                         } else if (!slash && answer == null) {
-                            // Nothing installed does it: say so, and offer to make it, which is what the launcher is for.
-                            item(key = "make-it") {
-                                MakeCard(query.trim()) { making ->
-                                    make(runtime, state, making, query.trim())
-                                    done()
-                                }
-                            }
+                            // Search only finds what's there; making something is a "/" command, so say where it is.
                             item(key = "no-apps") {
-                                BasicText("No apps match", Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp), style = Mono.copy(color = Palette.muted, textAlign = TextAlign.Center))
+                                BasicText(
+                                    "Nothing matches. Type / for commands",
+                                    Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(top = 16.dp, bottom = 4.dp),
+                                    style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small, textAlign = TextAlign.Center),
+                                )
                             }
                         }
                         if (slash && makeShortcut(query) == null) {
+                            // "/" is command mode: the commands that what's typed could become, by the bar, then the
+                            // quick settings above them, as Searcho's "/" shows them.
+                            val commands = makeCommands(query)
+                            if (commands.isNotEmpty()) {
+                                item(key = "make") {
+                                    CommandsCard(commands) { making ->
+                                        make(runtime, state, making, "")
+                                        done()
+                                    }
+                                }
+                                item(key = "h:make") { Section("Commands") }
+                            }
                             item(key = "toggles") { QuickToggles(onDone = ::done) }
                             item(key = "h:toggles") { Section("Quick settings") }
-                            // Above the toggles: what else "/" does.
-                            item(key = "make") {
-                                MakeCard("") { making ->
-                                    make(runtime, state, making, "")
-                                    done()
-                                }
-                            }
-                            item(key = "h:make") { Section("Make") }
                         }
                         // Not for "/" shortcuts or a sum, which no app searches for.
                         val searchIn = if (slash || answer != null) emptyList() else inAppSearches(runtime)
@@ -651,7 +759,7 @@ internal fun AppPanel(
                         if (contacts.isNotEmpty()) {
                             item(key = "contacts") { ContactsCard(runtime, contacts, whatsApp, onDone = ::done) }
                             item(key = "h:contacts") { Section("Contacts") }
-                        } else if (!contactsAllowed && !contactsDeclined && answer == null && query.any(Char::isLetter) && makeShortcut(query) == null) {
+                        } else if (!contactsAllowed && !contactsDeclined && answer == null && query.any(Char::isLetter) && !slash) {
                             item(key = "contacts-allow") {
                                 AllowContactsRow(onAllow = { askContacts.launch(Manifest.permission.READ_CONTACTS) }, onNo = ::declineContacts)
                             }
@@ -661,7 +769,7 @@ internal fun AppPanel(
                 if (query.isNotBlank()) {
                     // The one row above the bar while typing: where Enter sends it, as the bar's picker says. A sum's
                     // answer card is its own enter row.
-                    if (enter !is EnterAction.Copy) {
+                    if (enter !is EnterAction.Copy && !commandMode) {
                         EnterRow(runtime, enter, query, selected = highlighted == -1) {
                             when (enter) {
                                 // The bar sends it, to the chat or a terminal, and clears itself.
@@ -818,34 +926,38 @@ private fun EnterRow(
 }
 
 /**
- * Making a widget or an app: for "/", each asks what it should do; when nothing installed matches what's typed
- * ([description]), the agent makes one that does it.
+ * The "/" commands that make something: each asks what it should do, then an agent makes it. Only "/" lists them,
+ * so search itself stays to what's there.
  */
 @Composable
-private fun MakeCard(
-    description: String,
+private fun CommandsCard(
+    commands: List<Making>,
     onMake: (Making) -> Unit,
 ) {
     ResultCard(
-        *Making.entries
+        *commands
             .map { making ->
                 @Composable {
                     ResultRow(
-                        buildAnnotatedString {
-                            append(sentenceCase("make ${making.what}"))
-                            if (description.isNotEmpty()) {
-                                append(": ")
-                                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(description) }
-                            }
-                        },
-                        "Or type /${making.word} and what it should do",
+                        making.command,
+                        "Describe ${making.what} and your agent makes it",
                         icon = { RowIcon(if (making == Making.App) Icons.Apps else Icons.Toolbox, Palette.tonal) },
                         onClick = { onMake(making) },
-                    )
+                    ) { KindTag(ItemKind.Tool) }
                 }
             }.toTypedArray(),
     )
 }
+
+/** What a result is (ItemKind), as a small tonal pill at its end, so a mini app isn't taken for an app. */
+@Composable
+private fun KindTag(kind: ItemKind) =
+    BasicText(
+        kind.label,
+        Modifier.padding(start = 8.dp).clip(CircleShape).background(Palette.tonal).padding(horizontal = 8.dp, vertical = 3.dp),
+        style = Mono.copy(fontSize = 11.sp, color = Palette.muted, fontWeight = FontWeight.Medium),
+        maxLines = 1,
+    )
 
 /** A sum's answer, large, over the sum as typed; a tap (or Enter, while it's [selected]) copies it. */
 @Composable
@@ -1031,7 +1143,7 @@ private fun AppList(
     val (webApps, linuxApps) = (if (!work && linuxState == LinuxState.Installed) linuxHits(runtime) else emptyList()).partition { (it as AppHit.Linux).app.isWebApp }
     // Above Android's letters, the strip reaches the top (the row and the launcher's apps), mini apps, web apps and Linux's apps.
     val letters = remember(entries, widgets.isEmpty(), webApps.isEmpty(), linuxApps.isEmpty()) {
-        listOf(TOP) + listOfNotNull(MINI.takeIf { widgets.isNotEmpty() }, WEB.takeIf { webApps.isNotEmpty() }, LINUX.takeIf { linuxApps.isNotEmpty() }) + entries.filterIsInstance<Char>()
+        listOf(TOP) + listOfNotNull(MINI.takeIf { widgets.isNotEmpty() }, WEB.takeIf { webApps.isNotEmpty() }, LINUX.takeIf { linuxApps.isNotEmpty() }) + entries.mapNotNull { it.letter }
     }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -1040,14 +1152,18 @@ private fun AppList(
         // The letters take their strip at the end; the grid gets the rest.
         val columns = gridColumns(maxWidth - if (indexed) IndexWidth else 0.dp)
         // Android's apps in the list's order, as the grid's rows.
-        val sorted = remember(entries) { entries.filterIsInstance<ListedApp>().map { it.hit } }
+        val sorted = remember(entries) { entries.map { it.hit } }
+        // The list starts a fifth of the way down, under a large title, so its first rows are in a thumb's reach,
+        // as One UI's lists start; scrolling takes the title away.
+        val reach = maxHeight * 0.2f
         val androidRows = remember(sorted, columns) { sorted.chunked(columns) }
         Row(Modifier.fillMaxSize()) {
             LazyColumn(
                 Modifier.weight(1f).fillMaxHeight().nestedScroll(pullToClose),
                 state = listState,
-                contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp),
+                contentPadding = PaddingValues(bottom = 8.dp),
             ) {
+                item(key = "title") { ListTitle(if (work) "Work apps" else "Apps", reach) }
                 if (tools.isNotEmpty()) item(key = "tools") { ToolsRow(tools, handlers) }
 
                 fun iconRow(
@@ -1073,7 +1189,8 @@ private fun AppList(
                         items(apps, key = { "a:" + it.key }) { hit -> TextAppRow(runtime, hit, handlers) }
                     }
                 }
-                section("launcher", launcher)
+                // Pilot OS's own apps: the chat, the store, Linux apps and settings.
+                section("Pilot OS", launcher)
                 section("mini apps", widgets)
                 section("web apps", webApps)
                 when {
@@ -1086,17 +1203,13 @@ private fun AppList(
                 if (icons) {
                     androidRows.forEachIndexed { r, cells -> iconRow("android:$r", cells) }
                 } else {
-                    items(entries, key = { if (it is Char) "h:$it" else "a:" + (it as ListedApp).hit.key }) { entry ->
-                        if (entry is Char) {
-                            BasicText(entry.toString(), Modifier.padding(start = 8.dp, top = 16.dp, bottom = 2.dp), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small, fontWeight = FontWeight.SemiBold))
-                        } else {
-                            TextAppRow(runtime, (entry as ListedApp).hit, handlers)
-                        }
-                    }
+                    items(entries, key = { "a:" + it.hit.key }) { entry -> TextAppRow(runtime, entry.hit, handlers, entry.letter) }
                 }
             }
             // How many of the list's items a section takes: its label, then its apps (rows of them as icons).
             fun sectionItems(apps: List<AppHit>) = if (apps.isEmpty()) 0 else 1 + if (icons) (apps.size + columns - 1) / columns else apps.size
+            // The title, then the row of mini apps.
+            val head = 1 + if (tools.isNotEmpty()) 1 else 0
             if (indexed) {
                 AlphabetIndex(letters) { letter ->
                     // The top, Linux's label after the tools and the launcher's apps, or Android's: their items end
@@ -1104,11 +1217,11 @@ private fun AppList(
                     val item =
                         when (letter) {
                             TOP -> 0
-                            MINI -> (if (tools.isNotEmpty()) 1 else 0) + listOf(launcher).sumOf(::sectionItems)
-                            WEB -> (if (tools.isNotEmpty()) 1 else 0) + listOf(launcher, widgets).sumOf(::sectionItems)
-                            LINUX -> (if (tools.isNotEmpty()) 1 else 0) + listOf(launcher, widgets, webApps).sumOf(::sectionItems)
+                            MINI -> head + listOf(launcher).sumOf(::sectionItems)
+                            WEB -> head + listOf(launcher, widgets).sumOf(::sectionItems)
+                            LINUX -> head + listOf(launcher, widgets, webApps).sumOf(::sectionItems)
                             else -> {
-                                val (count, at) = if (icons) androidRows.size to sorted.indexOfFirst { indexLetter(it.label) == letter } / columns else entries.size to entries.indexOf(letter)
+                                val (count, at) = if (icons) androidRows.size to sorted.indexOfFirst { indexLetter(it.label) == letter } / columns else entries.size to entries.indexOfFirst { it.letter == letter }
                                 listState.layoutInfo.totalItemsCount - count + at
                             }
                         }
@@ -1186,9 +1299,10 @@ private fun LinuxOffer(
     }
 }
 
-/** An app in the list, under its letter. */
+/** An app in the list; the first of each letter shows the letter beside it. */
 private class ListedApp(
     val hit: AppHit,
+    val letter: Char?,
 )
 
 /** The letter an app files under: its first letter without accents, or # for digits and symbols. */
@@ -1197,11 +1311,25 @@ private fun indexLetter(label: String): Char {
     return if (first in 'A'..'Z') first else '#'
 }
 
-/** [apps] by name, each letter's apps after the letter itself; # first, as stock launchers sort it. */
-private fun textEntries(apps: List<AppHit>): List<Any> {
+/** [apps] by name, the first of each letter carrying it; # first, as stock launchers sort it. */
+private fun textEntries(apps: List<AppHit>): List<ListedApp> {
     val groups = apps.sortedWith(compareBy<AppHit>({ indexLetter(it.label).let { c -> if (c == '#') ' ' else c } }, { it.label.lowercase() })).groupBy { indexLetter(it.label) }
-    return groups.flatMap { (letter, group) -> listOf(letter) + group.map(::ListedApp) }
+    return groups.flatMap { (letter, group) -> group.mapIndexed { i, hit -> ListedApp(hit, letter.takeIf { i == 0 }) } }
 }
+
+/** The list's large title, at the bottom of [height] of room: what keeps its first rows within a thumb's reach. */
+@Composable
+private fun ListTitle(
+    title: String,
+    height: Dp,
+) {
+    Box(Modifier.fillMaxWidth().height(height.coerceAtLeast(56.dp)).padding(start = 8.dp, bottom = 4.dp), contentAlignment = Alignment.BottomStart) {
+        BasicText(title, style = Mono.copy(fontSize = 32.sp, fontWeight = FontWeight.SemiBold))
+    }
+}
+
+/** Room at a row's start for its letter, so every name lines up whether or not it starts a letter. */
+private val LetterGutter = 28.dp
 
 /**
  * One app in the list by name, as minimal launchers list them (its section says whether it's a Linux app).
@@ -1212,12 +1340,16 @@ private fun TextAppRow(
     runtime: Runtime,
     hit: AppHit,
     handlers: AppHandlers,
+    /** The letter it starts, shown beside it when it's the first app of that letter. */
+    letter: Char? = null,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
+    // 40dp tall, the whole width a target: tighter than a settings row, still easy to hit.
     Row(
         Modifier
             .fillMaxWidth()
+            .heightIn(min = 40.dp)
             .alpha(if (hit.paused(runtime)) PausedAlpha else 1f)
             .clip(CircleShape)
             .combinedClickable(
@@ -1226,9 +1358,10 @@ private fun TextAppRow(
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     menuOpen = true
                 },
-            ).padding(horizontal = 8.dp, vertical = 11.dp),
+            ).padding(end = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        BasicText(letter?.toString().orEmpty(), Modifier.width(LetterGutter), style = Mono.copy(color = Palette.accent, fontSize = TextSize.Small, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center))
         BasicText(hit.label, Modifier.weight(1f, fill = false), style = Mono.copy(fontSize = TextSize.Large), maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (menuOpen) AppSheet(runtime, hit, handlers, onDismiss = { menuOpen = false })
     }
@@ -1261,8 +1394,7 @@ private fun HitRow(
         if (!top) Box(Modifier.padding(start = 64.dp).fillMaxWidth().height(1.dp).background(Palette.border))
         ResultRow(
             hit.label,
-            // Launcher apps need no word in search, where they're asked for by name.
-            hit.kind.takeIf { hit !is AppHit.Builtin },
+            hit.detail(runtime),
             icon = { Box(Modifier.padding(end = 14.dp).alpha(if (hit.paused(runtime)) PausedAlpha else 1f)) { AppIcon(hit.label, icon, mask, glyph, 36.dp, hit.spoken) } },
             selected = selected,
             onLongClick = {
@@ -1270,7 +1402,10 @@ private fun HitRow(
                 menuOpen = true
             },
             onClick = { handlers.launch(hit) },
-        ) { if (menuOpen) AppSheet(runtime, hit, handlers, onDismiss = { menuOpen = false }) }
+        ) {
+            KindTag(hit.itemKind)
+            if (menuOpen) AppSheet(runtime, hit, handlers, onDismiss = { menuOpen = false })
+        }
     }
 }
 
@@ -1285,19 +1420,25 @@ private fun ToolsRow(
 ) {
     // An equal share of the width each, so they sit centered across it, as MINIMAA's row does (settings › app list
     // keeps it to four at most).
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp)) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         for (tool in tools) {
             val glyph = (tool as? AppHit.Builtin)?.glyph ?: Icons.Tool
+            val press = remember { MutableInteractionSource() }
             Column(
-                Modifier.weight(1f).clip(LauncherStyle.shape(16.dp)).clickable { handlers.launch(tool) }.padding(vertical = 4.dp),
+                Modifier
+                    .weight(1f)
+                    .pressScale(press)
+                    .clip(LauncherStyle.shape(16.dp))
+                    .clickable(press, LocalIndication.current) { handlers.launch(tool) }
+                    .padding(vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Box(Modifier.size(48.dp).clip(CircleShape).background(Palette.tonal), contentAlignment = Alignment.Center) {
-                    Image(glyph, null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(Palette.foreground))
+                Box(Modifier.size(44.dp).clip(CircleShape).background(Palette.tonal), contentAlignment = Alignment.Center) {
+                    Image(glyph, null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(Palette.foreground))
                 }
                 BasicText(
                     tool.label,
-                    Modifier.padding(top = 6.dp),
+                    Modifier.padding(top = 4.dp),
                     style = Mono.copy(fontSize = TextSize.Small, textAlign = TextAlign.Center),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1388,7 +1529,7 @@ private fun AlphabetIndex(
 /** A section's label in the list and the search results: accent, sentence case, above its card (as settings' groups). */
 @Composable
 internal fun Section(title: String) {
-    BasicText(sentenceCase(title), Modifier.padding(start = 8.dp, top = 24.dp, bottom = 8.dp), style = Mono.copy(color = Palette.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold))
+    BasicText(sentenceCase(title), Modifier.padding(start = 8.dp, top = 16.dp, bottom = 6.dp), style = Mono.copy(color = Palette.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold))
 }
 
 /**

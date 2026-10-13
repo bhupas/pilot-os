@@ -209,6 +209,7 @@ internal fun QuickToggles(
         open(context, Intent(action))
         onDone()
     }
+    val haptics = rememberHaptics()
     val toggles =
         listOfNotNull(
             torchId?.let { id -> Toggle("Torch", Icons.Torch, torch) { runCatching { cameras.setTorchMode(id, !torch) } } },
@@ -221,7 +222,14 @@ internal fun QuickToggles(
     // A card as the other results are; on the glance card, just the row.
     Row(Modifier.fillMaxWidth().then(if (framed) Modifier.padding(vertical = 6.dp).clip(LauncherStyle.shape(28.dp)).background(Palette.surface).padding(vertical = 12.dp) else Modifier)) {
         for (t in toggles) {
-            Column(Modifier.weight(1f).clip(LauncherStyle.shape(16.dp)).clickable(onClick = t.tap).padding(vertical = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                Modifier.weight(1f).clip(LauncherStyle.shape(16.dp)).clickable {
+                    // The torch flips here; the others open their panel.
+                    t.on?.let { haptics.toggle(!it) }
+                    t.tap()
+                }.padding(vertical = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 // On is the accent, as a switch's track; off, a tonal circle.
                 Box(
                     Modifier.size(48.dp).clip(CircleShape).background(if (t.on == true) Palette.accent else Palette.tonal),

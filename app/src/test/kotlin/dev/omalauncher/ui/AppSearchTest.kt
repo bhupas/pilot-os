@@ -66,6 +66,27 @@ class AppSearchTest {
         assertEquals(listOf("WhatsApp work"), ranked("whatsapp work") { 0 }.map { it.first.second })
     }
 
+    @Test fun oneTypoStillFinds() {
+        val more = apps + "Spotify"
+        assertEquals("Spotify", rankMatches(more, "spotfy", { it }).first().first)
+        assertEquals("Firefox", rankMatches(more, "fierfox", { it }).first().first)
+        assertEquals("Calculator", rankMatches(more, "calcualtor", { it }).first().first)
+        // Short words would match too much, and a typo never opens on Enter.
+        assertTrue(rankMatches(more, "fxe", { it }).none { it.first == "Firefox" })
+        assertFalse(opensApp("calcualtor"))
+    }
+
+    @Test fun keywordsFindByTypeBelowNames() {
+        val items = listOf("Webull" to listOf("app"), "Notes" to listOf("mini app", "widget"), "Groceries" to listOf("web app"))
+        val ranked = { q: String -> rankMatches(items, q, { it.first }, keywords = { it.second }).map { it.first.first } }
+        assertEquals(listOf("Notes"), ranked("mini"))
+        assertEquals(listOf("Notes"), ranked("widgets"))
+        // The name Webull starts with "web": it comes before the web app found by its type.
+        assertEquals(listOf("Webull", "Groceries"), ranked("web"))
+        // One letter is a name to start, not a type.
+        assertEquals(listOf("Webull"), ranked("w"))
+    }
+
     @Test fun noMatchIsEmpty() {
         assertTrue(rankMatches(apps, "zzz", { it }).isEmpty())
         assertTrue(rankMatches(apps, "  ", { it }).isEmpty())

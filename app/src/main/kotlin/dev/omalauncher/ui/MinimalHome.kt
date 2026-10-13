@@ -101,7 +101,7 @@ internal fun PagesHome(
 ) {
     Column(modifier) {
         // Typing in a terminal tile, the header slides away so the tile gets the screen above the keyboard.
-        AnimatedVisibility(LauncherStyle.homeClock && runtime.terminals.active == null, enter = expandVertically(), exit = shrinkVertically()) {
+        AnimatedVisibility(LauncherStyle.homeClock && runtime.terminals.active == null, enter = expandVertically(Motion.spatial()), exit = shrinkVertically(Motion.exit())) {
             SelectableClock(
                 onStyle = runtime.themes::setClockStyle,
                 Modifier.padding(top = 12.dp, start = 12.dp, end = 12.dp),
@@ -197,7 +197,14 @@ internal fun HomeHero(
                 HomeClock(clockSize, onLongClick = hold)
                 NowPlaying()
             }
-        spec != null -> HeroWidget(runtime, state, spec, modifier.height(height), actions)
+        spec != null ->
+            HeroWidget(runtime, state, spec, modifier.height(height)) { done ->
+                EditAction("edit") {
+                    done()
+                    editWidget(runtime, state, spec)
+                }
+                actions(done)
+            }
         else -> HomeTerminal(runtime, onSetUp = { state.linuxOpen = true }, modifier.height(height), actions)
     }
     if (choosing) {
@@ -246,10 +253,7 @@ private fun HeroWidget(
             waitsForLinux = if (engine.waitsForLinux(spec)) linux else null,
             onInstallLinux = { state.linuxOpen = true },
             opens = spec.program?.screen != null || engine.isTool(spec),
-            onFix = { log ->
-                val agent = runtime.agents.default
-                if (agent == null) state.agentsOpen = true else runtime.terminal(dev.omalauncher.widgets.fixDependenciesCommand(agent.bin, spec, log), "Fix ${spec.name}", agent)
-            },
+            onFix = { log -> editWidget(runtime, state, spec, dev.omalauncher.widgets.dependencyProblem(spec, log)) },
             onLongPress = {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 selected = true

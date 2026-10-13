@@ -314,6 +314,7 @@ internal fun HomeGrid(
     per: Int = 1,
 ) {
     val haptics = LocalHapticFeedback.current
+    val feel = rememberHaptics()
     val scope = rememberCoroutineScope()
 
     BoxWithConstraints(modifier) {
@@ -505,6 +506,8 @@ internal fun HomeGrid(
                             }
                         }
                         layout.save()
+                        // Set down where it now stays.
+                        if (moved) feel.drop()
                         return moved
                     }
 

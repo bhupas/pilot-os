@@ -38,8 +38,7 @@ internal fun PagesSheet(
 ) {
     val engine = runtime.widgets
     val fixed = LauncherStyle.pageCount
-    // The pages home shows (see Home): a set number, or the ones that hold something.
-    val pages = if (fixed > 0) (1..maxOf(fixed, engine.pages.max())).toList() else engine.pages
+    val pages = shownPages(engine)
     var removing by remember { mutableStateOf<Int?>(null) }
     TileSheet("Home pages", if (fixed > 0) "${pages.size} pages" else "Pages come and go with what's on them", onDismiss) {
         pages.forEachIndexed { i, page ->
@@ -128,4 +127,10 @@ private fun remove(
     engine.itemsOn(page).forEach(engine::removeFromHome)
     for (later in pages.filter { it > page }) engine.itemsOn(later).forEach { engine.moveToPage(it, later - 1) }
     if (LauncherStyle.pageCount > 0) runtime.themes.setPageCount((LauncherStyle.pageCount - 1).coerceAtLeast(1))
+}
+
+/** The pages home shows (see Home), by number: a set number of them, or the ones that hold something. */
+internal fun shownPages(engine: dev.omalauncher.widgets.WidgetEngine): List<Int> {
+    val fixed = LauncherStyle.pageCount
+    return if (fixed > 0) (1..maxOf(fixed, engine.pages.max())).toList() else engine.pages
 }

@@ -108,7 +108,7 @@ fun SettingsScreen(
             is LinuxState.Installing -> "installing" + (l.progress?.let { " ${(it * 100).toInt()}%" } ?: "") + " · ${l.stage.label}"
             is LinuxState.Failed -> "setup stopped · retry"
             LinuxState.Removing -> "removing…"
-            else -> "not installed · install Arch Linux for terminal apps and agents"
+            else -> "not installed · install Linux for terminal apps and agents"
         }
     val store = runtime.themes
     val apps = runtime.androidApps
@@ -246,7 +246,7 @@ fun SettingsScreen(
                         { ChoiceRow(Icons.Gear, "long press", LONG_PRESS.map { it.label }, LONG_PRESS.indexOf(LauncherStyle.longPress).coerceAtLeast(0)) { store.setLongPress(LONG_PRESS[it]) } },
                     )
                     BasicText(
-                        "Swipe up to the app list opens it with the keyboard down to browse; to search, with it up, ready to type. Locking the screen needs Omalauncher turned on in Android's accessibility settings.",
+                        "Swipe up to the app list opens it with the keyboard down to browse; to search, with it up, ready to type. Locking the screen needs Pilot OS turned on in Android's accessibility settings.",
                         Modifier.padding(start = 4.dp, top = 8.dp, end = 4.dp),
                         style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
                     )
@@ -277,7 +277,7 @@ fun SettingsScreen(
                     // The page is About already: no section label over its one card.
                     Spacer(Modifier.height(8.dp))
                     GroupCard(
-                        { NavRow(Icons.TextFile, "licenses", "open source software in Omalauncher", onLicenses) },
+                        { NavRow(Icons.TextFile, "licenses", "open source software in Pilot OS", onLicenses) },
                         {
                             Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 16.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 RowIcon(Icons.Info)
@@ -446,7 +446,7 @@ internal fun Modifier.groupedRow(
     first: Boolean,
     last: Boolean,
     inset: Dp = 64.dp,
-    /** Tonal for a picked row (docs/DESIGN.md). */
+    /** Tonal for a picked row (docs/DESIGN_SYSTEM.md). */
     fill: Color = Palette.surface,
 ): Modifier {
     val top = if (first) 28.dp else 0.dp
@@ -488,8 +488,15 @@ internal fun SwitchRow(
 @Composable
 /** Material's switch: off, an outlined track with a small muted knob; on, the accent track with a large knob. */
 internal fun Switch(checked: Boolean) {
-    val knob by animateDpAsState(if (checked) 24.dp else 16.dp, label = "switch")
-    val x by animateDpAsState(if (checked) 24.dp else 6.dp, label = "switch")
+    val knob by animateDpAsState(if (checked) 24.dp else 16.dp, Motion.fastSpatial(), label = "switch")
+    val x by animateDpAsState(if (checked) 24.dp else 6.dp, Motion.spatial(), label = "switch")
+    // Felt as it flips (not when first shown): on and off feel different where the phone can tell them apart.
+    val haptics = rememberHaptics()
+    val shown = remember { mutableStateOf(checked) }
+    LaunchedEffect(checked) {
+        if (checked != shown.value) haptics.toggle(checked)
+        shown.value = checked
+    }
     Box(
         Modifier
             .size(width = 52.dp, height = 32.dp)

@@ -201,7 +201,7 @@ class AndroidAppCatalog(
             return
         }
         // Uninstalled or disabled since the list was loaded.
-        runCatching { launcherApps.startMainActivity(component, user, null, null) }
+        runCatching { launcherApps.startMainActivity(component, user, LaunchOrigin.bounds(), LaunchOrigin.options()) }
             .onFailure { Log.w(TAG, "cannot open $component in $user", it) }
     }
 
@@ -272,7 +272,7 @@ class AndroidAppCatalog(
     }
 
     fun startShortcut(shortcut: ShortcutInfo) {
-        runCatching { launcherApps.startShortcut(shortcut, null, null) }
+        runCatching { launcherApps.startShortcut(shortcut, LaunchOrigin.bounds(), LaunchOrigin.options()) }
             .onFailure { Log.w(TAG, "cannot start shortcut ${shortcut.id} of ${shortcut.`package`}", it) }
     }
 

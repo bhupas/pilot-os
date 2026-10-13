@@ -18,6 +18,17 @@ private fun icon(
 
 /** The glyphs the launcher and Files use; tint with ColorFilter.tint. */
 object Icons {
+    /** Pilot OS's mark (art/app-icon.svg): a P whose bowl is a ring around the pilot light; the hole winds the other way. */
+    val Pilot by lazy {
+        icon(
+            "pilot",
+            "M6.43,3.54a1.61,1.61 0,0 1,1.61 1.61v14.56a1.61,1.61 0,0 1,-3.22 0v-14.56a1.61,1.61 0,0 1,1.61 -1.61z" +
+                "M12,3.11a7.18,7.18 0,1 1,0 14.36a7.18,7.18 0,1 1,0 -14.36z" +
+                "M12,6.33a3.96,3.96 0,1 0,0 7.92a3.96,3.96 0,1 0,0 -7.92z" +
+                "M12,8.47a1.82,1.82 0,1 1,0 3.64a1.82,1.82 0,1 1,0 -3.64z",
+        )
+    }
+
     val Gear by lazy {
         icon(
             "gear",
@@ -241,7 +252,8 @@ object Icons {
         )
     }
     val Send by lazy { icon("send", "M4,12l1.41,1.41L11,7.83V20h2V7.83l5.58,5.59L20,12l-8,-8 -8,8z") }
-    val Stop by lazy { icon("stop", "M7,7h10v10H7z") }
+    /** A rounded square, as AI apps' stop. */
+    val Stop by lazy { icon("stop", "M8.5,6h7a2.5,2.5 0,0 1,2.5 2.5v7a2.5,2.5 0,0 1,-2.5 2.5h-7a2.5,2.5 0,0 1,-2.5 -2.5v-7a2.5,2.5 0,0 1,2.5 -2.5z") }
     val Plus by lazy { icon("plus", "M19,13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z") }
 
     /** Material's edit pencil: renaming, and editing with the assistant. */

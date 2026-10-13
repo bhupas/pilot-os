@@ -77,6 +77,8 @@ import dev.omalauncher.Runtime
 import dev.omalauncher.theme.Style
 import dev.omalauncher.theme.StyleStore
 import dev.omalauncher.widgets.checkSecretsCommand
+import dev.omalauncher.widgets.editWidgetCommand
+import dev.omalauncher.widgets.guestPath
 import dev.omalauncher.widgets.publishWidgetCommand
 import dev.omalauncher.widgets.reviewSharedWidgetCommand
 import dev.omalauncher.widgets.render.LocalHomeCovered
@@ -147,7 +149,10 @@ private fun DesktopScreen(
         }
     }
 
+    val haptics = rememberHaptics()
+
     fun launch(hit: AppHit) {
+        haptics.open()
         runtime.usage.record(hit.key)
         state.query = ""
         state.closeNow()
@@ -166,6 +171,8 @@ private fun DesktopScreen(
                     // Agents live in Linux: without it, its install sheet.
                     else -> state.agentsOpen = true
                 }
+            // A widget found by name: home turns to its page.
+            is AppHit.Widget -> state.requestedPage = shownPages(runtime.widgets).indexOf(hit.spec.page).takeIf { it >= 0 }
         }
     }
 
@@ -200,8 +207,18 @@ private fun DesktopScreen(
     LaunchedEffect(pages) { runtime.widgets.pagesShown = pages }
     LaunchedEffect(pages, LauncherStyle.hero) { runtime.widgets.heroWidget = LauncherStyle.hero.takeIf { !pages && it.endsWith(".owl") } }
     CompositionLocalProvider(LocalHomeCovered provides covered) {
-        // Home fades out as the app list comes up, so only the (blurred) wallpaper shows through it, as in GNOME's overview.
-        Column(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - state.drawer.value.coerceIn(0f, 1f) }.safePadding()) {
+        // Home fades out as the app list comes up, so only the (blurred) wallpaper shows through it, as in GNOME's overview,
+        // and settles back into place on the way back from an app.
+        Column(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val back = state.arrival.value
+                    alpha = (1f - state.drawer.value.coerceIn(0f, 1f)) * (0.5f + back * 0.5f)
+                    scaleX = 0.95f + back * 0.05f
+                    scaleY = scaleX
+                }.safePadding(),
+        ) {
             // Linux setup while it runs, or why it stopped: above every home style and page, until it's done.
             SetupCard(runtime, onOpen = { state.linuxOpen = true }, Modifier.padding(horizontal = 12.dp).padding(top = 8.dp, bottom = 4.dp))
             // The bar and the glance card are drawn over home's bottom: the pages leave room for them (HomeScreen), and
@@ -233,10 +250,12 @@ private fun DesktopScreen(
                 launch = ::launch,
                 // Pins to the page that's showing; the panel closes so the new tile is visible.
                 pin = { hit ->
+                    haptics.confirm()
                     when (hit) {
                         is AppHit.Linux -> runtime.widgets.shortcuts.addLinux(hit.app, state.currentPage)
                         is AppHit.Android -> runtime.widgets.shortcuts.addAndroid(hit.app, state.currentPage)
                         is AppHit.Builtin -> runtime.widgets.tools.firstOrNull { TOOL + it.file.name == hit.id }?.let { runtime.widgets.pinTool(it, state.currentPage) }
+                        is AppHit.Widget -> {}
                     }
                     state.close()
                 },
@@ -268,7 +287,10 @@ private fun DesktopScreen(
                     }.onFailure { runtime.androidApps.openInfo(app) }
                 },
                 pinned = { hit -> homeShortcut(runtime, hit) != null },
-                unpin = { hit -> homeShortcut(runtime, hit)?.let(runtime.widgets::removeFromHome) },
+                unpin = { hit ->
+                    haptics.tick()
+                    homeShortcut(runtime, hit)?.let(runtime.widgets::removeFromHome)
+                },
                 assistant = { if (chatApp(runtime).isNotEmpty()) runtime.chatAgent().name else null },
                 ask = { hit ->
                     state.query = ""
@@ -644,7 +666,7 @@ private fun homeShortcut(
         when (hit) {
             is AppHit.Android -> dev.omalauncher.widgets.androidShortcutKey(hit.app)
             is AppHit.Linux -> dev.omalauncher.widgets.linuxShortcutKey(hit.app)
-            is AppHit.Builtin -> return null
+            is AppHit.Builtin, is AppHit.Widget -> return null
         }
     return runtime.widgets.shortcuts.items.firstOrNull { it.key == key }
 }
@@ -654,6 +676,34 @@ private fun homeShortcut(
  * chat for Claude Code, in a terminal for the others. With nothing described yet, asks what it should do first;
  * agents run in Linux, so without it, or without an agent, opens the way to get them.
  */
+/**
+ * Edits a widget with the agent, in the chat (docs/WIDGETS.md): it opens with a draft naming the widget and its file,
+ * for the user to say what to change; with a [problem] (its packages didn't install) the fix is asked for at once.
+ * An agent the chat can't run gets a terminal on the widget instead; without Linux or an agent, their setup.
+ */
+internal fun editWidget(
+    runtime: Runtime,
+    state: LauncherState,
+    spec: dev.omalauncher.widgets.WidgetSpec,
+    problem: String? = null,
+) {
+    val agent = runtime.agents.default
+    state.editing = null
+    when {
+        !runtime.bootstrap.isInstalled -> state.linuxOpen = true
+        agent == null -> state.agentsOpen = true
+        agent.bin in CHAT_AGENTS -> {
+            state.closeScreens()
+            val chat = runtime.chatSession()
+            val about = "my \"${sentenceCase(spec.name)}\" widget (${spec.guestPath()})"
+            if (problem != null) chat.send("Fix $about: $problem") else chat.draft = "Change $about: "
+            state.chatOpen = chat
+        }
+        problem != null -> runtime.terminal(editWidgetCommand(agent.bin, spec, problem), "Fix ${spec.name}", agent)
+        else -> runtime.terminal(editWidgetCommand(agent.bin, spec), "Edit ${spec.name}", agent)
+    }
+}
+
 internal fun make(
     runtime: Runtime,
     state: LauncherState,

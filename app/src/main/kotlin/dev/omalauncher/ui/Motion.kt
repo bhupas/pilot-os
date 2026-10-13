@@ -1,0 +1,129 @@
+package dev.omalauncher.ui
+
+import android.os.Build
+import android.view.HapticFeedbackConstants
+import android.view.View
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+/**
+ * Pilot OS's motion: one set of durations, easings and springs for everything that moves, so opening, closing and
+ * pressing feel alike on home, in search, sheets, dialogs and the chat (docs/DESIGN_SYSTEM.md). Material 3
+ * Expressive's: springs for what moves, short tweens for what fades. Leaving is quicker than arriving.
+ */
+internal object Motion {
+    /** A fade or a color change. */
+    const val SHORT = 150
+
+    /** Something arriving: a sheet, a dialog, a panel. */
+    const val MEDIUM = 260
+
+    /** Something leaving. */
+    const val EXIT = 200
+
+    val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
+    val EmphasizedAccelerate = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
+
+    fun <T> enter(): FiniteAnimationSpec<T> = tween(MEDIUM, easing = EmphasizedDecelerate)
+
+    fun <T> exit(): FiniteAnimationSpec<T> = tween(EXIT, easing = EmphasizedAccelerate)
+
+    fun <T> fade(): FiniteAnimationSpec<T> = tween(SHORT)
+
+    /** Positions and sizes: settles with the slightest overshoot. */
+    fun <T> spatial(): SpringSpec<T> = spring(dampingRatio = 0.8f, stiffness = 380f)
+
+    /** Small, quick moves: a press, a toggle's knob. */
+    fun <T> fastSpatial(): SpringSpec<T> = spring(dampingRatio = 0.9f, stiffness = 1400f)
+}
+
+/** How small a pressed tile or button gets: enough to feel it go down, not to look like it moved. */
+private const val PRESSED_SCALE = 0.96f
+
+/** Shrinks a little while [interaction] is pressed and springs back on release: the press state of tiles, cards and buttons. */
+@Composable
+internal fun Modifier.pressScale(interaction: InteractionSource): Modifier {
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) PRESSED_SCALE else 1f, Motion.fastSpatial(), label = "press")
+    return graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
+/** Comes in once, when first composed: fades in, growing from [from] and rising by [rise], as sheets and dialogs arrive. */
+@Composable
+internal fun Modifier.entrance(
+    from: Float = 0.94f,
+    rise: Dp = 0.dp,
+): Modifier {
+    val progress = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { progress.animateTo(1f, Motion.enter()) }
+    return graphicsLayer {
+        val p = progress.value
+        alpha = p
+        scaleX = from + (1f - from) * p
+        scaleY = scaleX
+        translationY = (1f - p) * rise.toPx()
+    }
+}
+
+/**
+ * Pilot OS's haptics: a few named moments, each a light system effect, so a touch is answered the same way
+ * everywhere and the phone never buzzes for nothing. Android plays them as the user's touch-feedback setting says;
+ * an effect older Android lacks falls back to a near one, and a phone without a vibrator ignores them.
+ */
+internal class Haptics(
+    private val view: View,
+) {
+    /** Something opens: an app, a result, a mini app. */
+    fun open() = perform(HapticFeedbackConstants.CONTEXT_CLICK)
+
+    /** A small step: a glance page, a tab. */
+    fun tick() = perform(if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_FREQUENT_TICK else HapticFeedbackConstants.CLOCK_TICK)
+
+    /** Something worked: added, made, copied, sent. */
+    fun confirm() = perform(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.CONTEXT_CLICK)
+
+    /** Something stopped or was taken away. */
+    fun reject() = perform(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS)
+
+    /** A switch turned [on] or off. */
+    fun toggle(on: Boolean) =
+        perform(
+            when {
+                Build.VERSION.SDK_INT < 34 -> HapticFeedbackConstants.CLOCK_TICK
+                on -> HapticFeedbackConstants.TOGGLE_ON
+                else -> HapticFeedbackConstants.TOGGLE_OFF
+            },
+        )
+
+    /** Something dragged was let go where it now stays. */
+    fun drop() = perform(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.GESTURE_END else HapticFeedbackConstants.CONTEXT_CLICK)
+
+    private fun perform(effect: Int) {
+        view.performHapticFeedback(effect)
+    }
+}
+
+@Composable
+internal fun rememberHaptics(): Haptics {
+    val view = LocalView.current
+    return remember(view) { Haptics(view) }
+}

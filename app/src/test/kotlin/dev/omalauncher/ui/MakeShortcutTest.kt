@@ -11,6 +11,23 @@ class MakeShortcutTest {
         assertEquals(Making.Widget to "", makeShortcut("/widget"))
     }
 
+    @Test fun createMakeAndNewToo() {
+        assertEquals(Making.Widget to "water tracker", makeShortcut("/create widget water tracker"))
+        assertEquals(Making.App to "notes", makeShortcut("/make app notes"))
+        assertEquals(Making.Widget to "", makeShortcut("/new  widget"))
+        assertNull(makeShortcut("/create"))
+        assertNull(makeShortcut("/create widgets"))
+    }
+
+    @Test fun commandsNarrowAsYouType() {
+        assertEquals(Making.entries, makeCommands("/"))
+        assertEquals(Making.entries, makeCommands("/cre"))
+        assertEquals(listOf(Making.Widget), makeCommands("/create w"))
+        assertEquals(listOf(Making.App), makeCommands("/a"))
+        assertEquals(emptyList<Making>(), makeCommands("/create widget water"))
+        assertEquals(emptyList<Making>(), makeCommands("create"))
+    }
+
     @Test fun anythingElseIsNot() {
         assertNull(makeShortcut("/"))
         assertNull(makeShortcut("/wifi"))

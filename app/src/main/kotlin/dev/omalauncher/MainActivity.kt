@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import android.view.KeyEvent
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.lifecycle.lifecycleScope
@@ -68,7 +69,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Debug builds: `adb shell am start -n dev.omalauncher/.MainActivity --es exec foot`,
+     * Debug builds: `adb shell am start -n dev.pilot_os.debug/dev.omalauncher.MainActivity --es exec foot`,
      * or `--es theme kanagawa` to apply a theme (scripts/collage-captures.sh).
      */
     private fun handleDebugExec(intent: Intent) {
@@ -84,7 +85,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * A widget link (see [Share]): from the camera, a browser, or the store page's "open in Omalauncher" button,
+     * A widget link (see [Share]): from the camera, a browser, or the store page's "open in Pilot OS" button,
      * which can't keep the link's fragment and passes the data as the `widget` extra instead.
      */
     private fun handleSharedWidget(intent: Intent) {
@@ -92,7 +93,7 @@ class MainActivity : ComponentActivity() {
         val data = intent.data
         val link =
             intent.getStringExtra("widget")
-                ?: data?.takeIf { it.host in Share.HOSTS && it.path.orEmpty().startsWith(Share.PATH) }?.toString()
+                ?: data?.takeIf { it.host in Share.HOSTS && Share.PATHS.any(it.path.orEmpty()::startsWith) }?.toString()
                 ?: return
         state.shared = link
     }
@@ -158,6 +159,12 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Launcher shortcuts (Super+key), then typing into a terminal tile that has the keyboard. Back stays the launcher's. */
+    /** Every touch on home goes down somewhere: an app opened next opens from there. */
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) LaunchOrigin.touched(window.decorView, event.rawX, event.rawY)
+        return super.dispatchTouchEvent(event)
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.isMetaPressed && event.action == KeyEvent.ACTION_DOWN && shortcut(event.keyCode)) return true
         if (event.keyCode != KeyEvent.KEYCODE_BACK && runtime.terminals.active != null && runtime.keyboard.handle(event)) return true
@@ -169,6 +176,11 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         runtime.widgets.homeStarted()
         runtime.screenStarted()
+    }
+
+    override fun onRestart() {
+        super.onRestart()
+        state.arrived()
     }
 
     override fun onStop() {

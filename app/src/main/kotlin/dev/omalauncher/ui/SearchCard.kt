@@ -7,6 +7,20 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import android.provider.AlarmClock
+import android.provider.CalendarContract
+import android.Manifest
+import android.content.ContentUris
+import android.content.pm.PackageManager
+import android.os.SystemClock
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -56,24 +70,40 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
- * Searcho's card on the bar: swipe through the date and the year so far, the battery, what's playing and
- * quick toggles. Each page is a glance with one tap behind it; small dots say there's more to swipe to, and music
- * starting brings its page up, as Pixel's At a Glance does.
+ * At a Glance, on the bar: swipe through the date with the next event, what the agent is doing, the battery, what's
+ * playing and quick toggles. Each page is a glance with one tap behind it; small dots say there's more to swipe to.
+ * Whatever matters now comes to the front by itself, as Pixel's At a Glance does: the agent asking or working, then
+ * music starting, then the battery running low.
+ *
+ * Adding a page (docs/ARCHITECTURE.md): a [GlancePage] entry, its composable in the `when` below, and if it can
+ * matter more than the others at times, a line in `front`.
  */
 @Composable
 internal fun SearchCard(
     runtime: Runtime,
     modifier: Modifier = Modifier,
 ) {
-    // The pages settings › home turned on, in its order.
-    val pages = LauncherStyle.glancePages
+    // The pages settings › home turned on, in its order; the agent's only while there's one to talk to.
+    val pages = LauncherStyle.glancePages.filter { it != GlancePage.Agent || chatApp(runtime).isNotEmpty() }
     val pager = rememberPagerState { pages.size }
     val context = LocalContext.current
     val media = remember(context) { Media(context.applicationContext) }
     val music by remember(media) { media.updates() }.collectAsState(initial = Null)
     val playing = (music as? Obj)?.fields?.get("playing")?.truthy == true
-    // Something started playing: its controls come to the front.
-    LaunchedEffect(playing) { if (playing && GlancePage.Music in pages) pager.animateScrollToPage(pages.indexOf(GlancePage.Music)) }
+    val battery by rememberBattery()
+    val chat = runtime.chat
+    val front =
+        when {
+            chat != null && (chat.ask != null || chat.thinking) -> GlancePage.Agent
+            playing -> GlancePage.Music
+            battery.first in 1..LOW_BATTERY && !battery.second -> GlancePage.Battery
+            else -> null
+        }
+    LaunchedEffect(front) { front?.let(pages::indexOf)?.takeIf { it >= 0 }?.let { pager.animateScrollToPage(it, animationSpec = Motion.spatial()) } }
+    // A light tick as a swipe turns the page, none when the card turns by itself.
+    val haptics = rememberHaptics()
+    val dragged by pager.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.drop(1).collect { if (dragged) haptics.tick() } }
     // Glass, as home's other cards.
     Box(modifier.fillMaxWidth().frame(1.dp, Palette.border, radius = 28.dp)) {
         Glass()
@@ -81,7 +111,8 @@ internal fun SearchCard(
             Box(Modifier.fillMaxSize().padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
                 when (pages.getOrElse(page) { GlancePage.Toggles }) {
                     GlancePage.Date -> DatePage(runtime)
-                    GlancePage.Battery -> BatteryPage()
+                    GlancePage.Agent -> AgentPage(runtime, chat)
+                    GlancePage.Battery -> BatteryPage(battery)
                     GlancePage.Music -> MusicPage(media, music)
                     GlancePage.Toggles -> QuickToggles(framed = false) {}
                 }
@@ -104,7 +135,8 @@ enum class GlancePage(
     val label: String,
     val icon: androidx.compose.ui.graphics.vector.ImageVector,
 ) {
-    Date("date", "date and next alarm", Icons.Calendar),
+    Date("date", "date, next event and alarm", Icons.Calendar),
+    Agent("agent", "what the agent is doing", Icons.Agent),
     Battery("battery", "battery", Icons.Bolt),
     Music("music", "what's playing", Icons.Play),
     Toggles("toggles", "quick toggles", Icons.Wifi),
@@ -129,9 +161,12 @@ private fun Glance(
             Image(icon, null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(Palette.foreground))
         }
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            BasicText(title, style = Mono.copy(fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            BasicText(line, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // A change (the agent's next step, the next song) fades in rather than cuts.
+        AnimatedContent(title to line, Modifier.weight(1f), transitionSpec = { fadeIn(Motion.fade()) togetherWith fadeOut(Motion.fade()) }, label = "glance") { (t, l) ->
+            Column {
+                BasicText(t, style = Mono.copy(fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                BasicText(l, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
         end()
     }
@@ -148,10 +183,13 @@ private fun DatePage(runtime: Runtime) {
     }
     val locale = Locale.getDefault()
     val days = now.toLocalDate().lengthOfYear()
+    // The next event in the coming hours, when the calendar may be read (settings › permissions); else the year so far.
+    val event by produceState<Pair<String, Long>?>(null, now) { value = withContext(Dispatchers.IO) { nextEvent(context) } }
+    val timeFormat = android.text.format.DateFormat.getTimeFormat(context)
     Glance(
         Icons.Calendar,
         sentenceCase(now.format(DateTimeFormatter.ofPattern("EEEE d MMMM", locale))),
-        "Day ${now.dayOfYear} of $days · ${100 * now.dayOfYear / days}% of ${now.year}",
+        event?.let { (title, start) -> "$title · ${timeFormat.format(java.util.Date(start))}" } ?: "Day ${now.dayOfYear} of $days · ${100 * now.dayOfYear / days}% of ${now.year}",
         onClick = { openCalendar(runtime, context) },
     ) {
         Column(horizontalAlignment = Alignment.End) {
@@ -167,10 +205,32 @@ private fun DatePage(runtime: Runtime) {
     }
 }
 
+/** Below this the battery page comes to the front. */
+private const val LOW_BATTERY = 15
+
+/** How far the next event may be to show on the date page. */
+private const val EVENT_AHEAD = 12 * 3_600_000L
+
+/** The next timed event in the coming [EVENT_AHEAD], by title and start (ms); null without calendar access or none. */
+private fun nextEvent(context: Context): Pair<String, Long>? {
+    if (context.checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) return null
+    val now = System.currentTimeMillis()
+    val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().also { ContentUris.appendId(it, now); ContentUris.appendId(it, now + EVENT_AHEAD) }.build()
+    val columns = arrayOf(CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN, CalendarContract.Instances.ALL_DAY)
+    return runCatching {
+        context.contentResolver.query(uri, columns, null, null, "${CalendarContract.Instances.BEGIN} ASC")?.use { c ->
+            generateSequence { if (c.moveToNext()) c else null }
+                .firstOrNull { it.getInt(2) == 0 && it.getLong(1) >= now && !it.getString(0).isNullOrBlank() }
+                ?.let { it.getString(0) to it.getLong(1) }
+        }
+    }.getOrNull()
+}
+
+/** The battery's level (0 until known) and whether it's charging, kept up to date. */
 @Composable
-private fun BatteryPage() {
+private fun rememberBattery(): androidx.compose.runtime.State<Pair<Int, Boolean>> {
     val context = LocalContext.current
-    var battery by remember { mutableStateOf(0 to false) }
+    val battery = remember { mutableStateOf(0 to false) }
     DisposableEffect(context) {
         val receiver =
             object : BroadcastReceiver() {
@@ -180,12 +240,49 @@ private fun BatteryPage() {
                 ) {
                     val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, 0)
                     val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
-                    battery = level * 100 / scale to (intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0)
+                    battery.value = level * 100 / scale to (intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0)
                 }
             }
         context.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         onDispose { context.unregisterReceiver(receiver) }
     }
+    return battery
+}
+
+/**
+ * The agent, Pilot OS's own page: what it's doing and for how long while it works (with a stop button), that it's
+ * waiting on you, its last reply, or an invitation to ask. A tap opens the chat.
+ */
+@Composable
+private fun AgentPage(
+    runtime: Runtime,
+    session: AgentSession?,
+) {
+    val name = runtime.chatAgent().name
+    val working = session?.thinking == true
+    val now by produceState(SystemClock.elapsedRealtime(), working) {
+        while (working) {
+            value = SystemClock.elapsedRealtime()
+            delay(1000)
+        }
+    }
+    val seconds = session?.let { ((now - it.since) / 1000).coerceAtLeast(0) } ?: 0
+    val last = session?.entries?.lastOrNull { it is ChatEntry.Assistant } as? ChatEntry.Assistant
+    val (title, line) =
+        when {
+            session?.ask != null -> "$name needs you" to "It's asking you something. Tap to answer"
+            working -> "$name is working" to "${sentenceCase(session?.step ?: "thinking")} · ${if (seconds < 60) "${seconds}s" else "${seconds / 60}m ${seconds % 60}s"}"
+            last != null -> "$name replied" to last.text.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
+            else -> "Ask $name" to "Make a widget or an app, or have it do something"
+        }
+    Glance(Icons.Agent, title, line, onClick = { runtime.openChat() }) {
+        if (working) IconButton(Icons.Stop, "stop") { session?.stop() }
+    }
+}
+
+@Composable
+private fun BatteryPage(battery: Pair<Int, Boolean>) {
+    val context = LocalContext.current
     val (level, charging) = battery
     Glance(
         Icons.Bolt,
@@ -194,7 +291,7 @@ private fun BatteryPage() {
         onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_POWER_USAGE_SUMMARY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } },
     ) {
         Column(horizontalAlignment = Alignment.End) {
-            BasicText("$level%", style = Mono.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold, color = if (level <= 15 && !charging) Palette.red else Palette.foreground))
+            BasicText("$level%", style = Mono.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold, color = if (level <= LOW_BATTERY && !charging) Palette.red else Palette.foreground))
             Box(Modifier.padding(top = 4.dp).size(width = 64.dp, height = 5.dp).clip(CircleShape).background(Palette.border)) {
                 Box(Modifier.size(width = (64 * level / 100).dp, height = 5.dp).clip(CircleShape).background(if (charging) Palette.green else Palette.foreground))
             }

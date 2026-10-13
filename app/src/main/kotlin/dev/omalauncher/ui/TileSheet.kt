@@ -50,9 +50,11 @@ internal fun TileSheet(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Popup(onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)).clickable(interactionSource = null, indication = null, onClick = onDismiss), contentAlignment = Alignment.BottomCenter) {
+        // The dim fades in as the sheet rises (Motion), so a long press opens it rather than cuts to it.
+        Box(Modifier.fillMaxSize().entrance(from = 1f).background(Color.Black.copy(alpha = 0.4f)).clickable(interactionSource = null, indication = null, onClick = onDismiss), contentAlignment = Alignment.BottomCenter) {
             Column(
                 Modifier
+                    .entrance(from = 1f, rise = 48.dp)
                     .widthIn(max = 640.dp)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))

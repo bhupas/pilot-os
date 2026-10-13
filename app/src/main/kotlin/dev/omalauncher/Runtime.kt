@@ -206,6 +206,7 @@ class Runtime(
                         Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT or
                             Intent.FLAG_ACTIVITY_MULTIPLE_TASK,
                     ),
+                LaunchOrigin.options(),
             )
         }
     }
@@ -562,6 +563,7 @@ class Runtime(
             Intent(context, FilesActivity::class.java)
                 .putExtra(FilesActivity.EXTRA_PATH, path)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            LaunchOrigin.options(),
         )
     }
 

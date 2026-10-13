@@ -143,17 +143,17 @@ fun AgentChatScreen(
     val height = with(LocalDensity.current) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
     // How far down the chat is: from the bottom when it opens, back there when swiped away.
     val offset = remember { Animatable(height) }
-    LaunchedEffect(Unit) { offset.animateTo(0f, tween(260)) }
+    LaunchedEffect(Unit) { offset.animateTo(0f, Motion.enter()) }
 
     fun dragBy(dy: Float) = scope.launch { offset.snapTo((offset.value + dy).coerceAtLeast(0f)) }
 
     fun settle(velocity: Float) =
         scope.launch {
             if (offset.value > height * 0.2f || velocity > 2000f) {
-                offset.animateTo(height, tween(200))
+                offset.animateTo(height, Motion.exit())
                 onDismiss()
             } else {
-                offset.animateTo(0f, tween(200))
+                offset.animateTo(0f, Motion.spatial())
             }
         }
     // Pulling down past the start of the chat drags it closed, as the app panel does past its end.
@@ -254,7 +254,7 @@ fun AgentChatScreen(
             ) {
                 Box(Modifier.padding(top = 8.dp).size(width = 36.dp, height = 4.dp).clip(CircleShape).background(Palette.border))
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    // 48 square, as everything tappable (docs/DESIGN.md).
+                    // 48 square, as everything tappable (docs/DESIGN_SYSTEM.md).
                     IconButton(Icons.Menu, "menu", Modifier.size(48.dp)) {
                         focus.clearFocus()
                         menu = true
@@ -303,7 +303,7 @@ fun AgentChatScreen(
                     }
                 }
             }
-            AnimatedVisibility(working, enter = expandVertically(), exit = shrinkVertically()) { Working(session) }
+            AnimatedVisibility(working, enter = expandVertically(Motion.spatial()) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.exit()) + fadeOut(Motion.fade())) { Working(session) }
             // Signed out, or the sign-in expired: one tap to sign in again.
             if (session.needsSignIn && !working) {
                 Banner("Sign in to ${session.agent.name} to keep chatting") {
@@ -316,7 +316,7 @@ fun AgentChatScreen(
             // A long conversation makes answers slower and less sharp: say so, with the two ways out.
             if (session.isClaude && !working && session.ask == null && session.contextTokens > session.contextWindow * 0.6) LongChat(session)
             // The games while it works; one that's open stays, after the reply too, until it's closed.
-            AnimatedVisibility(working || game != null, enter = expandVertically(), exit = shrinkVertically()) {
+            AnimatedVisibility(working || game != null, enter = expandVertically(Motion.spatial()) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.exit()) + fadeOut(Motion.fade())) {
                 Games(game, onGame = { game = if (game == it) null else it }, onClose = { game = null })
             }
             ChatBar(session, input) { name, arg ->
@@ -390,7 +390,7 @@ private fun openInTerminal(
     runtime.terminal(inAgentHome("exec ${session.agent.bin}$resume"), session.agent.name, session.agent)
 }
 
-/** A note above the bar with what to do about it, on a card as settings' (docs/DESIGN.md). */
+/** A note above the bar with what to do about it, on a card as settings' (docs/DESIGN_SYSTEM.md). */
 @Composable
 private fun Banner(
     text: String,
@@ -416,11 +416,11 @@ private fun ChatMenu(
     onClose: () -> Unit,
     onPage: (String) -> Unit,
 ) {
-    AnimatedVisibility(open, enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
+    AnimatedVisibility(open, enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade())) {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)).pointerInput(Unit) { detectTapGestures { onClose() } })
     }
     val width = (LocalConfiguration.current.screenWidthDp * 0.85f).coerceAtMost(360f).dp
-    AnimatedVisibility(open, enter = slideInHorizontally(tween(220)) { -it }, exit = slideOutHorizontally(tween(200)) { -it }) {
+    AnimatedVisibility(open, enter = slideInHorizontally(Motion.enter()) { -it }, exit = slideOutHorizontally(Motion.exit()) { -it }) {
         // Read again each time it opens, so the chat just had is there.
         val chats by produceState<List<PastChat>?>(null, session) { value = withContext(Dispatchers.IO) { session.pastChats() } }
         Column(
@@ -549,7 +549,7 @@ private fun ChatSettings(
         Group(
             "phone",
             {
-                NavRow(Icons.Phone, "let agents use the phone", if (on) "on · it can open apps, read the screen, tap and type" else "off · turn on Omalauncher in accessibility settings") {
+                NavRow(Icons.Phone, "let agents use the phone", if (on) "on · it can open apps, read the screen, tap and type" else "off · turn on Pilot OS in accessibility settings") {
                     openAccessibilitySettings(context, AndroidBridge.AGENT_SERVICE)
                 }
             },
@@ -1057,6 +1057,7 @@ private fun ChatBar(
     val speech = remember { Speech(context.applicationContext) }
     DisposableEffect(speech) { onDispose { speech.cancel() } }
     val enabled = session.ask == null
+    val haptics = rememberHaptics()
     // A turn in flight, or one waiting on the user's pick: either way Stop ends it.
     val busy = session.thinking || session.ask != null
 
@@ -1220,7 +1221,12 @@ private fun ChatBar(
             )
             if ((text.isNotBlank() || session.attachments.isNotEmpty()) && !listening) {
                 // Stop stays in reach while typing the next message.
-                if (busy) RoundButton(Icons.Stop, "stop", Palette.foreground, Palette.background) { session.stop() }
+                if (busy) {
+                    RoundButton(Icons.Stop, "stop", Palette.foreground, Palette.background) {
+                        haptics.reject()
+                        session.stop()
+                    }
+                }
                 // Codex takes the next message once this one is done: no send that wouldn't, until then.
                 if (session.isClaude || !session.thinking) RoundButton(Icons.Send, "send", Palette.accent, Palette.background) { if (enabled) send() }
             } else {
@@ -1233,7 +1239,12 @@ private fun ChatBar(
                     level = { level.value },
                 )
                 // While it works, or waits on a question, send turns into stop, as in AI apps.
-                if (busy && !listening) RoundButton(Icons.Stop, "stop", Palette.foreground, Palette.background) { session.stop() }
+                if (busy && !listening) {
+                    RoundButton(Icons.Stop, "stop", Palette.foreground, Palette.background) {
+                        haptics.reject()
+                        session.stop()
+                    }
+                }
             }
         }
     }

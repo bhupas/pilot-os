@@ -135,7 +135,7 @@ internal fun SetupScreen(runtime: Runtime) {
                         when {
                             started -> ThemeDownloadProgress(themes.choices.firstOrNull { it.name == themes.picked }?.title ?: themes.picked, error)
                             step == 0 -> {
-                                StepHeader(Icons.Apps, "Welcome to Omalauncher", "Your phone, with an AI that makes the widgets and apps you ask for, and does things on your phone for you.")
+                                StepHeader(Icons.Pilot, "Welcome to Pilot OS", "Your phone, with an AI that makes the widgets and apps you ask for, and does things on your phone for you.")
                                 // Optional: the assistant's chat greets the user by it.
                                 Label("your name")
                                 Spacer(Modifier.height(12.dp))
@@ -345,7 +345,7 @@ private fun ThemeDownloadProgress(
     BasicText(error, style = Mono.copy(color = Subtle, fontSize = TextSize.Small), maxLines = 3, overflow = TextOverflow.Ellipsis)
 }
 
-/** A toggle as a row of the agent picker's card: [title], a one-line [description], and a check box; tonal while on (docs/DESIGN.md). */
+/** A toggle as a row of the agent picker's card: [title], a one-line [description], and a check box; tonal while on (docs/DESIGN_SYSTEM.md). */
 @Composable
 private fun Choice(
     title: String,
@@ -497,7 +497,7 @@ private fun Spinner() {
 private fun Details(log: List<String>) {
     if (log.isEmpty()) return
     var open by remember { mutableStateOf(false) }
-    // A text button (docs/DESIGN.md): accent, semibold, 48 tall.
+    // A text button (docs/DESIGN_SYSTEM.md): accent, semibold, 48 tall.
     BasicText(
         if (open) "Hide details" else "Show details",
         Modifier.clip(CircleShape).clickable { open = !open }.padding(horizontal = 4.dp, vertical = 14.dp),

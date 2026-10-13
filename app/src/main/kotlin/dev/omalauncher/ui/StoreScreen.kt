@@ -101,6 +101,7 @@ fun StoreScreen(
 ) {
     val market = engine.market
     val scope = rememberCoroutineScope()
+    val haptics = rememberHaptics()
     val context = LocalContext.current
     var open by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -162,7 +163,12 @@ fun StoreScreen(
             onInstall = {
                 scope.launch {
                     message = market.install(e, page)
-                    if (message == null) onAdded()
+                    if (message == null) {
+                        haptics.confirm()
+                        onAdded()
+                    } else {
+                        haptics.reject()
+                    }
                 }
             },
         )
@@ -449,7 +455,7 @@ private fun Note(
     color: Color = Palette.muted,
 ) = BasicText(text, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 12.dp), style = Mono.copy(color = color, fontSize = TextSize.Small))
 
-/** A filter chip (docs/DESIGN.md): 12 round, the picked one tonal, the others outlined. */
+/** A filter chip (docs/DESIGN_SYSTEM.md): 12 round, the picked one tonal, the others outlined. */
 @Composable
 private fun Chip(
     label: String,
@@ -798,7 +804,7 @@ private fun Detail(
         message?.let { BasicText(sentenceCase(it), style = Mono.copy(color = Palette.red, fontSize = TextSize.Small)) }
         if (!linux && e.needsLinux) {
             BasicText(
-                "Needs Linux: it runs commands in Arch, so it waits as a placeholder until you install Linux in settings",
+                "Needs Linux: it runs commands in Linux, so it waits as a placeholder until you install Linux in settings",
                 style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
             )
         }
@@ -810,7 +816,7 @@ private fun Detail(
         if (market.changedSinceApproval(e)) {
             BasicText("Its commands or packages changed since the version you approved", style = Mono.copy(color = Palette.red, fontSize = TextSize.Small))
         }
-        BasicText(if (e.commands.isEmpty()) "Runs no commands" else "Runs these commands in Arch:", style = Mono.copy(fontSize = TextSize.Small))
+        BasicText(if (e.commands.isEmpty()) "Runs no commands" else "Runs these commands in Linux:", style = Mono.copy(fontSize = TextSize.Small))
         for (c in e.commands) CommandBlock(c.trimEnd())
     }
 }

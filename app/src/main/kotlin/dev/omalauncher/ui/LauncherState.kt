@@ -146,6 +146,15 @@ class LauncherState {
 
     fun open() = animate(1f, Spring.StiffnessMediumLow)
 
+    /** Home settling back into place on the way back from an app: 0 just back, 1 settled. */
+    val arrival = Animatable(1f)
+
+    /** Back on home from an app (or the screen turned on): home grows back into place, as stock launchers' closing animation ends. */
+    fun arrived() = composeScope?.launch {
+        arrival.snapTo(0f)
+        arrival.animateTo(1f, Motion.enter())
+    }
+
     fun close() = animate(0f, Spring.StiffnessMedium)
 
     /**
