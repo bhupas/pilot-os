@@ -16,7 +16,8 @@ class SettingsSearchTest {
     @Test fun otherWordsAndPagesFindRows() {
         assertTrue("Wallpaper and themes" in titles("font"))
         assertTrue("Hidden apps" in titles("unhide"))
-        assertEquals(listOf("Swipe down", "Double tap", "Long press"), titles("gestures"))
+        assertEquals(listOf("Swipe down", "Double tap", "Long press", "Haptic feedback"), titles("gestures"))
+        assertEquals(listOf("Haptic feedback"), titles("vibration"))
     }
 
     @Test fun eachResultOpensItsPage() {

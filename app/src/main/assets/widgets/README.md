@@ -258,7 +258,7 @@ the widget that ran it refreshes its sources; other widgets keep their own inter
 | `share(text)` | opens Android's share sheet with the text (owl 7) |
 | `haptic()` | a short tap of haptic feedback, if the user has touch feedback on (owl 7) |
 | `torch(true)` | turns the torch on or off; also `torch("toggle")`. Does nothing on a phone without a flash, or while the camera app holds it (owl 7) |
-| `launcher("style")` | opens a launcher screen: `style` (theme, background, home screen, terminal; `themes` too), `agents`, `store`, `drawer`, `chat` (the chat with the assistant), `linux` (the sheet that installs Linux), `calendar` (asks to read the calendar, then opens the Cal tool) or `tool:name`, a tool by its file name (`tool:pomo`) |
+| `launcher("style")` | opens a launcher screen: `style` (theme, background, home screen, terminal; `themes` too), `agents`, `store`, `drawer`, `chat` (the chat with the assistant), `linux` (the sheet that installs Linux), `calendar` (asks to read the calendar, then opens the Cal mini app) or `tool:name`, a mini app by its file name (`tool:pomo`) |
 | `refresh()` | re-runs this widget's sources now |
 | `screen()` / `close()` | opens the widget's `screen { }` full screen, or closes it (owl 5) |
 | `media("toggle")` | controls what's playing: `toggle`, `play`, `pause`, `next`, `previous`, or `open` (brings up the player app) |
@@ -307,17 +307,17 @@ widget "weather" {
 Screens are for showing more, not for building apps: there's no navigation between screens, no
 lists that load as they scroll, and only the nodes above (no maps, web pages or video).
 
-## Tools
+## Mini apps
 
-A tool is a small app written in this same language: a timer, a tracker, a converter, a
-checklist. **When the user asks for a widget or a tool, make it as a tool.** That's one file with
-both views, saved in `tools/`. A new one goes on the home page showing as a tile by itself, and
-into the app list. Save tools in `tools/` next to this file, one `.owl` file each; `notes`, `math`,
-`cal` and `pomo` there are the defaults, so read them for patterns. Tools are listed in the
-app list (a row across its top) and found by search. The user can also put one on home as a
-tile, and a tap on that tile opens the tool.
+A mini app is a small app written in this same language: a timer, a tracker, a converter, a
+checklist. **When the user asks for a widget or a mini app, make it as a mini app.** That's one
+file with both views, a tile and a `screen { }`, saved in `mini-apps/`. A new one goes on the
+home page showing as a tile by itself (the widget), and into the app list (the mini app). Save
+them in `mini-apps/` next to this file, one `.owl` file each; `notes`, `math`, `cal` and `pomo`
+there are the defaults, so read them for patterns. Mini apps are listed in the app list (a row
+across its top) and found by search. A tap on the tile on home opens the mini app.
 
-**Two views, both required.** A tool is a widget with:
+**Two views, both required.** A mini app is a widget with:
 
 - **its main body: the tile.** It's a glance with at most one action, like the time left and
   "start", or today's to-dos. It must read well at 3x3, so keep it to a few lines.
@@ -354,7 +354,7 @@ aligned numbers. The launcher draws the screen's title, large at the top left: d
 
 **One look for every tile.** A label in capitals (`style: label; color: muted`) top left, one
 big value (`fontSize: 40`), a line or two of `small` detail, then more only when `rows` allow, as
-`weather` and the tools do. Declare `owl: 8` or later so tiles read in Google Sans Flex too. Don't set a tile
+`weather` and the mini apps do. Declare `owl: 8` or later so tiles read in Google Sans Flex too. Don't set a tile
 background: home draws its glass (the wallpaper blurred, as the launcher's settings say).
 
 **Keep tiles from breaking.** In a `Row`, give the main text `weight: 1` so it gets the room
@@ -368,9 +368,9 @@ within its own width, so add `fill: width` to centre it in the tile.
 when it's small: `if (rows ?? 3) < 3 { ... } else { ... }`. The screen gets `screenWidth` and
 `screenHeight`: use two columns when `screenWidth > 600` (tablets, landscape).
 
-- Keep the tool's data with `persist`: it survives restarts. Store times as Unix seconds.
+- Keep the mini app's data with `persist`: it survives restarts. Store times as Unix seconds.
 - `meta { icon: "..." }` picks the icon in the app list: `notes`, `math`, `calendar`,
-  `timer` or `counter`; anything else gets a generic tool icon. Give it a `description`
+  `timer` or `counter`; anything else gets a generic icon. Give it a `description`
   too, which the store shows.
 - Its sources run while it's open or its tile is showing. `at` triggers fire anyway, like a
   timer's alarm.

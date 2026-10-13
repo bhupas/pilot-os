@@ -19,10 +19,20 @@ class MakeShortcutTest {
         assertNull(makeShortcut("/create widgets"))
     }
 
+    @Test fun miniAppsAreWidgetsAndWebAppsAreApps() {
+        assertEquals(Making.Widget to "water tracker", makeShortcut("/create mini app water tracker"))
+        assertEquals(Making.Widget to "", makeShortcut("/mini-app"))
+        assertEquals(Making.App to "notes", makeShortcut("/new web app notes"))
+        assertNull(makeShortcut("/create mini"))
+    }
+
     @Test fun commandsNarrowAsYouType() {
         assertEquals(Making.entries, makeCommands("/"))
         assertEquals(Making.entries, makeCommands("/cre"))
-        assertEquals(listOf(Making.Widget), makeCommands("/create w"))
+        assertEquals(listOf(Making.Widget), makeCommands("/create wi"))
+        // "w" could still be a widget or a web app.
+        assertEquals(Making.entries, makeCommands("/create w"))
+        assertEquals(listOf(Making.Widget), makeCommands("/create mini"))
         assertEquals(listOf(Making.App), makeCommands("/a"))
         assertEquals(emptyList<Making>(), makeCommands("/create widget water"))
         assertEquals(emptyList<Making>(), makeCommands("create"))

@@ -81,7 +81,7 @@ class WidgetEngine(
      * Tools: small apps written in the widget language that open full screen from the app list instead of
      * sitting on home (a timer, a tracker). Their screen { }, or without one their tile, fills the screen.
      */
-    val toolsDir = File(dir, "tools")
+    val toolsDir = File(dir, MINI_APPS_DIR)
 
     private val enginePrefs = context.getSharedPreferences("widget_engine", Context.MODE_PRIVATE)
     private val errorDir get() = File(dir, ".errors")
@@ -434,6 +434,12 @@ class WidgetEngine(
             withContext(Dispatchers.IO) {
                 dir.mkdirs()
                 toolsDir.mkdirs()
+                // Mini apps were kept in tools/ before they had their name: move them over, the old copy (maybe
+                // changed by the user) in place of a default seeded meanwhile.
+                File(dir, "tools").takeIf { it.isDirectory }?.let { old ->
+                    old.listFiles { f -> f.isFile }?.forEach { f -> runCatching { f.copyTo(File(toolsDir, f.name), overwrite = true) }.onSuccess { f.delete() } }
+                    old.delete()
+                }
                 checkDir.mkdirs()
                 // Requests from before this start have been given up on: owl-send waits a few seconds at most.
                 inboxDir.deleteRecursively()
@@ -984,6 +990,9 @@ class WidgetEngine(
         /** The default terminal tile, which [addTerminalWidget] copies. */
         private const val TERMINAL_ASSET = "45-terminal.owl"
         private const val TERMINAL_PREFIX = "terminal-"
+
+        /** Where mini apps live in the widgets dir: widgets with a screen of their own, one file each. */
+        const val MINI_APPS_DIR = "mini-apps"
 
         /** The widgets dir, relative to the guest home. */
         const val GUEST_DIR = ".config/pilot-os/widgets"

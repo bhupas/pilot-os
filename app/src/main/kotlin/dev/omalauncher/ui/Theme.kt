@@ -272,6 +272,9 @@ object LauncherStyle {
     /** The app list opens the app by itself once what's typed matches only that one. */
     var openSingleMatch by mutableStateOf(false)
 
+    /** How much Pilot OS answers touches with haptics (settings › gestures). */
+    var haptics by mutableStateOf(HapticLevel.Full)
+
     /** What a swipe down and a double tap on empty home do. */
     var swipeDown by mutableStateOf(Gesture.Notifications)
 
@@ -533,3 +536,23 @@ fun applySystemBars(
 /** The minimal and search homes' terminal and clock, as [LauncherStyle.hero] names them; widgets go by file name. */
 const val HERO_TERMINAL = "terminal"
 const val HERO_CLOCK = "clock"
+
+/**
+ * How much the phone answers touches ([Haptics]): not at all; [Subtle], only when something happens (an app opens,
+ * something is added, made or stopped, a tile is set down, a long press); or [Full], small steps too (a glance page,
+ * a switch, the letters of the A–Z strip, a widget's own taps).
+ */
+enum class HapticLevel(
+    /** Saved in preferences: never rename. */
+    val id: String,
+    val label: String,
+) {
+    Off("off", "off"),
+    Subtle("subtle", "subtle"),
+    Full("full", "full"),
+    ;
+
+    companion object {
+        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: Full
+    }
+}

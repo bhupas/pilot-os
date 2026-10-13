@@ -1,5 +1,7 @@
 package dev.omalauncher.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
 import android.app.AlarmManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -121,8 +123,11 @@ internal fun SearchCard(
         // Small and inside the card, so they don't read as a second row of home's page dots; none for one page.
         if (pages.size > 1) Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             repeat(pages.size) { i ->
+                // The page showing stretches its dot, sliding from one to the next as the card turns.
                 val shown = i == pager.currentPage
-                Box(Modifier.size(width = if (shown) 12.dp else 4.dp, height = 4.dp).clip(CircleShape).background(Palette.foreground.copy(alpha = if (shown) 0.7f else 0.25f)))
+                val width by animateDpAsState(if (shown) 12.dp else 4.dp, Motion.fastSpatial(), label = "dot")
+                val alpha by animateFloatAsState(if (shown) 0.7f else 0.25f, Motion.fade(), label = "dot")
+                Box(Modifier.size(width = width, height = 4.dp).clip(CircleShape).background(Palette.foreground.copy(alpha = alpha)))
             }
         }
     }

@@ -1,5 +1,13 @@
 package dev.omalauncher.ui
 
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.LocalIndication
 import android.Manifest
 import android.app.TimePickerDialog
 import android.content.pm.PackageManager
@@ -144,6 +152,13 @@ fun AgentChatScreen(
     // How far down the chat is: from the bottom when it opens, back there when swiped away.
     val offset = remember { Animatable(height) }
     LaunchedEffect(Unit) { offset.animateTo(0f, Motion.enter()) }
+    // Felt as the agent finishes, or stops to ask something.
+    val haptics = rememberHaptics()
+    var wasBusy by remember { mutableStateOf(session.thinking) }
+    LaunchedEffect(session.thinking, session.ask) {
+        if (wasBusy && !session.thinking) if (session.ask != null) haptics.tick() else haptics.confirm()
+        wasBusy = session.thinking
+    }
 
     fun dragBy(dy: Float) = scope.launch { offset.snapTo((offset.value + dy).coerceAtLeast(0f)) }
 
@@ -290,7 +305,9 @@ fun AgentChatScreen(
                     ) {
                         session.ask?.let { ask -> item(key = "ask") { AskView(ask) { session.answer(it) } } }
                         // A new message fades and slides into place rather than appearing.
-                        items(session.entries.asReversed(), key = { it.id }) { Box(Modifier.animateItem(placementSpec = Motion.spatial())) { Entry(it) } }
+                        items(session.entries.asReversed(), key = { it.id }) {
+                            Box(Modifier.animateItem(placementSpec = Motion.spatial())) { if (it is ChatEntry.Made) MadeCard(runtime, it, onDismiss) else Entry(it) }
+                        }
                     }
                 }
                 // While the agent uses the phone, a banner says what it's doing, so it's never a mystery.
@@ -598,7 +615,9 @@ private fun Suggestion(
     label: String,
     onClick: () -> Unit,
 ) = Row(
-    Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(Palette.surface).clickable(onClick = onClick).padding(horizontal = 16.dp),
+    remember { MutableInteractionSource() }.let { press ->
+        Modifier.heightIn(min = 48.dp).pressScale(press).clip(RoundedCornerShape(12.dp)).background(Palette.surface).clickable(press, LocalIndication.current, onClick = onClick).padding(horizontal = 16.dp)
+    },
     verticalAlignment = Alignment.CenterVertically,
 ) {
     Image(icon, null, Modifier.size(18.dp), colorFilter = ColorFilter.tint(Palette.foreground))
@@ -828,6 +847,8 @@ private fun Entry(entry: ChatEntry) {
                 // Capped, so a long result can't squeeze out what it did.
                 entry.result?.let { BasicText(it, Modifier.padding(start = 8.dp).widthIn(max = 160.dp), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small), maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
+        // Drawn with the runtime it opens things with (MadeCard).
+        is ChatEntry.Made -> {}
         is ChatEntry.Problem ->
             BasicText(entry.text, Modifier.fillMaxWidth().padding(horizontal = 2.dp), style = Mono.copy(color = Palette.red, fontSize = TextSize.Small))
         is ChatEntry.Preview ->
@@ -1220,31 +1241,92 @@ private fun ChatBar(
                     inner()
                 },
             )
-            if ((text.isNotBlank() || session.attachments.isNotEmpty()) && !listening) {
-                // Stop stays in reach while typing the next message.
-                if (busy) {
-                    RoundButton(Icons.Stop, "stop", Palette.foreground, Palette.background) {
-                        haptics.reject()
-                        session.stop()
-                    }
+            // Stop pops in while the agent works, or waits on a question, as in AI apps; it stays in reach while
+            // typing the next message.
+            AnimatedVisibility(
+                busy && !listening,
+                enter = expandHorizontally(Motion.fastSpatial()) + fadeIn(Motion.fade()) + scaleIn(Motion.fastSpatial(), initialScale = 0.6f),
+                exit = shrinkHorizontally(Motion.exit()) + fadeOut(Motion.fade()) + scaleOut(Motion.exit(), targetScale = 0.6f),
+            ) {
+                RoundButton(Icons.Stop, "stop", Palette.foreground, Palette.background) {
+                    haptics.reject()
+                    session.stop()
                 }
-                // Codex takes the next message once this one is done: no send that wouldn't, until then.
-                if (session.isClaude || !session.thinking) RoundButton(Icons.Send, "send", Palette.accent, Palette.background) { if (enabled) send() }
-            } else {
-                MicButton(
-                    listening = listening,
-                    onTap = { if (speech.listening) speech.stop() else talk(hold = false) },
-                    onHold = { talk(hold = true) },
-                    onRelease = { if (speech.listening) speech.stop() },
-                    onCancel = { speech.cancel() },
-                    level = { level.value },
-                )
-                // While it works, or waits on a question, send turns into stop, as in AI apps.
-                if (busy && !listening) {
-                    RoundButton(Icons.Stop, "stop", Palette.foreground, Palette.background) {
-                        haptics.reject()
-                        session.stop()
-                    }
+            }
+            // The mic turns into send as soon as there's something to send, the one growing out of the other.
+            val typing = (text.isNotBlank() || session.attachments.isNotEmpty()) && !listening
+            AnimatedContent(
+                typing,
+                transitionSpec = { (fadeIn(Motion.fade()) + scaleIn(Motion.fastSpatial(), initialScale = 0.6f)) togetherWith (fadeOut(Motion.fade()) + scaleOut(Motion.exit(), targetScale = 0.6f)) },
+                label = "send",
+            ) { sending ->
+                if (sending) {
+                    // Codex takes the next message once this one is done: no send that wouldn't, until then.
+                    if (session.isClaude || !session.thinking) RoundButton(Icons.Send, "send", Palette.accent, Palette.background) { if (enabled) send() }
+                } else {
+                    MicButton(
+                        listening = listening,
+                        onTap = { if (speech.listening) speech.stop() else talk(hold = false) },
+                        onHold = { talk(hold = true) },
+                        onRelease = { if (speech.listening) speech.stop() },
+                        onCancel = { speech.cancel() },
+                        level = { level.value },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * What the agent made or changed in its turn, as a card under its reply: each thing's name, whether it's new, and what
+ * it is (ItemKind: a widget, a mini app, which is a widget on home too, or a web app), with a button to open it or
+ * see it on home. Closing the chat is [onLeave].
+ */
+@Composable
+private fun MadeCard(
+    runtime: Runtime,
+    made: ChatEntry.Made,
+    onLeave: () -> Unit,
+) {
+    // A new web app's entry is read again, so it has its name and opens.
+    LaunchedEffect(made.id) { if (made.things.any { it.web }) runtime.refreshApps() }
+    Column(Modifier.fillMaxWidth().entrance(from = 0.97f).clip(LauncherStyle.shape(24.dp)).background(Palette.surface).padding(vertical = 6.dp)) {
+        for (thing in made.things) {
+            val spec = if (thing.web) null else runtime.widgets.specs.firstOrNull { it.file.path.endsWith("/" + thing.name) }
+            val app = if (thing.web) runtime.linuxApps.firstOrNull { it.id == thing.name } else null
+            val opens = spec != null && (spec.program?.screen != null || runtime.widgets.isTool(spec))
+            val kind =
+                when {
+                    thing.web -> ItemKind.WebApp
+                    opens -> ItemKind.MiniApp
+                    else -> ItemKind.Widget
+                }
+            val name = app?.name ?: spec?.name?.let(::sentenceCase) ?: sentenceCase(thing.name.substringAfterLast('/').removeSuffix(".owl").removeSuffix(".desktop"))
+            Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                RowIcon(if (thing.web) Icons.Apps else if (spec != null && opens) toolGlyph(spec) else Icons.Toolbox, Palette.tonal)
+                Column(Modifier.weight(1f)) {
+                    BasicText(name, style = Mono.copy(fontSize = TextSize.Item, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    BasicText(
+                        (if (thing.fresh) "New " else "Changed ") + kind.label.lowercase() + if (kind == ItemKind.MiniApp) ", a widget on home too" else "",
+                        style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                when {
+                    app != null ->
+                        TextButton("open", Palette.accent) {
+                            onLeave()
+                            runtime.launch(app)
+                        }
+                    spec != null && opens ->
+                        TextButton("open", Palette.accent) {
+                            onLeave()
+                            runtime.widgets.openScreen = spec.file.name
+                        }
+                    spec != null -> TextButton("see it", Palette.accent, onClick = onLeave)
+                    else -> KindTag(kind)
                 }
             }
         }

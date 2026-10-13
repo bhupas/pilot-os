@@ -71,7 +71,20 @@ sealed interface ChatEntry {
 
     /** Something went wrong (the process died, a bad line). */
     data class Problem(override val id: Long, val text: String) : ChatEntry
+
+    /** What the agent made or changed in its turn: widgets, mini apps and web apps, shown as a card to open them. */
+    data class Made(override val id: Long, val things: List<MadeThing>) : ChatEntry
 }
+
+/**
+ * A widget file (its path in the widgets dir, `mini-apps/` included) or, when [web], a web app's desktop entry id,
+ * that a turn made ([fresh]) or changed.
+ */
+data class MadeThing(
+    val name: String,
+    val web: Boolean,
+    val fresh: Boolean,
+)
 
 /** A message for the agent at a set time ([dev.omalauncher.ScheduledAsk]), maybe [daily]; [request] tells its alarm apart. */
 data class Scheduled(
@@ -333,8 +346,40 @@ class AgentSession(
         return true
     }
 
+    /** The widget files and desktop entries when the turn started, and when each last changed: what it made shows against it. */
+    private var before: Map<String, Long> = emptyMap()
+
+    private fun watchedFiles(): Map<String, Long> {
+        val widgets = dev.omalauncher.LauncherData.widgetsDir(runtime.context)
+        val owl = listOf(widgets, java.io.File(widgets, dev.omalauncher.widgets.WidgetEngine.MINI_APPS_DIR)).flatMap { d -> d.listFiles { f -> f.name.endsWith(".owl") }.orEmpty().toList() }
+        val desktop = runtime.proot.applications.listFiles { f -> f.name.endsWith(".desktop") }.orEmpty().toList()
+        return (owl + desktop).associate { it.path to it.lastModified() }
+    }
+
+    /** After a turn: the widgets, mini apps and web apps it made or changed, as a card in the chat. */
+    private fun noteMade() {
+        val now = runCatching { watchedFiles() }.getOrDefault(before)
+        val widgets = dev.omalauncher.LauncherData.widgetsDir(runtime.context).path + "/"
+        val things =
+            now.filter { (path, at) -> before[path] != at }.keys.mapNotNull { path ->
+                val fresh = path !in before
+                when {
+                    path.endsWith(".owl") -> MadeThing(path.removePrefix(widgets), web = false, fresh = fresh)
+                    // A desktop entry is a web app's when it opens one.
+                    runCatching { java.io.File(path).readText() }.getOrNull()?.contains("Exec=${dev.omalauncher.WEBAPP_COMMAND} ") == true ->
+                        MadeThing(java.io.File(path).name.removeSuffix(".desktop"), web = true, fresh = fresh)
+                    else -> null
+                }
+            }
+        before = now
+        if (things.isNotEmpty()) entries += ChatEntry.Made(nextId++, things.sortedBy { !it.fresh })
+    }
+
     private fun startTurn() {
-        if (!thinking) since = SystemClock.elapsedRealtime()
+        if (!thinking) {
+            since = SystemClock.elapsedRealtime()
+            before = runCatching { watchedFiles() }.getOrDefault(emptyMap())
+        }
         thinking = true
         step = null
     }
@@ -543,6 +588,8 @@ class AgentSession(
                 if (looked.isNotEmpty()) entries += ChatEntry.Preview(nextId++, looked.toList().takeLast(4))
                 looked.clear()
                 turnEnded()
+                // Saved files take the launcher a moment to load: look once they have.
+                main.postDelayed({ noteMade() }, MADE_DELAY)
                 val reply = (entries.lastOrNull { it is ChatEntry.Assistant } as ChatEntry.Assistant?)?.text?.lineSequence()?.firstOrNull { it.isNotBlank() }
                 when {
                     watched -> {}
@@ -872,3 +919,6 @@ class AgentSession(
 
     private fun file(input: JSONObject) = input.optString("file_path").substringAfterLast('/').ifBlank { "a file" }
 }
+
+/** How long after a turn its files are looked at: the launcher loads a saved widget within about a second. */
+private const val MADE_DELAY = 1500L

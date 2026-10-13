@@ -28,6 +28,7 @@ import dev.omalauncher.ui.Transparency
 import dev.omalauncher.ui.GlancePage
 import dev.omalauncher.ui.HERO_TERMINAL
 import dev.omalauncher.ui.HomeLayout
+import dev.omalauncher.ui.HapticLevel
 import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.decodeForScreen
@@ -255,6 +256,7 @@ class ThemeStore(
         LauncherStyle.wallpaperDim = prefs.getInt(WALLPAPER_DIM, 0)
         LauncherStyle.statusBar = prefs.getBoolean(STATUS_BAR, true)
         LauncherStyle.openSingleMatch = prefs.getBoolean(OPEN_SINGLE_MATCH, false)
+        LauncherStyle.haptics = HapticLevel.of(prefs.getString(HAPTICS, null))
         LauncherStyle.toolsShown = prefs.getInt(TOOLS_SHOWN, 4)
         LauncherStyle.toolRow = prefs.getString(TOOL_ROW, null)?.let { if (it.isEmpty()) emptyList() else it.split(',') }
         LauncherStyle.glanceCard = prefs.getBoolean(GLANCE_CARD, true)
@@ -336,6 +338,11 @@ class ThemeStore(
     fun setToolRow(tools: List<String>?) {
         LauncherStyle.toolRow = tools
         prefs.edit().apply { if (tools == null) remove(TOOL_ROW) else putString(TOOL_ROW, tools.joinToString(",")) }.apply()
+    }
+
+    fun setHaptics(level: HapticLevel) {
+        LauncherStyle.haptics = level
+        prefs.edit().putString(HAPTICS, level.id).apply()
     }
 
     fun setOpenSingleMatch(on: Boolean) {
@@ -745,6 +752,7 @@ class ThemeStore(
         private const val WALLPAPER_DIM = "wallpaper_dim"
         private const val STATUS_BAR = "status_bar"
         private const val OPEN_SINGLE_MATCH = "open_single_match"
+        private const val HAPTICS = "haptics"
         private const val TOOLS_SHOWN = "tools_shown"
         private const val TOOL_ROW = "tool_row"
         private const val GLANCE_CARD = "glance_card"

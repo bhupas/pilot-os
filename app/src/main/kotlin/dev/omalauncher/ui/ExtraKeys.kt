@@ -153,7 +153,7 @@ private fun PlainKey(
         modifier.pointerInput(key) {
             presses { scope ->
                 pressed = true
-                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                if (Haptics.allowed(small = true)) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 val press =
                     scope.launch {
                         bridge.tap(key.code, key.held)
@@ -191,14 +191,14 @@ private fun StickyKey(
     KeyCap(
         modifier.pointerInput(sticky) {
             presses { scope ->
-                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                if (Haptics.allowed(small = true)) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 var locked = false
                 val hold =
                     scope.launch {
                         delay(RepeatDelay)
                         sticky.latch = Latch.Locked
                         locked = true
-                        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        if (Haptics.allowed(small = false)) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                     }
                 val up = waitForUpOrCancellation() != null
                 hold.cancel()

@@ -22,7 +22,7 @@ private fun agentCommand(
 /**
  * A session that makes a widget or tool: one thing with a tile for home and a screen { } that opens full screen
  * from the app list. The user already said what it should do ([description]), so the agent builds it rather
- * than asking. It goes in tools/, where the launcher puts new ones on home and in the app list.
+ * than asking. It goes in mini-apps/, where the launcher puts new ones on home and in the app list.
  */
 fun newWidgetCommand(
     agentBin: String,
@@ -30,7 +30,7 @@ fun newWidgetCommand(
 ) = agentCommand(
     agentBin,
     "Make me this: \"${description.replace("\"", "'")}\". Follow ~/.claude/skills/pilot-os-widgets/SKILL.md: one file " +
-        "in tools/ with a tile for home and a screen { } that opens full screen. Don't ask me anything; choose sensible " +
+        "in mini-apps/ with a tile for home and a screen { } that opens full screen. Don't ask me anything; choose sensible " +
         "defaults. $DEPENDENCIES $CHECK When it works, tell me in two lines what it does and how to change it.",
 )
 
@@ -122,7 +122,7 @@ fun dependencyProblem(
     "The last lines from pacman were:\n$log\n"
 
 /** Where [spec]'s file is in Linux, as an agent opens it from anywhere. */
-fun WidgetSpec.guestPath() = "~/${WidgetEngine.GUEST_DIR}/" + (if (file.parentFile?.name == "tools") "tools/" else "") + file.name
+fun WidgetSpec.guestPath() = "~/${WidgetEngine.GUEST_DIR}/" + (if (file.parentFile?.name == WidgetEngine.MINI_APPS_DIR) "${WidgetEngine.MINI_APPS_DIR}/" else "") + file.name
 
 /** A terminal tile that opens straight into [agent] in [dev.omalauncher.linux.AGENT_HOME], and falls back to a shell when it exits. */
 fun agentWidget(agent: Agent): String {

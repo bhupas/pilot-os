@@ -31,6 +31,7 @@ internal val SETTING_ENTRIES =
         SettingEntry("Swipe down", SettingsPage.Gestures, listOf("gesture", "notifications")),
         SettingEntry("Double tap", SettingsPage.Gestures, listOf("gesture", "lock screen")),
         SettingEntry("Long press", SettingsPage.Gestures, listOf("gesture", "hold", "menu")),
+        SettingEntry("Haptic feedback", SettingsPage.Gestures, listOf("haptics", "vibration", "vibrate", "feel", "touch feedback")),
         SettingEntry("Make a widget", SettingsPage.Making, listOf("new", "create", "agent", "assistant")),
         SettingEntry("Make an app", SettingsPage.Making, listOf("new", "create", "agent", "assistant")),
         SettingEntry("Linux apps", SettingsPage.Making, listOf("packages", "install", "arch", "aur", "pacman", "store")),

@@ -311,7 +311,7 @@ fun HomeScreen(
                         val app = (item as? Shortcut)?.let { s -> runtime.androidApps.apps.firstOrNull { it.component == s.component && it.profile == s.profile } }
                         // As Pixel's: what the tile is at the top, then the app's own shortcuts, then the launcher's
                         // actions, the ones that take it away last and in red.
-                        TileSheet(tileTitle(item, context), tileSubtitle(item), onDismiss = done, icon = { TileSheetIcon(runtime, item) }) {
+                        TileSheet(tileTitle(item, context), tileSubtitle(item, item is WidgetItem && (item.spec.program?.screen != null || engine.isTool(item.spec))), onDismiss = done, icon = { TileSheetIcon(runtime, item) }) {
                             val shortcuts = remember(app) { app?.let(runtime.androidApps::shortcuts).orEmpty() }
                             for (shortcut in shortcuts) {
                                 SheetRow(Icons.Open, (shortcut.shortLabel ?: shortcut.longLabel ?: shortcut.id).toString()) {
@@ -432,10 +432,17 @@ private fun tileTitle(
         is AppWidgetItem -> runCatching { item.info.loadLabel(context.packageManager) }.getOrNull() ?: item.info.provider.className.substringAfterLast('.')
     }
 
-/** What a tile's sheet says under its name; an app's needs nothing, as Pixel's menus show it. */
-private fun tileSubtitle(item: HomeItem): String? =
+/**
+ * What a tile's sheet says under its name: what kind of thing it is (a widget that [opens] as a mini app, or not), then
+ * its description; an app's needs nothing, as Pixel's menus show it.
+ */
+private fun tileSubtitle(
+    item: HomeItem,
+    opens: Boolean,
+): String? =
     when (item) {
-        is WidgetItem -> item.spec.program?.meta?.get("description")?.text() ?: "Widget"
+        is WidgetItem ->
+            listOfNotNull(if (opens) "Widget · opens as a mini app" else "Widget", item.spec.program?.meta?.get("description")?.text()).joinToString("\n")
         is Shortcut -> if (item.linux != null) "Linux app" else null
         is Folder -> "${item.apps.size} apps"
         is AppWidgetItem -> "Android widget"

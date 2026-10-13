@@ -1,5 +1,8 @@
 package dev.omalauncher.ui
 
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -126,11 +129,13 @@ fun IconButton(
     tint: Color = Palette.foreground,
     onClick: () -> Unit,
 ) {
+    val press = remember { MutableInteractionSource() }
     Box(
         modifier
             .size(48.dp)
+            .pressScale(press)
             .clip(CircleShape)
-            .clickable(onClick = onClick),
+            .clickable(press, LocalIndication.current, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Image(icon, description, Modifier.size(22.dp), colorFilter = ColorFilter.tint(tint)) }
 }

@@ -1,5 +1,6 @@
 package dev.omalauncher.ui
 
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.EnterTransition
@@ -105,7 +106,9 @@ fun LauncherRoot(
         // (a live one, the device's) it can't.
         val wallpaper = runtime.themes.wallpaper.takeIf { !runtime.themes.liveWallpaperActive && !runtime.themes.usesDevice }
         val backdrop = remember(wallpaper) { wallpaper?.let { Backdrop(it) { state.wallpaperOffset } } }
-        CompositionLocalProvider(LocalBackdrop provides backdrop) {
+        val system = LocalHapticFeedback.current
+        val haptics = remember(system) { SettingHapticFeedback(system) }
+        CompositionLocalProvider(LocalBackdrop provides backdrop, LocalHapticFeedback provides haptics) {
             if (ready) DesktopScreen(runtime, state) else SetupScreen(runtime)
         }
     }

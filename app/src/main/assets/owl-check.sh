@@ -38,10 +38,10 @@ for arg in "$@"; do
     continue
   fi
   name=$(basename -- "$f")
-  # Tools live in tools/; their check files and previews are kept with the widgets'.
+  # Mini apps live in mini-apps/; their check files and previews are kept with the widgets'.
   parent=$(dirname -- "$f")
-  if { [ "$parent" != "$(realpath -- "$dir")" ] && [ "$parent" != "$(realpath -- "$dir/tools" 2>/dev/null)" ]; } || [[ $name != *.owl ]] || [[ $name == .* ]]; then
-    echo "$arg: the launcher only loads *.owl files directly in $dir or $dir/tools"
+  if { [ "$parent" != "$(realpath -- "$dir")" ] && [ "$parent" != "$(realpath -- "$dir/mini-apps" 2>/dev/null)" ]; } || [[ $name != *.owl ]] || [[ $name == .* ]]; then
+    echo "$arg: the launcher only loads *.owl files directly in $dir or $dir/mini-apps"
     status=1
     continue
   fi

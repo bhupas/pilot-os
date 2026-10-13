@@ -14,10 +14,15 @@ import android.widget.Toast
 internal enum class Making(
     val word: String,
     val what: String,
+    /** What the user gets, in the words search and the app list use (ItemKind). */
+    val makes: String,
 ) {
-    Widget("widget", "a widget"),
-    App("app", "an app"),
+    Widget("widget", "a widget", "A widget for home that opens as a mini app"),
+    App("app", "an app", "A web app your agent builds, in the app list"),
 }
+
+/** Other words for what to make: a mini app is made as a widget, one file with both views. */
+private val MAKE_ALIASES = mapOf("mini app" to Making.Widget, "mini-app" to Making.Widget, "miniapp" to Making.Widget, "web app" to Making.App, "webapp" to Making.App)
 
 /** Words that may come before what to make: "/create widget", "/make app", "/new widget". */
 private val MAKE_VERBS = setOf("create", "make", "new")
@@ -35,6 +40,9 @@ internal fun makeShortcut(query: String): Pair<Making, String>? {
         rest = rest.drop(word.length).trimStart()
         word = rest.takeWhile { !it.isWhitespace() }
     }
+    MAKE_ALIASES.entries.firstOrNull { (alias, _) -> rest.lowercase().let { it == alias || it.startsWith("$alias ") || it.startsWith("$alias\n") } }?.let { (alias, making) ->
+        return making to rest.drop(alias.length).trim()
+    }
     val making = Making.entries.firstOrNull { it.word.equals(word, ignoreCase = true) } ?: return null
     return making to rest.drop(word.length).trim()
 }
@@ -46,7 +54,10 @@ internal val Making.command get() = "/create $word"
 internal fun makeCommands(query: String): List<Making> {
     val typed = query.trimStart().lowercase().replace(Regex("\\s+"), " ")
     if (!typed.startsWith("/")) return emptyList()
-    return Making.entries.filter { m -> listOf(m.command, "/make ${m.word}", "/new ${m.word}", "/${m.word}").any { it.startsWith(typed) } }
+    return Making.entries.filter { m ->
+        val words = listOf(m.word) + MAKE_ALIASES.filterValues { it == m }.keys
+        words.any { w -> listOf("/create $w", "/make $w", "/new $w", "/$w").any { it.startsWith(typed) } }
+    }
 }
 
 /** What Enter does when no app is highlighted: make something, copy a sum's answer, ask the agent, or search the web. */

@@ -406,7 +406,8 @@ class WidgetServices(
             "notify" -> notify(arg, args.getOrNull(1)?.takeIf { it != Null }?.toString())
             "torch" -> modes.torch(args[0])
             "share" -> share(arg)
-            "haptic" -> view?.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            // A widget's own taps are small steps (settings › gestures › haptics).
+            "haptic" -> if (dev.omalauncher.ui.Haptics.allowed(small = true)) view?.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         }
         // Anything the action changed should show up without waiting for the next interval.
         scope.launch {

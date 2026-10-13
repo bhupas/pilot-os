@@ -1,5 +1,7 @@
 package dev.omalauncher.ui
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.foundation.border
@@ -579,7 +581,9 @@ internal fun RoundButton(
     tint: androidx.compose.ui.graphics.Color,
     onClick: () -> Unit,
 ) = Box(
-    Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onClick).padding(4.dp).clip(CircleShape).background(fill),
+    remember { MutableInteractionSource() }.let { press ->
+        Modifier.size(48.dp).pressScale(press).clip(CircleShape).clickable(press, LocalIndication.current, onClick = onClick).padding(4.dp).clip(CircleShape).background(fill)
+    },
     contentAlignment = Alignment.Center,
 ) { Image(icon, description, Modifier.size(22.dp), colorFilter = ColorFilter.tint(tint)) }
 

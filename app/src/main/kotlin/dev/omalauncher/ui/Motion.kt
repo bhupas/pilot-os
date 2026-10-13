@@ -26,6 +26,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -142,7 +144,7 @@ internal class Haptics(
     fun open() = perform(HapticFeedbackConstants.CONTEXT_CLICK)
 
     /** A small step: a glance page, a tab. */
-    fun tick() = perform(if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_FREQUENT_TICK else HapticFeedbackConstants.CLOCK_TICK)
+    fun tick() = perform(if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_FREQUENT_TICK else HapticFeedbackConstants.CLOCK_TICK, small = true)
 
     /** Something worked: added, made, copied, sent. */
     fun confirm() = perform(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.CONTEXT_CLICK)
@@ -158,13 +160,40 @@ internal class Haptics(
                 on -> HapticFeedbackConstants.TOGGLE_ON
                 else -> HapticFeedbackConstants.TOGGLE_OFF
             },
+            small = true,
         )
 
     /** Something dragged was let go where it now stays. */
     fun drop() = perform(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.GESTURE_END else HapticFeedbackConstants.CONTEXT_CLICK)
 
-    private fun perform(effect: Int) {
-        view.performHapticFeedback(effect)
+    /** Plays [effect] if settings › gestures › haptics allow it: [small] steps only at Full. */
+    private fun perform(
+        effect: Int,
+        small: Boolean = false,
+    ) {
+        if (allowed(small)) view.performHapticFeedback(effect)
+    }
+
+    companion object {
+        /** Whether a haptic plays now: none when off, [small] ones only at full. */
+        fun allowed(small: Boolean) =
+            when (LauncherStyle.haptics) {
+                HapticLevel.Off -> false
+                HapticLevel.Subtle -> !small
+                HapticLevel.Full -> true
+            }
+    }
+}
+
+/**
+ * Compose's own haptics (long presses, the A–Z strip, a dragged tile turning the page) through the same setting:
+ * a long press is a moment that matters, the rest are small steps.
+ */
+internal class SettingHapticFeedback(
+    private val system: HapticFeedback,
+) : HapticFeedback {
+    override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
+        if (Haptics.allowed(small = hapticFeedbackType != HapticFeedbackType.LongPress)) system.performHapticFeedback(hapticFeedbackType)
     }
 }
 

@@ -188,7 +188,7 @@ class AgentOverlay(
                     background = InsetDrawable(LayerDrawable(arrayOf(disc, InsetDrawable(rounded(Palette.background.toArgb(), 3f), px(12)))), px(6))
                     contentDescription = "Stop the agent"
                     setOnClickListener {
-                        performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 30) android.view.HapticFeedbackConstants.REJECT else android.view.HapticFeedbackConstants.LONG_PRESS)
+                        if (dev.omalauncher.ui.Haptics.allowed(small = false)) performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 30) android.view.HapticFeedbackConstants.REJECT else android.view.HapticFeedbackConstants.LONG_PRESS)
                         onStop()
                         show(null)
                     }

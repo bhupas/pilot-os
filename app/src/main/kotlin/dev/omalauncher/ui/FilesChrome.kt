@@ -1,5 +1,7 @@
 package dev.omalauncher.ui
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import android.text.format.Formatter
@@ -274,12 +276,14 @@ internal fun TextButton(
             Palette.red -> Color.White
             else -> Palette.foreground
         }
+    val press = remember { MutableInteractionSource() }
     BasicText(
         sentenceCase(label),
         modifier
+            .pressScale(press)
             .clip(CircleShape)
             .background(fill)
-            .clickable(onClick = onClick)
+            .clickable(press, LocalIndication.current, onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 14.dp),
         style = Mono.copy(color = text, fontSize = TextSize.Item, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center),
         maxLines = 1,

@@ -151,7 +151,7 @@ fun SettingsScreen(
                     HomeStyleGrid(store, store.wallpaper, height = 240.dp)
                     Group(
                         "layout",
-                        { NavRow(Icons.Toolbox, "widgets", "add one: built in, yours, from the store, or Android's", onStore) },
+                        { NavRow(Icons.Toolbox, "Widget Store", "widgets and mini apps: built in, yours, reviewed ones, or Android's", onStore) },
                         { ChoiceRow(Icons.Copy, "pages", listOf("automatic", "1", "2", "3", "4", "5"), LauncherStyle.pageCount.coerceIn(0, 5)) { store.setPageCount(it) } },
                         { SwitchRow(Icons.Info, "status bar", LauncherStyle.statusBar, store::setStatusBar) },
                     )
@@ -250,16 +250,25 @@ fun SettingsScreen(
                         Modifier.padding(start = 4.dp, top = 8.dp, end = 4.dp),
                         style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
                     )
+                    Group(
+                        "feel",
+                        { ChoiceRow(Icons.Touch, "haptic feedback", HapticLevel.entries.map { it.label }, HapticLevel.entries.indexOf(LauncherStyle.haptics)) { store.setHaptics(HapticLevel.entries[it]) } },
+                    )
+                    BasicText(
+                        "Subtle plays haptics when something happens: an app opens, something is added, made or stopped, a tile is set down. Full adds the small steps: switches, pages, letters. Android's own touch-feedback setting comes first.",
+                        Modifier.padding(start = 4.dp, top = 8.dp, end = 4.dp),
+                        style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
+                    )
                 }
                 SettingsPage.Making -> {
                     Group(
                         "make",
-                        { NavRow(Icons.Agent, "make a widget", "describe it, or type /widget and what it does in search", onNewWidget) },
-                        { NavRow(Icons.Terminal, "make an app", "describe it, or type /app and what it does in search", onNewApp) },
+                        { NavRow(Icons.Agent, "make a widget", "a widget for home that opens as a mini app; or type /create widget in search", onNewWidget) },
+                        { NavRow(Icons.Terminal, "make an app", "a web app your agent builds; or type /create app in search", onNewApp) },
                     )
                     Group(
                         "stores",
-                        { NavRow(Icons.Toolbox, "widgets", "add one: built in, yours, from the store, or Android's", onStore) },
+                        { NavRow(Icons.Toolbox, "Widget Store", "widgets and mini apps: built in, yours, reviewed ones, or Android's", onStore) },
                         { NavRow(Icons.Folder, "Linux apps", if (installed) "install apps and tools from Arch Linux and the AUR" else "needs Linux: set it up first", if (installed) onPackages else onLinux) },
                     )
                     // Letting agents use the phone is in Permissions, with the rest of what Android has to allow.
@@ -334,7 +343,7 @@ private fun TopPageRows(
         { CategoryRow(Icons.Apps, SettingsPage.Home, "${LauncherStyle.home.label} home, widgets, status bar", onPage) },
         { CategoryRow(Icons.TextFile, SettingsPage.AppList, "${if (LauncherStyle.textAppList) "text" else "icons"}, widget row, hidden apps", onPage) },
         { CategoryRow(Icons.Appearance, SettingsPage.Style, "$theme, icon pack, blur", onPage) },
-        { CategoryRow(Icons.Touch, SettingsPage.Gestures, "swipe down, double tap, long press", onPage) },
+        { CategoryRow(Icons.Touch, SettingsPage.Gestures, "swipe down, double tap, long press, haptics", onPage) },
     )
     Spacer(Modifier.height(12.dp))
     GroupCard(

@@ -1,15 +1,15 @@
 ---
 name: pilot-os-widgets
-description: Make or change home-screen widgets for the Pilot OS Android launcher this Linux runs in. A widget is a tile on home that can also open full screen as a small one-screen app (a timer, a counter, a converter). Use when asked for a widget, a tool, something for the home screen, or to fix one. For an app, use pilot-os-apps instead.
+description: Make or change home-screen widgets for the Pilot OS Android launcher this Linux runs in. A widget is a tile on home that can also open full screen as a small one-screen app (a timer, a counter, a converter). Use when asked for a widget, a mini app, a tool, something for the home screen, or to fix one. For an app, use pilot-os-apps instead.
 ---
 
 # Pilot OS widgets
 
 The phone's launcher runs this Arch Linux in proot. Widgets are `.owl` files in a small
 declarative language, documented in `~/.config/pilot-os/widgets/README.md`. A widget is a tile
-on home, and most also open full screen. To the user they're all just widgets (what used to be
-called "tools" are widgets with a full screen). Read the README, and the ones in
-`~/.config/pilot-os/widgets/tools/`, before you write one (use these full paths: you don't start
+on home, and most also open full screen: that full-screen view is what the user calls a **mini
+app**. A widget and its mini app are one file. Read the README, and the ones in
+`~/.config/pilot-os/widgets/mini-apps/`, before you write one (use these full paths: you don't start
 in that folder). Don't ask the user anything: choose sensible defaults
 and say what you chose.
 
@@ -37,14 +37,14 @@ row of chips.
 
 ## What to make
 
-- **One file with two views**, in `~/.config/pilot-os/widgets/tools/<name>.owl`: a tile for
-  home, and a `screen { title: "..." }` that opens full screen. Call it a widget when you tell the
-  user about it. When they ask for an app, it's a web app: see the `pilot-os-apps` skill. The launcher pins a new one to the home page and lists it in the app list and
+- **One file with two views**, in `~/.config/pilot-os/widgets/mini-apps/<name>.owl`: a tile for
+  home, and a `screen { title: "..." }` that opens full screen. Tell the user it's a widget that
+  opens as a mini app (in the app list and search). When they ask for an app, it's a web app: see the `pilot-os-apps` skill. The launcher pins a new one to the home page and lists it in the app list and
   search.
 - Start with `meta { owl: 8; icon: "..."; description: "..." }`. Icons: `notes`, `math`,
   `calendar`, `timer` or `counter`. Leave out `size`, `minSize` and `page`.
 - **A new one gets a new name:** no `.owl` file in `~/.config/pilot-os/widgets/` (the widgets
-  on home) or its `tools/` folder (the ones with a full screen) may have it yet; `examples/` there
+  on home) or its `mini-apps/` folder (the ones with a full screen) may have it yet; `examples/` there
   has more to learn from. Change an existing one only when the user asked for that one; then edit
   its file in place.
 - Saved files show up on the phone within seconds.

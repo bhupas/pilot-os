@@ -575,7 +575,7 @@ private fun MakeCard(
             BasicText("Make a widget", style = Mono.copy(fontSize = TextSize.Title, fontWeight = FontWeight.SemiBold))
         }
         BasicText(
-            "Describe it and ${agent ?: "your assistant"} makes it, a tile with its own screen.",
+            "Describe it and ${agent ?: "your assistant"} makes it: a widget for home that opens as a mini app.",
             Modifier.padding(top = 10.dp, bottom = 16.dp),
             style = Mono.copy(fontSize = TextSize.Body),
         )

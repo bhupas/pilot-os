@@ -483,7 +483,7 @@ private val AppHit.kind: String?
     get() =
         when (this) {
             is AppHit.Linux -> if (app.isWebApp) "Web app" else "App · Linux"
-            is AppHit.Builtin -> if (itemKind == ItemKind.MiniApp) "Mini app" else "App · Pilot OS"
+            is AppHit.Builtin -> if (itemKind == ItemKind.MiniApp) "Mini app · also a widget for home" else "App · Pilot OS"
             // The briefcase or clone mark on the icon says it too, but not in the list by name.
             is AppHit.Android ->
                 when {
@@ -940,7 +940,7 @@ private fun CommandsCard(
                 @Composable {
                     ResultRow(
                         making.command,
-                        "Describe ${making.what} and your agent makes it",
+                        making.makes,
                         icon = { RowIcon(if (making == Making.App) Icons.Apps else Icons.Toolbox, Palette.tonal) },
                         onClick = { onMake(making) },
                     ) { KindTag(ItemKind.Tool) }
@@ -951,7 +951,7 @@ private fun CommandsCard(
 
 /** What a result is (ItemKind), as a small tonal pill at its end, so a mini app isn't taken for an app. */
 @Composable
-private fun KindTag(kind: ItemKind) =
+internal fun KindTag(kind: ItemKind) =
     BasicText(
         kind.label,
         Modifier.padding(start = 8.dp).clip(CircleShape).background(Palette.tonal).padding(horizontal = 8.dp, vertical = 3.dp),
@@ -1181,9 +1181,10 @@ private fun AppList(
                 fun section(
                     title: String,
                     apps: List<AppHit>,
+                    hint: String? = null,
                 ) {
                     if (apps.isEmpty()) return
-                    item(key = "s:$title") { Section(title) }
+                    item(key = "s:$title") { Section(title, hint) }
                     if (icons) {
                         apps.chunked(columns).forEachIndexed { r, cells -> iconRow("$title:$r", cells) }
                     } else {
@@ -1191,13 +1192,14 @@ private fun AppList(
                     }
                 }
                 // Pilot OS's own apps: the chat, the store, Linux apps and settings.
-                section("Pilot OS", launcher)
-                section("mini apps", widgets)
-                section("web apps", webApps)
+                // Each kind says in a few words what it is (ItemKind), so a mini app isn't taken for an app.
+                section("Pilot OS", launcher, "built in")
+                section("mini apps", widgets, "each one a widget on home too")
+                section("web apps", webApps, "apps your agent built")
                 when {
                     // Even without apps, so work apps can be turned back on.
                     work -> item(key = "s:work") { WorkHeader(runtime) }
-                    linuxState == LinuxState.Installed -> section("linux", linuxApps)
+                    linuxState == LinuxState.Installed -> section("linux", linuxApps, "desktop apps in Linux")
                     else -> item(key = "linux-offer") { LinuxOffer(linuxState, state) }
                 }
                 if (!work && entries.isNotEmpty()) item(key = "s:android") { Section("android") }
@@ -1536,8 +1538,21 @@ private fun AlphabetIndex(
 
 /** A section's label in the list and the search results: accent, sentence case, above its card (as settings' groups). */
 @Composable
-internal fun Section(title: String) {
-    BasicText(sentenceCase(title), Modifier.padding(start = 8.dp, top = 16.dp, bottom = 6.dp), style = Mono.copy(color = Palette.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold))
+internal fun Section(
+    title: String,
+    /** A few muted words after the label on the same line, saying what's in the section. */
+    hint: String? = null,
+) {
+    BasicText(
+        buildAnnotatedString {
+            append(sentenceCase(title))
+            if (hint != null) withStyle(SpanStyle(color = Palette.muted, fontWeight = FontWeight.Normal)) { append("  ·  $hint") }
+        },
+        Modifier.padding(start = 8.dp, top = 16.dp, bottom = 6.dp),
+        style = Mono.copy(color = Palette.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 /**
