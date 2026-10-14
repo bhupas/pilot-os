@@ -129,219 +129,223 @@ fun SettingsScreen(
 
     fun open(entry: SettingEntry) = entry.page?.let(onPage) ?: onPermissions()
 
-    if (page == null) {
-        OverlayPanel("settings", onDismiss, contentWidth = ReadingWidth) {
-            Column(Modifier.verticalScroll(topScroll).padding(bottom = 24.dp)) {
-                val results = remember(search) { searchSettingEntries(search) }
-                SearchField(search, { search = it }, onGo = { results.firstOrNull()?.let(::open) }, "Search settings", Modifier.padding(top = 4.dp, bottom = 8.dp))
-                if (search.isNotBlank()) {
-                    // Every matching row across the pages; a tap opens its page.
-                    if (results.isEmpty()) {
-                        BasicText("No settings match", Modifier.fillMaxWidth().padding(vertical = 32.dp), style = Mono.copy(color = Palette.muted, textAlign = TextAlign.Center))
+    // A category slides in from the end and Back slides it out the way it came, following a back swipe, as
+    // Android's settings do, rather than the one page cut to the other.
+    PageSwitch(page, back = "settings page") { page ->
+        if (page == null) {
+            OverlayPanel("settings", onDismiss, contentWidth = ReadingWidth) {
+                Column(Modifier.verticalScroll(topScroll).padding(bottom = 24.dp)) {
+                    val results = remember(search) { searchSettingEntries(search) }
+                    SearchField(search, { search = it }, onGo = { results.firstOrNull()?.let(::open) }, "Search settings", Modifier.padding(top = 4.dp, bottom = 8.dp))
+                    if (search.isNotBlank()) {
+                        // Every matching row across the pages; a tap opens its page.
+                        if (results.isEmpty()) {
+                            BasicText("No settings match", Modifier.fillMaxWidth().padding(vertical = 32.dp), style = Mono.copy(color = Palette.muted, textAlign = TextAlign.Center))
+                        } else {
+                            Spacer(Modifier.height(4.dp))
+                            GroupCard(*results.map { entry -> @Composable { NavRow(pageIcon(entry.page), entry.title, entry.page?.title ?: "permissions") { open(entry) } } }.toTypedArray())
+                        }
                     } else {
-                        Spacer(Modifier.height(4.dp))
-                        GroupCard(*results.map { entry -> @Composable { NavRow(pageIcon(entry.page), entry.title, entry.page?.title ?: "permissions") { open(entry) } } }.toTypedArray())
+                        TopPageRows(runtime, installed, linuxStatus, theme, onPage, onPermissions)
                     }
-                } else {
-                    TopPageRows(runtime, installed, linuxStatus, theme, onPage, onPermissions)
                 }
             }
+            return@PageSwitch
         }
-        return
-    }
 
-    OverlayPanel(page.title, onDismiss = { onPage(null) }, contentWidth = ReadingWidth) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-            when (page) {
-                SettingsPage.Home -> {
-                    // The home styles setup offered, one tap apart.
-                    GroupTitle("home style")
-                    HomeStyleGrid(store, store.wallpaper)
-                    Group(
-                        "layout",
-                        { NavRow(Icons.Toolbox, "Widget Store", "widgets and mini apps: built in, yours, reviewed ones, or Android's", onStore) },
-                        { ChoiceRow(Icons.Copy, "pages", listOf("automatic", "1", "2", "3", "4", "5"), LauncherStyle.pageCount.coerceIn(0, 5)) { store.setPageCount(it) } },
-                        { SwitchRow(Icons.Info, "status bar", LauncherStyle.statusBar, store::setStatusBar) },
-                    )
-                    // What the card above search swipes through, and in what order; a page with settings has a gear.
-                    val order = LauncherStyle.glanceOrder
-                    var weatherSettings by remember { mutableStateOf(false) }
-                    var editingPlace by remember { mutableStateOf<Int?>(null) }
-                    val places = LauncherStyle.weatherPlaces
-                    if (weatherSettings) {
-                        TileSheet("Places", "Yours for the weather, and a second beside it on the world clock", onDismiss = { weatherSettings = false }) {
-                            SheetRow(Icons.Globe, "Yours · " + places[0].ifBlank { "where you are" }) {
-                                weatherSettings = false
-                                editingPlace = 0
-                            }
-                            SheetRow(Icons.Globe, "Second · " + places[1].ifBlank { "none" }) {
-                                weatherSettings = false
-                                editingPlace = 1
+        OverlayPanel(page.title, onDismiss = { onPage(null) }, contentWidth = ReadingWidth) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+                when (page) {
+                    SettingsPage.Home -> {
+                        // The home styles setup offered, one tap apart.
+                        GroupTitle("home style")
+                        HomeStyleGrid(store, store.wallpaper)
+                        Group(
+                            "layout",
+                            { NavRow(Icons.Toolbox, "Widget Store", "widgets and mini apps: built in, yours, reviewed ones, or Android's", onStore) },
+                            { ChoiceRow(Icons.Copy, "pages", listOf("automatic", "1", "2", "3", "4", "5"), LauncherStyle.pageCount.coerceIn(0, 5)) { store.setPageCount(it) } },
+                            { SwitchRow(Icons.Info, "status bar", LauncherStyle.statusBar, store::setStatusBar) },
+                        )
+                        // What the card above search swipes through, and in what order; a page with settings has a gear.
+                        val order = LauncherStyle.glanceOrder
+                        var weatherSettings by remember { mutableStateOf(false) }
+                        var editingPlace by remember { mutableStateOf<Int?>(null) }
+                        val places = LauncherStyle.weatherPlaces
+                        if (weatherSettings) {
+                            TileSheet("Places", "Yours for the weather, and a second beside it on the world clock", onDismiss = { weatherSettings = false }) {
+                                SheetRow(Icons.Globe, "Yours · " + places[0].ifBlank { "where you are" }) {
+                                    weatherSettings = false
+                                    editingPlace = 0
+                                }
+                                SheetRow(Icons.Globe, "Second · " + places[1].ifBlank { "none" }) {
+                                    weatherSettings = false
+                                    editingPlace = 1
+                                }
                             }
                         }
-                    }
-                    editingPlace?.let { i ->
-                        TextDialog(
-                            if (i == 0) "Your place" else "Second place",
-                            places[i],
-                            "save",
-                            hint = if (i == 0) "A city, or empty for where you are" else "A city for the world clock, or empty for none",
-                            allowBlank = true,
-                            onDismiss = { editingPlace = null },
-                        ) { place ->
-                            editingPlace = null
-                            store.setWeatherPlace(i, place)
+                        editingPlace?.let { i ->
+                            TextDialog(
+                                if (i == 0) "Your place" else "Second place",
+                                places[i],
+                                "save",
+                                hint = if (i == 0) "A city, or empty for where you are" else "A city for the world clock, or empty for none",
+                                allowBlank = true,
+                                onDismiss = { editingPlace = null },
+                            ) { place ->
+                                editingPlace = null
+                                store.setWeatherPlace(i, place)
+                            }
                         }
-                    }
-                    // Each list puts its rows in order by dragging them by their handles.
-                    GroupTitle("glance card")
-                    DragGroupCard(
-                        if (LauncherStyle.glanceCard) order.size else 0,
-                        onMove = { from, to -> store.setGlancePages(order.moved(from, to), LauncherStyle.glanceHidden) },
-                        header = { SwitchRow(Icons.Calendar, "glance card above search", LauncherStyle.glanceCard, store::setGlanceCard) },
-                    ) { i, handle ->
-                        val page = order[i]
-                        PickRow(
-                            page.icon,
-                            page.label,
-                            on = page !in LauncherStyle.glanceHidden,
-                            onToggle = { on -> store.setGlancePages(order, if (on) LauncherStyle.glanceHidden - page else LauncherStyle.glanceHidden + page) },
-                            handle = handle,
-                            onSettings = if (page == GlancePage.Weather || page == GlancePage.Clock) ({ weatherSettings = true }) else null,
-                        )
-                    }
-                    // The bar's shortcuts while searching, as the glance card's pages: which, and in what order.
-                    val shortcutOrder = LauncherStyle.shortcutOrder
-                    val shortcutHidden = LauncherStyle.shortcutHidden
-                    GroupTitle("search shortcuts")
-                    DragGroupCard(
-                        if (LauncherStyle.shortcuts) shortcutOrder.size else 0,
-                        onMove = { from, to -> store.setShortcutOrder(shortcutOrder.moved(from, to), shortcutHidden) },
-                        header = { SwitchRow(Icons.Search, "shortcuts while searching", LauncherStyle.shortcuts, store::setShortcuts) },
-                    ) { i, handle ->
-                        val shortcut = shortcutOrder[i]
-                        PickRow(
-                            shortcut.icon,
-                            shortcut.label,
-                            on = shortcut !in shortcutHidden,
-                            onToggle = { on -> store.setShortcutOrder(shortcutOrder, if (on) shortcutHidden - shortcut else shortcutHidden + shortcut) },
-                            handle = handle,
-                        )
-                    }
-                    // Which apps "search in apps" holds: at most MAX_IN_APP_SEARCH, the others wait until one is off.
-                    val choices = inAppSearchChoices(runtime)
-                    if (LauncherStyle.shortcuts && BarShortcut.Apps !in shortcutHidden && choices.isNotEmpty()) {
-                        val picked = inAppSearches(runtime).map { it.first.pkg }
-                        // The picked ones in their order, which dragging changes, then the rest.
-                        val listed = picked.mapNotNull { pkg -> choices.firstOrNull { it.first.pkg == pkg } } + choices.filter { it.first.pkg !in picked }
-                        GroupTitle("search in apps")
+                        // Each list puts its rows in order by dragging them by their handles.
+                        GroupTitle("glance card")
                         DragGroupCard(
-                            listed.size,
-                            onMove = { from, to -> runtime.themes.setInAppSearch(picked.moved(from, to)) },
-                            movable = { it < picked.size },
+                            if (LauncherStyle.glanceCard) order.size else 0,
+                            onMove = { from, to -> store.setGlancePages(order.moved(from, to), LauncherStyle.glanceHidden) },
+                            header = { SwitchRow(Icons.Calendar, "glance card above search", LauncherStyle.glanceCard, store::setGlanceCard) },
                         ) { i, handle ->
-                            val (search, app) = listed[i]
-                            val on = search.pkg in picked
+                            val page = order[i]
                             PickRow(
-                                Icons.Search,
-                                app.label,
-                                on = on,
-                                onToggle = { turnOn -> runtime.themes.setInAppSearch(if (turnOn) picked + search.pkg else picked - search.pkg) },
+                                page.icon,
+                                page.label,
+                                on = page !in LauncherStyle.glanceHidden,
+                                onToggle = { on -> store.setGlancePages(order, if (on) LauncherStyle.glanceHidden - page else LauncherStyle.glanceHidden + page) },
                                 handle = handle,
-                                enabled = on || picked.size < MAX_IN_APP_SEARCH,
+                                onSettings = if (page == GlancePage.Weather || page == GlancePage.Clock) ({ weatherSettings = true }) else null,
                             )
                         }
-                    }
-                }
-                SettingsPage.AppList -> {
-                    Group(
-                        "look",
-                        { ChoiceRow(Icons.TextFile, "style", listOf("text", "icons"), if (LauncherStyle.textAppList) 0 else 1) { store.setTextAppList(it == 0) } },
-                    )
-                    Group(
-                        "finding apps",
-                        { SwitchRow(Icons.Forward, "open single match", LauncherStyle.openSingleMatch, store::setOpenSingleMatch) },
-                        {
-                            NavRow(Icons.Hidden, "hidden apps", (apps.hidden.size + runtime.hiddenApps.all.size).let { if (it == 0) "none · long-press an app to hide it" else "$it hidden from the app list" }, onHiddenApps)
-                        },
-                    )
-                }
-                SettingsPage.Style -> {
-                    // Asked of the package manager off the main thread, so the page opens without a stall; blank until then.
-                    val packs by produceState(emptyList<Pair<String?, String>>()) {
-                        value = listOf<Pair<String?, String>>(null to "none") + withContext(Dispatchers.IO) { IconPack.installed(context) }
-                    }
-                    Group("theme", { NavRow(Icons.Appearance, "wallpaper and themes", "$theme · launcher, widgets, Linux and Android", onStyle) })
-                    Group(
-                        "icons",
-                        { ChoiceRow(Icons.Apps, "icon pack", packs.map { it.second }, packs.indexOfFirst { it.first == apps.iconPack }.coerceAtLeast(0)) { runtime.useIconPack(packs[it].first) } },
-                        { SwitchRow(Icons.Image, "monochrome icons", LauncherStyle.monochromeIcons, store::setMonochromeIcons) },
-                    )
-                    Group(
-                        "effects",
-                        { ChoiceRow(Icons.Appearance, "dim wallpaper", DIM_LEVELS.map { if (it == 0) "off" else "$it%" }, DIM_LEVELS.indexOf(LauncherStyle.wallpaperDim).coerceAtLeast(0)) { store.setWallpaperDim(DIM_LEVELS[it]) } },
-                        { ChoiceRow(Icons.Image, "transparency", Transparency.entries.map { it.label }, LauncherStyle.drawerTransparency.ordinal) { store.setDrawerTransparency(Transparency.entries[it]) } },
-                        { SwitchRow(Icons.Appearance, "blur", LauncherStyle.drawerBlur != Blur.Off) { store.setDrawerBlur(if (it) Blur.Strong else Blur.Off) } },
-                    )
-                }
-                SettingsPage.Gestures -> {
-                    Group(
-                        "on empty space",
-                        { ChoiceRow(Icons.Search, "swipe up", SWIPE_UP.map { it.label }, SWIPE_UP.indexOf(LauncherStyle.swipeUp).coerceAtLeast(0)) { store.setSwipeUp(SWIPE_UP[it]) } },
-                        { ChoiceRow(Icons.Chevron, "swipe down", GESTURES.map { it.label }, GESTURES.indexOf(LauncherStyle.swipeDown)) { store.setSwipeDown(GESTURES[it]) } },
-                        { ChoiceRow(Icons.Check, "double tap", GESTURES.map { it.label }, GESTURES.indexOf(LauncherStyle.doubleTap)) { store.setDoubleTap(GESTURES[it]) } },
-                        { ChoiceRow(Icons.Gear, "long press", LONG_PRESS.map { it.label }, LONG_PRESS.indexOf(LauncherStyle.longPress).coerceAtLeast(0)) { store.setLongPress(LONG_PRESS[it]) } },
-                    )
-                    BasicText(
-                        "Locking the screen needs Pilot OS on in accessibility settings.",
-                        Modifier.padding(start = 4.dp, top = 8.dp, end = 4.dp),
-                        style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
-                    )
-                    Group(
-                        "feel",
-                        { ChoiceRow(Icons.Touch, "haptic feedback", HapticLevel.entries.map { it.label }, HapticLevel.entries.indexOf(LauncherStyle.haptics)) { store.setHaptics(HapticLevel.entries[it]) } },
-                    )
-                    BasicText(
-                        "Subtle: only when something happens. Full: small steps too.",
-                        Modifier.padding(start = 4.dp, top = 8.dp, end = 4.dp),
-                        style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
-                    )
-                }
-                SettingsPage.Making -> {
-                    Group(
-                        "make",
-                        { NavRow(Icons.Agent, "make a widget", "a widget for home that opens as a mini app; or type /wi in search", onNewWidget) },
-                        { NavRow(Icons.Terminal, "make an app", "a web app your agent builds; or type /ap in search", onNewApp) },
-                    )
-                    Group(
-                        "stores",
-                        { NavRow(Icons.Toolbox, "Widget Store", "widgets and mini apps: built in, yours, reviewed ones, or Android's", onStore) },
-                        { NavRow(Icons.Folder, "Linux apps", if (installed) "install apps and tools from Arch Linux and the AUR" else "needs Linux: set it up first", if (installed) onPackages else onLinux) },
-                    )
-                    // Letting agents use the phone is in Permissions, with the rest of what Android has to allow.
-                    Group("assistants", { NavRow(Icons.Search, "assistants and search", "install assistants, and pick what the search bar asks", onAgents) }, { PhoneAssistantRow() })
-                }
-                SettingsPage.Linux -> {
-                    if (installed) {
-                        GroupTitle("updates")
-                        UpdatesRow(runtime)
-                        SetupUpdates(runtime)
-                    }
-                    Group("system", { NavRow(Icons.Terminal, "linux", linuxStatus, onLinux) })
-                }
-                SettingsPage.About -> {
-                    // The page is About already: no section label over its one card.
-                    Spacer(Modifier.height(8.dp))
-                    GroupCard(
-                        { NavRow(Icons.TextFile, "licenses", "open source software in Pilot OS", onLicenses) },
-                        {
-                            Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 16.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                RowIcon(Icons.Info)
-                                BasicText("Version", Modifier.weight(1f), style = Mono.copy(fontSize = TextSize.Item))
-                                BasicText(BuildConfig.VERSION_NAME, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Item))
+                        // The bar's shortcuts while searching, as the glance card's pages: which, and in what order.
+                        val shortcutOrder = LauncherStyle.shortcutOrder
+                        val shortcutHidden = LauncherStyle.shortcutHidden
+                        GroupTitle("search shortcuts")
+                        DragGroupCard(
+                            if (LauncherStyle.shortcuts) shortcutOrder.size else 0,
+                            onMove = { from, to -> store.setShortcutOrder(shortcutOrder.moved(from, to), shortcutHidden) },
+                            header = { SwitchRow(Icons.Search, "shortcuts while searching", LauncherStyle.shortcuts, store::setShortcuts) },
+                        ) { i, handle ->
+                            val shortcut = shortcutOrder[i]
+                            PickRow(
+                                shortcut.icon,
+                                shortcut.label,
+                                on = shortcut !in shortcutHidden,
+                                onToggle = { on -> store.setShortcutOrder(shortcutOrder, if (on) shortcutHidden - shortcut else shortcutHidden + shortcut) },
+                                handle = handle,
+                            )
+                        }
+                        // Which apps "search in apps" holds: at most MAX_IN_APP_SEARCH, the others wait until one is off.
+                        val choices = inAppSearchChoices(runtime)
+                        if (LauncherStyle.shortcuts && BarShortcut.Apps !in shortcutHidden && choices.isNotEmpty()) {
+                            val picked = inAppSearches(runtime).map { it.first.pkg }
+                            // The picked ones in their order, which dragging changes, then the rest.
+                            val listed = picked.mapNotNull { pkg -> choices.firstOrNull { it.first.pkg == pkg } } + choices.filter { it.first.pkg !in picked }
+                            GroupTitle("search in apps")
+                            DragGroupCard(
+                                listed.size,
+                                onMove = { from, to -> runtime.themes.setInAppSearch(picked.moved(from, to)) },
+                                movable = { it < picked.size },
+                            ) { i, handle ->
+                                val (search, app) = listed[i]
+                                val on = search.pkg in picked
+                                PickRow(
+                                    Icons.Search,
+                                    app.label,
+                                    on = on,
+                                    onToggle = { turnOn -> runtime.themes.setInAppSearch(if (turnOn) picked + search.pkg else picked - search.pkg) },
+                                    handle = handle,
+                                    enabled = on || picked.size < MAX_IN_APP_SEARCH,
+                                )
                             }
-                        },
-                    )
+                        }
+                    }
+                    SettingsPage.AppList -> {
+                        Group(
+                            "look",
+                            { ChoiceRow(Icons.TextFile, "style", listOf("text", "icons"), if (LauncherStyle.textAppList) 0 else 1) { store.setTextAppList(it == 0) } },
+                        )
+                        Group(
+                            "finding apps",
+                            { SwitchRow(Icons.Forward, "open single match", LauncherStyle.openSingleMatch, store::setOpenSingleMatch) },
+                            {
+                                NavRow(Icons.Hidden, "hidden apps", (apps.hidden.size + runtime.hiddenApps.all.size).let { if (it == 0) "none · long-press an app to hide it" else "$it hidden from the app list" }, onHiddenApps)
+                            },
+                        )
+                    }
+                    SettingsPage.Style -> {
+                        // Asked of the package manager off the main thread, so the page opens without a stall; blank until then.
+                        val packs by produceState(emptyList<Pair<String?, String>>()) {
+                            value = listOf<Pair<String?, String>>(null to "none") + withContext(Dispatchers.IO) { IconPack.installed(context) }
+                        }
+                        Group("theme", { NavRow(Icons.Appearance, "wallpaper and themes", "$theme · launcher, widgets, Linux and Android", onStyle) })
+                        Group(
+                            "icons",
+                            { ChoiceRow(Icons.Apps, "icon pack", packs.map { it.second }, packs.indexOfFirst { it.first == apps.iconPack }.coerceAtLeast(0)) { runtime.useIconPack(packs[it].first) } },
+                            { SwitchRow(Icons.Image, "monochrome icons", LauncherStyle.monochromeIcons, store::setMonochromeIcons) },
+                        )
+                        Group(
+                            "effects",
+                            { ChoiceRow(Icons.Appearance, "dim wallpaper", DIM_LEVELS.map { if (it == 0) "off" else "$it%" }, DIM_LEVELS.indexOf(LauncherStyle.wallpaperDim).coerceAtLeast(0)) { store.setWallpaperDim(DIM_LEVELS[it]) } },
+                            { ChoiceRow(Icons.Image, "transparency", Transparency.entries.map { it.label }, LauncherStyle.drawerTransparency.ordinal) { store.setDrawerTransparency(Transparency.entries[it]) } },
+                            { SwitchRow(Icons.Appearance, "blur", LauncherStyle.drawerBlur != Blur.Off) { store.setDrawerBlur(if (it) Blur.Strong else Blur.Off) } },
+                        )
+                    }
+                    SettingsPage.Gestures -> {
+                        Group(
+                            "on empty space",
+                            { ChoiceRow(Icons.Search, "swipe up", SWIPE_UP.map { it.label }, SWIPE_UP.indexOf(LauncherStyle.swipeUp).coerceAtLeast(0)) { store.setSwipeUp(SWIPE_UP[it]) } },
+                            { ChoiceRow(Icons.Chevron, "swipe down", GESTURES.map { it.label }, GESTURES.indexOf(LauncherStyle.swipeDown)) { store.setSwipeDown(GESTURES[it]) } },
+                            { ChoiceRow(Icons.Check, "double tap", GESTURES.map { it.label }, GESTURES.indexOf(LauncherStyle.doubleTap)) { store.setDoubleTap(GESTURES[it]) } },
+                            { ChoiceRow(Icons.Gear, "long press", LONG_PRESS.map { it.label }, LONG_PRESS.indexOf(LauncherStyle.longPress).coerceAtLeast(0)) { store.setLongPress(LONG_PRESS[it]) } },
+                        )
+                        BasicText(
+                            "Locking the screen needs Pilot OS on in accessibility settings.",
+                            Modifier.padding(start = 4.dp, top = 8.dp, end = 4.dp),
+                            style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
+                        )
+                        Group(
+                            "feel",
+                            { ChoiceRow(Icons.Touch, "haptic feedback", HapticLevel.entries.map { it.label }, HapticLevel.entries.indexOf(LauncherStyle.haptics)) { store.setHaptics(HapticLevel.entries[it]) } },
+                        )
+                        BasicText(
+                            "Subtle: only when something happens. Full: small steps too.",
+                            Modifier.padding(start = 4.dp, top = 8.dp, end = 4.dp),
+                            style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
+                        )
+                    }
+                    SettingsPage.Making -> {
+                        Group(
+                            "make",
+                            { NavRow(Icons.Agent, "make a widget", "a widget for home that opens as a mini app; or type /wi in search", onNewWidget) },
+                            { NavRow(Icons.Terminal, "make an app", "a web app your agent builds; or type /ap in search", onNewApp) },
+                        )
+                        Group(
+                            "stores",
+                            { NavRow(Icons.Toolbox, "Widget Store", "widgets and mini apps: built in, yours, reviewed ones, or Android's", onStore) },
+                            { NavRow(Icons.Folder, "Linux apps", if (installed) "install apps and tools from Arch Linux and the AUR" else "needs Linux: set it up first", if (installed) onPackages else onLinux) },
+                        )
+                        // Letting agents use the phone is in Permissions, with the rest of what Android has to allow.
+                        Group("assistants", { NavRow(Icons.Search, "assistants and search", "install assistants, and pick what the search bar asks", onAgents) }, { PhoneAssistantRow() })
+                    }
+                    SettingsPage.Linux -> {
+                        if (installed) {
+                            GroupTitle("updates")
+                            UpdatesRow(runtime)
+                            SetupUpdates(runtime)
+                        }
+                        Group("system", { NavRow(Icons.Terminal, "linux", linuxStatus, onLinux) })
+                    }
+                    SettingsPage.About -> {
+                        // The page is About already: no section label over its one card.
+                        Spacer(Modifier.height(8.dp))
+                        GroupCard(
+                            { NavRow(Icons.TextFile, "licenses", "open source software in Pilot OS", onLicenses) },
+                            {
+                                Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 16.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    RowIcon(Icons.Info)
+                                    BasicText("Version", Modifier.weight(1f), style = Mono.copy(fontSize = TextSize.Item))
+                                    BasicText(BuildConfig.VERSION_NAME, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Item))
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }

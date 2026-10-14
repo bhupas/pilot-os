@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -212,9 +213,10 @@ internal fun Initial(
 }
 
 /**
- * The agent's connectors (MCP servers: Gmail, Notion, Slack…): the connected ones, the ones waiting for a sign-in
- * (done in the agent's own /mcp, in a terminal, as its sign-in can't run in the chat), and ways to add more:
- * claude.ai's connectors page for Google's and the other built-in ones, or a server's URL.
+ * The agent's connectors (MCP servers: Notion, Linear, Slack…): the connected ones, the ones waiting for a sign-in (in
+ * the agent's own command, in a terminal, as its sign-in can't run in the chat), and ways to add more. One added here
+ * goes to every agent that has connectors ([setConnector]), so switching agents keeps them; each signs in on its own.
+ * With Claude, claude.ai's connectors too (Gmail, Google Calendar…), which come with the account.
  */
 @Composable
 internal fun ConnectorsPage(
@@ -225,18 +227,34 @@ internal fun ConnectorsPage(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var adding by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<String?>(null) }
     var all by remember { mutableStateOf(false) }
+    var changes by remember { mutableIntStateOf(0) }
     LaunchedEffect(session) { session.refreshConnectors() }
+    // The user's own, which can be taken out here; the agent's others (claude.ai's) are managed where they come from.
+    val mine by produceState(emptyMap<String, String>(), changes) { value = withContext(Dispatchers.IO) { sharedConnectors(runtime) } }
     val list = session.connectors
     val connected = list.orEmpty().filter { it.status == "connected" }
     val waiting = list.orEmpty().filter { it.status == "needs-auth" }
     val broken = list.orEmpty().filter { it.status == "failed" }
     val bin = session.agent.bin
+    val agents = runtime.agents.installed.map { it.bin }.filter { it in CONNECTOR_AGENTS }
 
-    fun signIn() {
+    fun signIn(name: String) {
         session.close()
-        runtime.terminal(inAgentHome("exec $bin " + shellQuote("/mcp")), session.agent.name, session.agent)
+        runtime.terminal(inAgentHome("exec " + connectorSignIn(bin, name)), session.agent.name, session.agent)
         onTerminal()
+    }
+
+    /** [name] at [url] into every agent, or out of them all; a running agent only sees the change when it starts again. */
+    fun change(
+        name: String,
+        url: String?,
+    ) = scope.launch {
+        withContext(Dispatchers.IO) { setConnector(runtime, agents, name, url) }
+        changes++
+        session.close()
+        session.refreshConnectors()
     }
     Group(
         "connected",
@@ -244,20 +262,30 @@ internal fun ConnectorsPage(
             if (list == null) {
                 listOf<@Composable () -> Unit>({ StateRow(Icons.Refresh, "checking…", "asking what it's connected to") })
             } else if (connected.isEmpty()) {
-                listOf<@Composable () -> Unit>({ StateRow(Icons.Globe, "nothing yet", "add Gmail, a calendar, Notion and more below") })
+                listOf<@Composable () -> Unit>({ StateRow(Icons.Globe, "nothing yet", "add Notion, Linear and more below") })
             } else {
-                connected.map { c -> @Composable { StateRow(Icons.Check, c.label, "connected") } }
+                connected.map { c ->
+                    @Composable {
+                        if (c.name in mine) NavRow(Icons.Check, c.label, "connected · tap to remove") { removing = c.name } else StateRow(Icons.Check, c.label, "connected")
+                    }
+                }
             }
         ).toTypedArray(),
     )
     Group(
         "add",
-        {
-            NavRow(Icons.Globe, "Gmail, Google Calendar, Drive and more", "connect them on claude.ai with your account; new chats can use them") {
-                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://claude.ai/settings/connectors")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            }
-        },
-        { NavRow(Icons.Plus, "add by URL", "any connector (MCP server) with a web address") { adding = true } },
+        *listOfNotNull<@Composable () -> Unit>(
+            if (session.isClaude) {
+                {
+                    NavRow(Icons.Globe, "Gmail, Google Calendar, Drive and more", "connect them on claude.ai with your account; new chats can use them") {
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://claude.ai/settings/connectors")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    }
+                }
+            } else {
+                null
+            },
+            { NavRow(Icons.Plus, "add by URL", "any connector (MCP server) with a web address, for every agent") { adding = true } },
+        ).toTypedArray(),
     )
     if (waiting.isNotEmpty() || broken.isNotEmpty()) {
         val shown = (waiting + broken).let { if (all) it else it.take(6) }
@@ -265,13 +293,17 @@ internal fun ConnectorsPage(
             "waiting for you",
             *(
                 shown.map { c ->
-                    @Composable { NavRow(Icons.Agent, c.label, if (c.status == "failed") "couldn't connect · tap to look" else "tap to sign in", ::signIn) }
+                    @Composable { NavRow(Icons.Agent, c.label, if (c.status == "failed") "couldn't connect · tap to look" else "tap to sign in") { signIn(c.name) } }
                 } + if (!all && waiting.size + broken.size > shown.size) listOf<@Composable () -> Unit>({ NavRow(Icons.More, "show all ${waiting.size + broken.size}", "${waiting.size + broken.size - shown.size} more waiting") { all = true } }) else emptyList()
             ).toTypedArray(),
         )
     }
     BasicText(
-        "Sign-ins open the connector menu (/mcp) in a terminal: pick the connector, then Authenticate.",
+        if (session.isClaude) {
+            "Sign-ins open the connector menu (/mcp) in a terminal: pick the connector, then Authenticate. Each agent signs in on its own."
+        } else {
+            "A sign-in opens in the browser from a terminal. Each agent signs in on its own."
+        },
         Modifier.padding(start = 4.dp, top = 12.dp, end = 4.dp),
         style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
     )
@@ -279,15 +311,16 @@ internal fun ConnectorsPage(
         AddConnector(
             onAdd = { name, url ->
                 adding = false
-                scope.launch {
-                    withContext(Dispatchers.IO) { guestOutput(runtime, "$bin mcp add --scope user --transport http ${shellQuote(name)} ${shellQuote(url)}") }
-                    // A running agent only sees new connectors when it starts again.
-                    session.close()
-                    session.refreshConnectors()
-                }
+                change(name, url)
             },
             onDismiss = { adding = false },
         )
+    }
+    removing?.let { name ->
+        ConfirmDialog("Remove $name?", "It goes from every agent. Add it again by its address.", "remove", onDismiss = { removing = null }) {
+            removing = null
+            change(name, null)
+        }
     }
 }
 

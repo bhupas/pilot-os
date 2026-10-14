@@ -421,11 +421,28 @@ class AgentSession(
         }
     }
 
-    /** Asks the agent for its connectors (starting it if needed); [connectors] follows. */
+    /** Whether it has connectors the chat shows and keeps in step with the other agents' ([CONNECTOR_AGENTS]). */
+    val hasConnectors get() = agent.bin in CONNECTOR_AGENTS
+
+    /**
+     * Gives the agent the user's connectors it doesn't have yet (added with another agent), then asks it for them and
+     * how each is doing; [connectors] follows. Claude Code says so itself (starting it if needed), the others' lists.
+     */
     fun refreshConnectors() {
-        if (!isClaude) return
-        if (process == null) start()
-        write(JSONObject().put("type", "control_request").put("request_id", "mcp-${nextId++}").put("request", JSONObject().put("subtype", "mcp_status")))
+        if (!hasConnectors) return
+        val bin = agent.bin
+        thread(name = "connectors", isDaemon = true) {
+            syncConnectors(runtime, bin)
+            if (bin == "claude") {
+                main.post {
+                    if (process == null) start()
+                    write(JSONObject().put("type", "control_request").put("request_id", "mcp-${nextId++}").put("request", JSONObject().put("subtype", "mcp_status")))
+                }
+            } else {
+                val list = listConnectors(runtime, bin)
+                main.post { connectors = list }
+            }
+        }
     }
 
     /**

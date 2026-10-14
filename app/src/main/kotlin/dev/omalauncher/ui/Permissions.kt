@@ -41,6 +41,7 @@ import dev.omalauncher.BuildConfig
 import dev.omalauncher.ScheduledAsk
 import dev.omalauncher.linux.AndroidBridge
 import dev.omalauncher.linux.openAccessibilitySettings
+import dev.omalauncher.linux.switchOnControl
 import dev.omalauncher.widgets.WidgetServices
 import dev.omalauncher.widgets.runtime.Media
 
@@ -141,8 +142,11 @@ internal class PermissionsState(
     /** Goes through every one not allowed yet: Android's questions together, then each settings page in turn. */
     fun askAll() {
         val left = missing
-        queue = left.filter { it.runtime == null }.toMutableList()
-        val runtime = left.mapNotNull { it.runtime }
+        // One said no to for good isn't asked again: Android answers no at once, showing nothing, and "allow all"
+        // looked like it did nothing. The app's page instead, once for all such, after the ones it can still ask.
+        val (refused, askable) = left.filter { it.runtime != null }.partition { refused(it.runtime!!) }
+        queue = (refused.take(1) + left.filter { it.runtime == null }).toMutableList()
+        val runtime = askable.mapNotNull { it.runtime }
         if (runtime.isEmpty()) return next()
         noteAsked(runtime)
         askRuntime.launch(runtime.toTypedArray())
@@ -184,7 +188,7 @@ internal class PermissionsState(
         val runtime = p.runtime
         when {
             // Once said no to for good, Android doesn't ask again: the app's page, where it can still be allowed.
-            runtime != null && runtime in asked() && !activity.shouldShowRequestPermissionRationale(runtime) ->
+            runtime != null && refused(runtime) ->
                 open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${activity.packageName}")))
             runtime != null -> {
                 noteAsked(listOf(runtime))
@@ -192,6 +196,10 @@ internal class PermissionsState(
             }
             p == Permission.NotificationAccess -> away { media.openAccessSettings() }
             p == Permission.Alarms -> away { ScheduledAsk.askExact(activity) }
+            p == Permission.PhoneControl && switchOnControl(activity) -> {
+                checks++
+                next()
+            }
             p == Permission.PhoneControl -> away { openAccessibilitySettings(activity, AndroidBridge.AGENT_SERVICE) }
             // Android's chooser the first time, as MainActivity asks; after that its default apps page.
             prefs.getBoolean(HOME_ROLE_ASKED, false) -> open(Intent(Settings.ACTION_HOME_SETTINGS))
@@ -212,6 +220,9 @@ internal class PermissionsState(
     }
 
     private fun asked() = prefs.getStringSet(PERMISSIONS_ASKED, null).orEmpty()
+
+    /** Said no to for good: asked before, and Android won't ask again. */
+    private fun refused(runtime: String) = runtime in asked() && !activity.shouldShowRequestPermissionRationale(runtime)
 
     private fun noteAsked(runtime: List<String>) = prefs.edit().putStringSet(PERMISSIONS_ASKED, asked() + runtime).apply()
 }

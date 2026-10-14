@@ -3,6 +3,9 @@
      forbids the Accessibility API for agents, so the release build never has this. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
+    <!-- Granted only over adb (pm grant): phone control switches itself back on (switchOnControl), without settings. -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
+
     <application>
         <!-- One "Pilot OS" switch in accessibility settings, not two: the agent service does home's gestures too here. -->
         <service android:name="dev.omalauncher.GestureService" tools:node="remove" />

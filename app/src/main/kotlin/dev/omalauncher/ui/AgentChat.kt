@@ -436,7 +436,7 @@ fun AgentChatScreen(
                                 "app" -> session.send("Make me an app: $arg")
                                 "schedule" -> editing = NEW_TASK.copy(text = arg)
                                 "memory", "settings" -> open(name)
-                                "connectors" -> if (session.isClaude) open(name) else return@ChatBar false
+                                "connectors" -> if (session.hasConnectors) open(name) else return@ChatBar false
                                 "history" -> if (session.hasHistory) open(name) else return@ChatBar false
                                 "terminal" -> {
                                     openInTerminal(runtime, session)
@@ -566,7 +566,7 @@ private fun ChatMenu(
         if (session.hasHistory) SheetRow(Icons.Message, "Past chats") { onPage("history") }
         SheetRow(Icons.Timer, if (session.scheduled.isEmpty()) "Scheduled" else "Scheduled · ${session.scheduled.size}") { onPage("scheduled") }
         SheetRow(Icons.TextFile, "Memory") { onPage("memory") }
-        if (session.isClaude) SheetRow(Icons.Globe, "Connectors") { onPage("connectors") }
+        if (session.hasConnectors) SheetRow(Icons.Globe, "Connectors") { onPage("connectors") }
         SheetRow(Icons.Gear, "Settings") { onPage("settings") }
     }
 }
@@ -590,9 +590,9 @@ private fun ChatSettings(
     Group("runs on", { NavRow(Icons.Agent, session.agent.name, "${session.agent.description}; tap to switch to another agent", onClick = onPick) })
     YouGroup(runtime, session, onTerminal, onKeys = { onPage("keys") })
     val memory: @Composable () -> Unit = { NavRow(Icons.TextFile, "memory", "what $name remembers about you, to see and change", onClick = { onPage("memory") }) }
-    // Connectors are Claude Code's; other agents share the memory only.
-    if (session.isClaude) {
-        Group("what it knows", memory, { NavRow(Icons.Globe, "connectors", "Gmail, calendar, Notion and more for $name to use", onClick = { onPage("connectors") }) })
+    // Connectors are shared by Claude, Codex and Pilot OS's own agent; the other agents share the memory only.
+    if (session.hasConnectors) {
+        Group("what it knows", memory, { NavRow(Icons.Globe, "connectors", "Notion, Linear and more for $name to use, with every agent", onClick = { onPage("connectors") }) })
     } else {
         Group("what it knows", memory)
     }
@@ -1338,7 +1338,7 @@ private fun ChatBar(
     // "/" opens the commands, the launcher's and the agent's, narrowed as the name is typed.
     val slash = text.trimStart().takeIf { it.startsWith("/") && ' ' !in it }?.drop(1)?.lowercase()
     if (slash != null) {
-        val launcher = LAUNCHER_COMMANDS.filter { session.isClaude || it.name !in CLAUDE_ONLY || (it.name == "history" && session.hasHistory) }
+        val launcher = LAUNCHER_COMMANDS.filter { session.isClaude || it.name !in CLAUDE_ONLY || (it.name == "history" && session.hasHistory) || (it.name == "connectors" && session.hasConnectors) }
         val own = launcher.map { it.name }.toSet()
         val all = launcher + session.commands.filter { it.first !in own }.map { (name, what) -> SlashCommand(name, what.ifBlank { "the agent's own command" }) }
         val shown = all.filter { it.name.startsWith(slash) }

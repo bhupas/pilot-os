@@ -5,6 +5,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.runtime.CompositionLocalProvider
 import android.os.Build
 import android.os.SystemClock
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterExitState
@@ -19,11 +20,15 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.animateFloatAsState
@@ -122,6 +127,30 @@ internal fun <T : Any> PageTransitionFor(
 }
 
 /**
+ * Pages within one screen (settings' list and its categories): one further in ([page] not null) slides in from the
+ * end over the one before, and Back slides it out the way it came, from where a predictive back swipe on [back] left
+ * it, while the page before comes back from just behind it, as Android's settings do.
+ */
+@Composable
+internal fun <T : Any> PageSwitch(
+    page: T?,
+    back: String,
+    content: @Composable (T?) -> Unit,
+) = AnimatedContent(
+    page,
+    transitionSpec = {
+        val forward = targetState != null
+        val side = if (forward) 1 else -1
+        (
+            (slideInHorizontally(Motion.enter()) { side * it / 5 } + fadeIn(Motion.enter())) togetherWith
+                (slideOutHorizontally(Motion.exit()) { -side * it / 10 } + fadeOut(PageExitFade))
+        ).apply { targetContentZIndex = if (forward) 1f else -1f }
+    },
+    contentKey = { it != null },
+    label = "page",
+) { shown -> Box(if (shown != null) Modifier.backSwipe(back, this) else Modifier) { content(shown) } }
+
+/**
  * A predictive back swipe going on (Android 14 and newer): how far it has come, 0 to 1, from which edge, and the page
  * it would close, by its name in Back's order. That page shrinks and leans away from the edge as the system's own
  * pages do, springs back if the swipe is let go of, and leaves from where it got to if it's finished.
@@ -161,7 +190,13 @@ private const val BACK_SHRINK = 0.1f
 private val BACK_CORNER = 32.dp
 
 private val PageEnter get() = fadeIn(Motion.enter()) + scaleIn(Motion.enter(), initialScale = 0.94f) + slideInVertically(Motion.enter()) { it / 24 }
-private val PageExit get() = fadeOut(Motion.exit()) + scaleOut(Motion.exit(), targetScale = 0.96f)
+
+/**
+ * A page's fade as it leaves: under way from the first frame, then easing out. The exit's accelerating easing held it
+ * nearly opaque for half its time and then cut it, which read as a stutter after Back.
+ */
+private val PageExitFade get() = tween<Float>(Motion.EXIT, easing = LinearOutSlowInEasing)
+private val PageExit get() = fadeOut(PageExitFade) + scaleOut(Motion.exit(), targetScale = 0.94f)
 
 /**
  * How things rise out of the bar's card, the one motion for all of them (the app list, the sheets on home): the spring

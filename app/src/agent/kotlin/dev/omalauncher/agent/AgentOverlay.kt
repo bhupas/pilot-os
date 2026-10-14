@@ -108,8 +108,7 @@ class AgentOverlay(
         said(null)
         dismissReply()
         card =
-            sheet(title, "Needs your answer") {
-                addView(body(question))
+            glance(title, "$title needs you", question, lines = 6) {
                 // Each option a tonal pill across the card, as the chat's own choices.
                 for (option in options) {
                     addView(
@@ -158,22 +157,35 @@ class AgentOverlay(
         said(null)
         dismissAsk()
         dismissReply()
+        val mute = iconButton(R.drawable.overlay_mute, "Stop reading aloud") { dev.omalauncher.ui.Voice.stop() }
         replyCard =
-            sheet(title, "Done") {
-                addView(body(text).apply { maxLines = 8 })
-                addView(
-                    actions(
-                        "Close" to {
+            glance(
+                title,
+                "$title replied",
+                text,
+                lines = 5,
+                end =
+                    listOf(
+                        mute,
+                        iconButton(R.drawable.overlay_close, "Close") {
                             dev.omalauncher.ui.Voice.stop()
                             dismissReply()
                         },
-                        primary = "Open chat" to {
-                            dismissReply()
-                            onOpen()
-                        },
                     ),
-                )
-            }
+                onTap = {
+                    dismissReply()
+                    onOpen()
+                },
+            )
+        // Mute while the reply is read aloud, and only then: the reading starts a moment after the card comes.
+        val shown = replyCard
+        fun follow() {
+            if (replyCard !== shown) return
+            mute.visibility = if (dev.omalauncher.ui.Voice.speaking != null) View.VISIBLE else View.GONE
+            main.postDelayed(::follow, 250)
+        }
+        mute.visibility = View.GONE
+        follow()
     }
 
     /** Takes the reply away: read, or the chat opened. */
@@ -183,53 +195,65 @@ class AgentOverlay(
     }
 
     /**
-     * A card from the bottom over the app in front, as the launcher's sheets: the theme's surface, round, a hairline to
-     * stand off the app under it, the sheets' handle, then who it's from ([title]) and why ([why]) by the assistant's
-     * mark, then [content]. The reply and the question share it, so they read alike.
+     * A card from the bottom over the app in front, laid out as home's At a Glance: the assistant's mark ([title]'s
+     * initial) in a tonal circle, [heading] over [line] (up to [lines] of it), and small buttons at the end ([end]); then
+     * [content] under it. A tap anywhere on it is [onTap]. The reply and the question share it, so they read alike.
      */
-    private fun sheet(
+    private fun glance(
         title: String,
-        why: String,
-        content: LinearLayout.() -> Unit,
+        heading: String,
+        line: String,
+        lines: Int,
+        end: List<View> = emptyList(),
+        onTap: (() -> Unit)? = null,
+        content: LinearLayout.() -> Unit = {},
     ): View {
         val view =
             LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(px(20), px(10), px(20), px(16))
+                setPadding(px(16), px(14), px(8), px(14))
                 background = rounded(Palette.surface.toArgb(), 28f, stroke = Palette.border.toArgb())
-                addView(
-                    View(context).apply { background = rounded(Palette.muted.toArgb(), 2f) },
-                    LinearLayout.LayoutParams(px(36), px(4)).apply {
-                        gravity = Gravity.CENTER_HORIZONTAL
-                        bottomMargin = px(14)
-                    },
-                )
+                onTap?.let { tap -> setOnClickListener { tap() } }
                 addView(
                     LinearLayout(context).apply {
                         orientation = LinearLayout.HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                        // The assistant's mark: its initial on the accent, as the bar shows it.
+                        gravity = Gravity.TOP
                         addView(
-                            label(title.take(1).uppercase(), 16f, Palette.background.toArgb(), bold = true).apply {
+                            label(title.take(1).uppercase(), 17f, Palette.accent.toArgb(), bold = true).apply {
                                 gravity = Gravity.CENTER
                                 background = GradientDrawable().apply {
                                     shape = GradientDrawable.OVAL
-                                    setColor(Palette.accent.toArgb())
+                                    setColor(Palette.accent.copy(alpha = 0.14f).toArgb())
                                 }
                             },
-                            LinearLayout.LayoutParams(px(36), px(36)).apply { marginEnd = px(12) },
+                            LinearLayout.LayoutParams(px(42), px(42)).apply { marginEnd = px(12) },
                         )
                         addView(
                             LinearLayout(context).apply {
                                 orientation = LinearLayout.VERTICAL
-                                addView(label(title, 16f, Palette.foreground.toArgb(), bold = true))
-                                addView(label(why, 13f, Palette.muted.toArgb()))
+                                setPadding(0, px(2), px(4), 0)
+                                addView(label(heading, 16f, Palette.foreground.toArgb(), bold = true).apply { isSingleLine = true; ellipsize = TextUtils.TruncateAt.END })
+                                addView(
+                                    label(line, 14f, Palette.muted.toArgb()).apply {
+                                        maxLines = lines
+                                        ellipsize = TextUtils.TruncateAt.END
+                                        setLineSpacing(0f, 1.15f)
+                                        setPadding(0, px(2), 0, 0)
+                                    },
+                                )
                             },
+                            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
                         )
+                        for (button in end) addView(button, LinearLayout.LayoutParams(px(44), px(44)))
                     },
-                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = px(12) },
                 )
-                content()
+                val under =
+                    LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(0, 0, px(8), 0)
+                        content()
+                    }
+                if (under.childCount > 0) addView(under, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = px(14) })
             }
         enter(view, up = false)
         add(
@@ -244,46 +268,36 @@ class AgentOverlay(
         return view
     }
 
-    /** A card's words: what the agent said or asks, at reading size. */
-    private fun body(text: String) =
-        label(text, 16f, Palette.foreground.toArgb()).apply {
-            ellipsize = TextUtils.TruncateAt.END
-            setLineSpacing(0f, 1.2f)
-            setPadding(0, 0, 0, px(14))
-        }
+    /** A small round button for a card's end, a glyph in the foreground: mute, close. */
+    private fun iconButton(
+        icon: Int,
+        description: String,
+        onClick: () -> Unit,
+    ) = android.widget.ImageView(context).apply {
+        setImageResource(icon)
+        imageTintList = android.content.res.ColorStateList.valueOf(Palette.foreground.toArgb())
+        scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+        setPadding(px(11), px(11), px(11), px(11))
+        background = pressable(rounded(Color.TRANSPARENT, 22f), rounded(Palette.tonal.toArgb(), 22f))
+        contentDescription = description
+        setOnClickListener { onClick() }
+    }
 
-    /**
-     * A card's last row, the same on every card: a quiet text button ([secondary]), and the main one ([primary]) as a
-     * filled pill beside it, both at the end.
-     */
-    private fun actions(
-        secondary: Pair<String, () -> Unit>,
-        primary: Pair<String, () -> Unit>? = null,
-    ) = LinearLayout(context).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.END or Gravity.CENTER_VERTICAL
-        addView(
-            label(secondary.first, 15f, Palette.accent.toArgb(), bold = true).apply {
-                background = pressable(rounded(Color.TRANSPARENT, 24f), rounded(Palette.tonal.toArgb(), 24f))
-                gravity = Gravity.CENTER
-                minHeight = px(48)
-                setPadding(px(18), 0, px(18), 0)
-                setOnClickListener { secondary.second() }
-            },
-        )
-        primary?.let { (text, onClick) ->
+    /** A card's last row: a quiet text button at the end. */
+    private fun actions(action: Pair<String, () -> Unit>) =
+        LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
             addView(
-                label(text, 15f, Palette.background.toArgb(), bold = true).apply {
-                    background = pressable(rounded(Palette.accent.toArgb(), 24f), rounded(Palette.accent.copy(alpha = 0.8f).toArgb(), 24f))
+                label(action.first, 15f, Palette.accent.toArgb(), bold = true).apply {
+                    background = pressable(rounded(Color.TRANSPARENT, 24f), rounded(Palette.tonal.toArgb(), 24f))
                     gravity = Gravity.CENTER
                     minHeight = px(48)
-                    setPadding(px(24), 0, px(24), 0)
-                    setOnClickListener { onClick() }
+                    setPadding(px(18), 0, px(18), 0)
+                    setOnClickListener { action.second() }
                 },
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = px(8) },
             )
         }
-    }
 
     /** Fades [view] in, down into place from just above it ([up]) or up from the bottom, as a sheet comes. */
     private fun enter(

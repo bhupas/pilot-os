@@ -170,7 +170,7 @@ class AndroidBridge(
         command: String,
         args: List<String>,
     ): Pair<Int, String> {
-        val control = screen ?: return 1 to off()
+        val control = screen ?: switchOn() ?: return 1 to off()
         return control.run(command, args) ?: (2 to "android: no command \"$command\"\n\n$USAGE")
     }
 
@@ -485,6 +485,14 @@ class AndroidBridge(
 
     private fun clockTime(ms: Long) = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(ms))
 
+    /** Phone control switched on by the launcher itself, where it may ([switchOnControl]), once it's up; null if it can't. */
+    private fun switchOn(): ScreenControl? {
+        if (!switchOnControl(context)) return null
+        val until = SystemClock.uptimeMillis() + 4000
+        while (screen == null && SystemClock.uptimeMillis() < until) SystemClock.sleep(100)
+        return screen
+    }
+
     /** Why the screen can't be used, with Android's accessibility settings opened when the user can turn it on. */
     private fun off(): String {
         if (!BuildConfig.FULL_CONTROL) return "android: this build can't read or use the screen; that needs Pilot OS's agent build."
@@ -603,6 +611,25 @@ class AndroidBridge(
             steps chained with &&. Taps on sending, paying, deleting and the like wait for the user's OK.
             """.trimIndent()
     }
+}
+
+/**
+ * Turns phone control (the agent's accessibility service) on without the user going to settings, where Android lets
+ * the launcher: with "write secure settings", granted once over adb (`pm grant <package>
+ * android.permission.WRITE_SECURE_SETTINGS`). It then comes back on by itself after an update, or after it turned
+ * itself off unused. False where it can't, for the settings page instead.
+ */
+fun switchOnControl(context: Context): Boolean {
+    if (!BuildConfig.FULL_CONTROL || context.checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return false
+    val me = ComponentName(context.packageName, AndroidBridge.AGENT_SERVICE)
+    val resolver = context.contentResolver
+    val on = Settings.Secure.getString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+    return runCatching {
+        if (on.split(':').none { ComponentName.unflattenFromString(it) == me }) {
+            Settings.Secure.putString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, listOf(on, me.flattenToString()).filter { it.isNotBlank() }.joinToString(":"))
+        }
+        Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+    }.isSuccess
 }
 
 /**
