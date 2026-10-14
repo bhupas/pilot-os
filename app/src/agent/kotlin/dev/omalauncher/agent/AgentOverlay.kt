@@ -194,7 +194,7 @@ class AgentOverlay(
 
     /**
      * A sheet from the bottom over the app in front, as the launcher's own (TileSheet) and Google's: the theme's solid
-     * surface, its top rounded, the handle, then the assistant's mark ([title]'s initial, in the accent, as home's glance
+     * surface, its top rounded, then the assistant's mark ([title]'s initial, in the accent, as home's glance
      * card shows it) by [heading] with small buttons at the end ([end]), [text] at reading size (up to [lines]), and
      * [content] under it. The reply and the question share it, so they read alike.
      */
@@ -211,22 +211,15 @@ class AgentOverlay(
         val view =
             LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(px(24), px(10), px(16), px(16) + navigation)
+                setPadding(px(24), px(24), px(16), px(16) + navigation)
                 background =
                     GradientDrawable().apply {
                         setColor(Palette.surface.toArgb())
                         cornerRadii = FloatArray(8) { if (it < 4) 28 * dp else 0f }
                         setStroke(px(1), Palette.border.toArgb())
                     }
-                // Taps on it stay on it, off the app under it.
+                // Taps on it stay on it, off the app under it. No handle: it isn't dragged, its buttons close it.
                 isClickable = true
-                addView(
-                    View(context).apply { background = rounded(Palette.muted.toArgb(), 2f) },
-                    LinearLayout.LayoutParams(px(36), px(4)).apply {
-                        gravity = Gravity.CENTER_HORIZONTAL
-                        bottomMargin = px(16)
-                    },
-                )
                 addView(
                     LinearLayout(context).apply {
                         orientation = LinearLayout.HORIZONTAL

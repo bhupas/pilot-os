@@ -404,17 +404,12 @@ fun AgentChatScreen(
                     .fillMaxWidth()
                     .padding(start = EdgeGap, end = EdgeGap, bottom = EdgeGap)
                     .graphicsLayer {
-                        shape = barShape(squared(shown.value * cardHeight, BarCorner.toPx()))
+                        shape = barShape(shown.value * cardHeight)
                         clip = true
                     }.drawWithContent {
                         drawContent()
                         val stroke = 1.dp.toPx()
-                        val square = squared(shown.value * cardHeight, BarCorner.toPx())
-                        if (square >= 1f) {
-                            drawPath(openOutline(size, BarCorner.toPx(), stroke, openTop = true), border, style = Stroke(stroke))
-                        } else {
-                            drawOutline(barShape(square).createOutline(size, layoutDirection, this), border, style = Stroke(stroke))
-                        }
+                        drawPath(barStroke(size, BarCorner.toPx(), shown.value * cardHeight, stroke), border, style = Stroke(stroke))
                     }.pointerInput(Unit) { detectTapGestures { } },
             ) {
                 Glass()

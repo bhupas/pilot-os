@@ -492,7 +492,7 @@ private fun DesktopScreen(
                         // It rises out of the bar's card, under the finger: slid down by what's left to open, and cut off
                         // at the bar's top edge so it comes from behind it, its rounded top whole all the way.
                         // Solid all the way, and as wide as the bar it comes out of, so the two stay one card.
-                        modifier = Modifier.riseFromBar { state.drawer.value },
+                        modifier = Modifier.onSizeChanged { state.panelHeight = it.height }.riseFromBar { state.drawer.value },
                     )
                 }
             }

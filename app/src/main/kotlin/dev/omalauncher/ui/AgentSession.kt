@@ -884,8 +884,12 @@ class AgentSession(
                             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
                     )
                 }
-            // Or its reply over the app they're in, with the way back to the chat.
-            phone && AndroidBridge.screen?.reply(ASSISTANT, plainText(said ?: "Done."), done = true) == true -> {}
+            // Or its reply over the app they're in, with the way back to the chat; a notification where it can't be.
+            phone ->
+                AndroidBridge.withScreen(runtime.context) { screen ->
+                    val shown = screen?.reply(ASSISTANT, plainText(said ?: "Done."), done = true) == true
+                    if (!shown && notifyDone) ScheduledAsk.notify(runtime.context, "$ASSISTANT is done", reply ?: "Open the chat to see what it did")
+                }
             notifyDone -> ScheduledAsk.notify(runtime.context, "$ASSISTANT is done", reply ?: "Open the chat to see what it did")
         }
     }
@@ -1435,12 +1439,17 @@ class AgentSession(
     private fun away(a: Ask) {
         val q = a.questions.first()
         val simple = a.questions.size == 1 && !q.multi
-        if (usedPhone) AndroidBridge.screen?.status("waiting for your answer…")
-        val shown =
-            AndroidBridge.screen?.ask(ASSISTANT, q.text.ifBlank { q.header }, if (simple) q.options else emptyList()) { pick ->
-                main.post { if (pick != null && ask === a) answer(listOf(listOf(pick))) }
-            } == true
-        if (!shown && notifyDone) ScheduledAsk.notify(runtime.context, "$ASSISTANT has a question", q.text.ifBlank { "Open the chat to answer it" })
+        // Phone control may have turned itself off since it was last used: it's what draws over apps, so on it comes
+        // for the question, which otherwise went only to a notification, and only sometimes popped up.
+        AndroidBridge.withScreen(runtime.context) { screen ->
+            if (ask !== a) return@withScreen
+            if (usedPhone) screen?.status("waiting for your answer…")
+            val shown =
+                screen?.ask(ASSISTANT, q.text.ifBlank { q.header }, if (simple) q.options else emptyList()) { pick ->
+                    main.post { if (pick != null && ask === a) answer(listOf(listOf(pick))) }
+                } == true
+            if (!shown && notifyDone) ScheduledAsk.notify(runtime.context, "$ASSISTANT has a question", q.text.ifBlank { "Open the chat to answer it" })
+        }
     }
 
     private fun parseAsk(
@@ -1480,10 +1489,13 @@ class AgentSession(
         val first = result.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(120) ?: return p
         return when {
             first.matches(Regex("^(tapped|typed|opened|pressed|swiped|scrolled) .*")) -> p.copy(action = first, result = null)
-            first.startsWith("app: ") || first.startsWith("saved the screen") -> p
+            // The screen's listing, whole or a line of it ("[19] "More" ImageView @738,…"), is the agent's to read.
+            first.startsWith("app: ") || first.startsWith("saved the screen") || SCREEN_LINE.containsMatchIn(first) -> p
             else -> p.copy(result = first)
         }
     }
+
+    private val SCREEN_LINE = Regex("""^\[\d+] """)
 
     private fun phoneAction(command: String): String {
         // The last `android <verb> ...` in the command, said plainly.

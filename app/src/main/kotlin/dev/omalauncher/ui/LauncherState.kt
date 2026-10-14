@@ -97,14 +97,17 @@ class LauncherState {
     /** The glance card's height above the bar, with its gap, in pixels; 0 while it isn't shown. */
     var cardHeight by mutableIntStateOf(0)
 
+    /**
+     * How far a sheet coming out from behind the bar's card has come to join it, 0 to 1 (TileSheet): it starts as a card
+     * stacked behind and ends as one card with it, the bar's top corners squaring to meet it.
+     */
+    var sheetJoin by mutableFloatStateOf(0f)
+
+    /** The app list's card's height, in pixels, for the bar's corners to meet it as it comes out; 0 until laid out. */
+    var panelHeight by mutableIntStateOf(0)
+
     /** The bar's card's top edge on the screen, in pixels, for sheets to stand on (TileSheet); 0 until laid out. */
     var barTop by mutableIntStateOf(0)
-
-    /** How many sheets stand on the bar's card now: while any does, the bar's top meets it, as it meets the list. */
-    var docked by mutableIntStateOf(0)
-
-    /** How far (px) a sheet standing on the bar has come out of it, which the bar's corners follow as they do the list. */
-    var sheetRisen by mutableFloatStateOf(0f)
 
     /** Home page currently showing (1-based); the drawer pins apps there. */
     var currentPage by mutableStateOf(1)

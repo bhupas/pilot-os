@@ -83,6 +83,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -342,9 +343,11 @@ internal fun PromptBar(
     LaunchedEffect(frame, panelShown, gap, edge) { if (frame > 0 && !panelShown) state.barHeight = frame + gap + edge }
     // As the list comes up, the bar's card meets it, with the drawer, under the finger: the gap above it closes and
     // its top corners square off. Read while laying out and drawing only, so the bar doesn't recompose every frame.
-    val joined = remember(state) { { if (state.docked > 0) 1f else state.drawer.value.coerceIn(0f, 1f) } }
+    val joined = remember(state) { { state.drawer.value.coerceIn(0f, 1f) } }
     // How far what stands on it has come out (the list, or a sheet), in px: its corners square as that does.
-    val risen = remember(state) { { maxOf(state.drawer.value.coerceIn(0f, 1f) * state.heightPx * PANEL_SHARE, if (state.docked > 0) state.sheetRisen else 0f) } }
+    // How much of the list shows above it as it comes out from behind it (riseFromBar). Sheets stand behind it instead,
+    // stacked, so its corners stay round for them (TileSheet).
+    val risen = remember(state) { { state.drawer.value.coerceIn(0f, 1f) * (state.panelHeight.takeIf { it > 0 } ?: (state.heightPx * PANEL_SHARE).toInt()) } }
     val border = Palette.border
     // The whole bar and the gutter around it focus the field, not just the text: it's the main way in.
     Column(
@@ -381,18 +384,13 @@ internal fun PromptBar(
                 // Where sheets stand (TileSheet): on this card, as the list does.
                 .onGloballyPositioned { state.barTop = it.positionOnScreen().y.roundToInt() }
                 .graphicsLayer {
-                    shape = barShape(squared(risen(), BarCorner.toPx()))
+                    shape = barShape(maxOf(risen(), state.sheetJoin * BarCorner.toPx()))
                     clip = true
                 }.drawWithContent {
                     drawContent()
                     // Joined, its outline goes on from the list's, open at the top, so the two have one outline and no seam.
                     val stroke = 1.dp.toPx()
-                    val square = squared(risen(), BarCorner.toPx())
-                    if (square >= 1f) {
-                        drawPath(openOutline(size, BarCorner.toPx(), stroke, openTop = true), border, style = Stroke(stroke))
-                    } else {
-                        drawOutline(barShape(square).createOutline(size, layoutDirection, this), border, style = Stroke(stroke))
-                    }
+                    drawPath(barStroke(size, BarCorner.toPx(), maxOf(risen(), state.sheetJoin * BarCorner.toPx()), stroke), border, style = Stroke(stroke))
                 },
         ) {
             Glass()
@@ -556,34 +554,74 @@ internal fun openOutline(
 }
 
 /**
- * How square the bar's top corners are as the list comes out of it, [risen] px (about): round while the list's own
- * rounded top is still coming out, so the two curves meet, then square as its straight sides reach the bar.
+ * The bar's card with [covered] px of a card risen out of it above (the app list, a sheet, the chat): its top corners
+ * carry on that card's rounded ones at every height, so the two outlines meet as one card's and a curve never ends on a
+ * square corner. Round with nothing above, square once a whole corner's height has risen.
  */
-internal fun squared(
-    risen: Float,
-    corner: Float,
-): Float {
-    val t = (risen / (corner * SQUARE_BY)).coerceIn(0f, 1f)
-    return t * t * (3f - 2f * t)
+internal fun barShape(covered: Float): Shape = if (covered <= 0f) LoneBar else BarUnder(covered)
+
+/** [barShape]'s outline [s] in from its edges, as a path to cut or draw; [open] leaves out the top edge (the seam). */
+internal fun barOutlinePath(
+    size: androidx.compose.ui.geometry.Size,
+    radius: Float,
+    covered: Float,
+    s: Float = 0f,
+    open: Boolean = false,
+) = barPath(size, radius, covered, s, open)
+
+/** [barShape]'s outline as a line [stroke] wide: open along the top where it meets the card above, all round alone. */
+internal fun barStroke(
+    size: androidx.compose.ui.geometry.Size,
+    radius: Float,
+    covered: Float,
+    stroke: Float,
+) = barPath(size, radius, covered, stroke / 2, open = covered > 0f)
+
+private class BarUnder(
+    private val covered: Float,
+) : Shape {
+    override fun createOutline(
+        size: androidx.compose.ui.geometry.Size,
+        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+        density: androidx.compose.ui.unit.Density,
+    ) = androidx.compose.ui.graphics.Outline.Generic(barPath(size, with(density) { BarCorner.toPx() }, covered, 0f, open = false))
 }
 
-/** The bar's card, its top corners squared off by [square] (0 round, 1 square, joined to the list above). */
-internal fun barShape(square: Float) =
-    when {
-        square <= 0f -> LoneBar
-        square >= 1f -> JoinedBar
-        else -> RoundedCornerShape(topStart = BarCorner * (1f - square), topEnd = BarCorner * (1f - square), bottomStart = BarCorner, bottomEnd = BarCorner)
-    }
+/**
+ * The bar's outline, [s] in from its edges: its bottom corners round, its top ones the lower part of a corner of
+ * [radius] whose top is [covered] px above it (where the card above's rounded corner began), so it goes on from that
+ * curve; [open] leaves out the top edge, which is the seam.
+ */
+private fun barPath(
+    size: androidx.compose.ui.geometry.Size,
+    radius: Float,
+    covered: Float,
+    s: Float,
+    open: Boolean,
+) = androidx.compose.ui.graphics.Path().apply {
+    val w = size.width - s
+    val h = size.height - s
+    val r = radius - s
+    // How far down into the bar the corners' curve still reaches, and where it meets the top edge.
+    val dip = (r - covered).coerceIn(0f, r)
+    val inset = s + r - kotlin.math.sqrt(r * r - dip * dip)
+    val sweep = Math.toDegrees(kotlin.math.asin((dip / r).toDouble())).toFloat()
+    moveTo(inset, s)
+    if (dip > 0f) arcTo(androidx.compose.ui.geometry.Rect(s, s + dip - r, s + 2 * r, s + dip + r), 180f + sweep, -sweep, false)
+    lineTo(s, h - r)
+    arcTo(androidx.compose.ui.geometry.Rect(s, h - 2 * r, s + 2 * r, h), 180f, -90f, false)
+    lineTo(w - r, h)
+    arcTo(androidx.compose.ui.geometry.Rect(w - 2 * r, h - 2 * r, w, h), 90f, -90f, false)
+    lineTo(w, s + dip)
+    if (dip > 0f) arcTo(androidx.compose.ui.geometry.Rect(w - 2 * r, s + dip - r, w, s + dip + r), 0f, -sweep, false)
+    if (!open) close()
+}
 
-/** How many corners' height the list rises by when the bar's top corners are square. */
-private const val SQUARE_BY = 1.3f
-
-/** About how much of the screen's height the list's card travels as it opens. */
+/** About how much of the screen's height the list's card takes, until it's laid out and measured. */
 private const val PANEL_SHARE = 0.75f
 
 internal val BarCorner = 28.dp
 private val LoneBar = RoundedCornerShape(BarCorner)
-private val JoinedBar = RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = BarCorner, bottomEnd = BarCorner)
 
 /** How long why voice didn't work stays in the field, in ms. */
 private const val SPEECH_ERROR_MS = 3000L

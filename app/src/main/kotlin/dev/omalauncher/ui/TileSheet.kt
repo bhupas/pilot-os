@@ -1,10 +1,17 @@
 package dev.omalauncher.ui
 
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import kotlin.math.roundToInt
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.geometry.Size
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Path
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.ui.unit.offset
@@ -13,7 +20,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.animation.core.animate
 import androidx.compose.ui.unit.Velocity
@@ -139,23 +145,18 @@ internal fun TileSheet(
                 }
             }
         }
-    // On home, it stands on the bar's card as the app list does: out of its top edge, as wide, one card with it (the
-    // bar squares its top to meet it), the bar left clear. Over a full-screen page, with no bar, it rises from the bottom.
-    // Through derivedStateOf: the bar's top moves with the keyboard every frame, and only whether it's laid out matters here.
+    // On home, it comes out from behind the bar's card as a card stacked behind it, a little narrower, its foot tucked
+    // behind the card, then comes forward as it rises, widening to the card's width as the card's top corners square, and
+    // ends one card with it ([LauncherState.sheetJoin]); going, the other way. The bar left clear. Over a full-screen
+    // page, with no bar, it rises from the bottom. Through derivedStateOf: the bar's top moves with the keyboard every
+    // frame, and only whether it's laid out matters here.
     val bar = LocalSheetDock.current
     val dock = remember(bar) { derivedStateOf { bar?.takeIf { it.barTop > 0 } } }.value
-    DisposableEffect(dock) {
-        dock?.let { it.docked++ }
-        onDispose {
-            dock?.let {
-                it.docked--
-                it.sheetRisen = 0f
-            }
-        }
-    }
-    // How far it has come out of the bar, for the bar's corners to follow, as they follow the list.
+    // Behind for most of the way up, joined over the last of it.
+    val join = remember { { ((shown.value - pull / sheetHeight - JOIN_FROM) / (1f - JOIN_FROM)).coerceIn(0f, 1f) } }
     if (dock != null) {
-        LaunchedEffect(dock) { snapshotFlow { (shown.value * sheetHeight - pull).coerceAtLeast(0f) }.collect { dock.sheetRisen = it } }
+        LaunchedEffect(dock) { snapshotFlow { join() }.collect { dock.sheetJoin = it } }
+        DisposableEffect(dock) { onDispose { dock.sheetJoin = 0f } }
     }
     val border = Palette.border
     // The keyboard as the launcher's own window has it: a popup's window can keep the height of a keyboard that has
@@ -173,10 +174,19 @@ internal fun TileSheet(
                         Modifier
                             .onGloballyPositioned { popupTop = it.positionOnScreen().y.roundToInt() }
                             .layout { measurable, constraints ->
-                                val h = (dock.barTop - popupTop).coerceIn(0, constraints.maxHeight)
+                                // Down to the bar's card's top, and a corner's height behind it for the sheet's foot.
+                                val h = (dock.barTop - popupTop + BarCorner.roundToPx()).coerceIn(0, constraints.maxHeight)
                                 val p = measurable.measure(constraints.copy(minHeight = h, maxHeight = h))
                                 layout(p.width, h) { p.place(0, 0) }
                             }.clipToBounds()
+                            // The bar's card, as it's drawn now, cut out, so what's drawn here goes behind it: the sheet,
+                            // and the dim.
+                            .drawWithContent {
+                                val side = EdgeGap.toPx()
+                                val card = barOutlinePath(Size(size.width - 2 * side, 4 * BarCorner.toPx()), BarCorner.toPx(), join() * BarCorner.toPx())
+                                card.translate(Offset(side, (dock.barTop - popupTop).toFloat()))
+                                clipPath(card, ClipOp.Difference) { this@drawWithContent.drawContent() }
+                            }
                     } else {
                         // Over a screen, it rides up on the keyboard whole (a mini app's Sheet with a field in it),
                         // rather than growing under it frame by frame.
@@ -212,28 +222,52 @@ internal fun TileSheet(
                             }
                         },
                     ).onSizeChanged { sheetHeight = it.height.coerceAtLeast(1) }
-                    .then(if (dock != null) Modifier.padding(horizontal = EdgeGap) else Modifier)
+                    .then(
+                        if (dock != null) {
+                            // Narrower while behind the card, its width as it joins: set as it's laid out, frame by frame.
+                            // And clear until it's up a couple of corners' height: a sliver of it over the card, too thin
+                            // for its rounded top, read as a broken edge on the card.
+                            Modifier.graphicsLayer {
+                                // How far it shows above the card's top, its foot (a corner's height) being behind it.
+                                val above = (shown.value - pull / sheetHeight) * sheetHeight - BarCorner.toPx()
+                                alpha = ((above - BarCorner.toPx()) / (1.5f * BarCorner.toPx())).coerceIn(0f, 1f)
+                            }
+                                .padding(horizontal = EdgeGap).layout { measurable, constraints ->
+                                val inset = (STACK_INSET.toPx() * (1f - join())).roundToInt()
+                                val p = measurable.measure(constraints.offset(horizontal = -2 * inset))
+                                layout(p.width + 2 * inset, p.height) { p.place(inset, 0) }
+                            }
+                        } else {
+                            Modifier
+                        },
+                    )
                     .widthIn(max = 640.dp)
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                    // The bar's card's own glass and outline, open at the bottom: where it meets the bar, or the screen's edge.
+                    .clip(if (dock != null) RoundedCornerShape(BarCorner) else RoundedCornerShape(topStart = BarCorner, topEnd = BarCorner))
+                    // The bar's card's own glass and outline: all round behind the card, open at the screen's bottom edge.
                     .drawWithContent {
                         drawContent()
-                        drawPath(openOutline(size, BarCorner.toPx(), 1.dp.toPx(), openTop = false), border, style = Stroke(1.dp.toPx()))
+                        if (dock != null) {
+                            drawRoundRect(border, cornerRadius = CornerRadius(BarCorner.toPx()), style = Stroke(1.dp.toPx()))
+                        } else {
+                            drawPath(openOutline(size, BarCorner.toPx(), 1.dp.toPx(), openTop = false), border, style = Stroke(1.dp.toPx()))
+                        }
                     }
                     // Taps on the sheet stay on it.
                     .clickable(interactionSource = null, indication = null) {}
                     // Over a screen, above the keyboard too, for a form in it (a mini app's Sheet).
                     .then(if (dock == null) Modifier.navigationBarsPadding() else Modifier),
             ) {
-                // Blurred and as clear as settings › appearance says, as the list and the bar are.
-                Glass()
+                // On home, glass, as the list and the bar are. Over a page, the page's own solid surface: the wallpaper
+                // blurred there showed through as a second, different background.
+                if (dock != null) Glass() else Box(Modifier.matchParentSize().background(Palette.surface))
             Column(
                 Modifier
                     .heightIn(max = 560.dp)
                     .nestedScroll(pullDown)
                     .verticalScroll(rememberScrollState())
-                    .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 16.dp),
+                    // Behind the bar's card, its foot is out of sight: the last row stands above the card.
+                    .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 16.dp + if (dock != null) BarCorner else 0.dp),
             ) {
                 Box(Modifier.align(Alignment.CenterHorizontally).size(width = 36.dp, height = 4.dp).clip(CircleShape).background(Palette.muted))
                 if (title.isNotEmpty() || icon != null) Row(Modifier.padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -250,6 +284,12 @@ internal fun TileSheet(
         }
     }
 }
+
+/** How much narrower than the bar's card a sheet behind it is on each side, so it reads as a card stacked behind. */
+private val STACK_INSET = 10.dp
+
+/** How far up a sheet comes, 0 to 1, before it starts coming forward to join the bar's card. */
+private const val JOIN_FROM = 0.55f
 
 /** The launcher's state where sheets can stand on the bar's card (home, the app list); null over full-screen pages. */
 internal val LocalSheetDock = androidx.compose.runtime.staticCompositionLocalOf<LauncherState?> { null }

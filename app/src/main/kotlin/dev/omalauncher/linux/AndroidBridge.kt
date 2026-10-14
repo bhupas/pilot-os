@@ -615,6 +615,26 @@ class AndroidBridge(
         /** Whether agents can read and use the phone's screen (the service is on), for the settings toggle. */
         val controlOn = androidx.compose.runtime.mutableStateOf(false)
 
+        /**
+         * What draws over other apps (phone control's service) for the assistant's question or reply there: [then] gets
+         * it, switched on for it first where the launcher may ([switchOnControl]) as it turns itself off when unused,
+         * or null where it can't be (the caller notifies instead). Main thread.
+         */
+        fun withScreen(
+            context: Context,
+            then: (ScreenControl?) -> Unit,
+        ) {
+            screen?.let { return then(it) }
+            if (!switchOnControl(context)) return then(null)
+            val main = android.os.Handler(android.os.Looper.getMainLooper())
+            val until = SystemClock.uptimeMillis() + 4000
+            fun poll() {
+                val up = screen
+                if (up != null || SystemClock.uptimeMillis() > until) then(up) else main.postDelayed(::poll, 100)
+            }
+            poll()
+        }
+
         val USAGE =
             """
             usage: android <command> [args]
