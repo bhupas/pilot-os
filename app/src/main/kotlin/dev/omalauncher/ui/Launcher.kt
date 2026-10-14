@@ -623,7 +623,17 @@ private fun ThemesOverlay(
     // The chat rises by itself as it opens; closed with Back, it sinks away as a swipe down sends it.
     // The chat comes out of the bar and goes back into it by itself (AgentChatScreen); closed from outside, it fades.
     PageTransitionFor(state.chatOpen, enter = EnterTransition.None, exit = fadeOut(tween(Motion.SHORT))) { session ->
-        AgentChatScreen(runtime, session, onDismiss = { state.chatOpen = null })
+        AgentChatScreen(
+            runtime,
+            session,
+            onDismiss = { state.chatOpen = null },
+            onSwitch = { agent ->
+                runtime.agents.choose(agent)
+                runtime.themes.setSearchEngine(null)
+                state.chatOpen = runtime.chatSession()
+            },
+            onAgents = { state.agentsOpen = true },
+        )
     }
     // A long press on home: what stock launchers offer there, each one tap away.
     if (state.homeMenuOpen) {

@@ -154,6 +154,10 @@ fun AgentChatScreen(
     runtime: Runtime,
     session: AgentSession,
     onDismiss: () -> Unit,
+    /** Another agent picked to chat with: the chat goes on with that one. */
+    onSwitch: (dev.omalauncher.linux.Agent) -> Unit,
+    /** The agents screen, to install another. */
+    onAgents: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     // How far it has come out of the bar, 0 to 1, on the app list's springs.
@@ -216,8 +220,9 @@ fun AgentChatScreen(
     var game by remember { mutableStateOf<String?>(null) }
     // The chat's pages open over it, the last on top: "settings", "scheduled", "history", "memory" or "connectors".
     val pages = remember { mutableStateListOf<String>() }
-    // The chat's menu, a sheet as the launcher's own menus are.
+    // The chat's menu, a sheet as the launcher's own menus are; and the agents to chat with, another.
     var menu by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
     // The scheduled task being edited (NEW_TASK for a new one), from its page, the strip or a suggestion.
     var editing by remember { mutableStateOf<Scheduled?>(null) }
     val focus = LocalFocusManager.current
@@ -251,7 +256,7 @@ fun AgentChatScreen(
     }
     val working = session.thinking && session.ask == null
     // Claude Code starts while the user types, not after they send.
-    LaunchedEffect(Unit) { session.warm() }
+    LaunchedEffect(session) { session.warm() }
     // Greets the user by their account's name until they give their own.
     LaunchedEffect(Unit) { if (runtime.userName.isBlank()) withContext(Dispatchers.IO) { accountName(runtime) }?.let(runtime::userName) }
     // Newest at the bottom: the list is laid out from there, so it stays in view as the space above the bar changes.
@@ -300,7 +305,18 @@ fun AgentChatScreen(
                     ) {
                         Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 10.dp).size(width = 36.dp, height = 4.dp).clip(CircleShape).background(Palette.muted))
                         Row(Modifier.fillMaxWidth().padding(start = 6.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            BasicText(session.agent.name, Modifier.weight(1f), style = Mono.copy(fontSize = 24.sp, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            // The user's own name at the top, as Google's apps greet; under it, who answers, a tap away from another.
+                            Column(Modifier.weight(1f)) {
+                                val first = runtime.userName.trim().substringBefore(' ')
+                                BasicText(if (first.isEmpty()) "Hi" else "Hi, $first", style = Mono.copy(fontSize = 24.sp, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Row(
+                                    Modifier.clip(CircleShape).clickable(onClickLabel = "Chat with another agent") { picking = true }.padding(end = 6.dp, top = 2.dp, bottom = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    BasicText("with ${session.agent.name}", style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small), maxLines = 1)
+                                    Image(Icons.Chevron, null, Modifier.padding(start = 2.dp).size(14.dp).graphicsLayer { rotationZ = 180f }, colorFilter = ColorFilter.tint(Palette.muted))
+                                }
+                            }
                             IconButton(Icons.NewChat, "new chat", Modifier.size(48.dp), tint = if (session.entries.isEmpty()) Palette.muted else Palette.foreground) {
                                 if (session.entries.isNotEmpty()) session.clear()
                             }
@@ -314,7 +330,6 @@ fun AgentChatScreen(
                     Box(Modifier.fillMaxWidth().weight(1f).fadeTop(12.dp)) {
                         if (session.entries.isEmpty() && !working && session.ask == null) {
                             Greeting(
-                                runtime.userName,
                                 // Scrolls when the keyboard leaves little room; pulling it down takes the chat down, as the messages do.
                                 Modifier.fillMaxSize().nestedScroll(pullToClose).verticalScroll(rememberScrollState()),
                                 onStart = { starter ->
@@ -423,6 +438,31 @@ fun AgentChatScreen(
             }
         }
         if (menu) ChatMenu(runtime, session, onClose = { menu = false }, onPage = ::open)
+        // Any agent installed in Linux can chat; one picked here is the launcher's agent from then on.
+        if (picking) {
+            TileSheet("Chat with", null, onDismiss = { picking = false }) {
+                for (a in runtime.agents.installed) {
+                    Row(
+                        Modifier.fillMaxWidth().clip(LauncherStyle.shape(16.dp)).clickable {
+                            picking = false
+                            if (a.bin != session.agent.bin) onSwitch(a)
+                        }.padding(vertical = 10.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.padding(end = 14.dp).size(36.dp), contentAlignment = Alignment.Center) { TargetIcon(a.name, 26.dp, if (a.bin == session.agent.bin) Palette.accent else Palette.foreground) }
+                        Column(Modifier.weight(1f)) {
+                            BasicText(a.name, style = Mono.copy(fontSize = TextSize.Item), maxLines = 1)
+                            BasicText(a.description, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (a.bin == session.agent.bin) Image(Icons.Check, "chatting with it", Modifier.size(18.dp), colorFilter = ColorFilter.tint(Palette.accent))
+                    }
+                }
+                SheetRow(Icons.Plus, "Install another agent") {
+                    picking = false
+                    onAgents()
+                }
+            }
+        }
         pages.lastOrNull()?.let { page ->
             val back: () -> Unit = { pages.removeAt(pages.lastIndex) }
             // Keyed, so each page starts at its top.
@@ -573,21 +613,19 @@ private fun ChatSettings(
 }
 
 /**
- * Before the first message: a line by first name, and what to start with as rows, as search lists its commands. A
+ * Before the first message: a line under the title (which greets by name), and what to start with as rows, as search lists its commands. A
  * starter goes into the bar for the user to finish; scheduling opens the task editor.
  */
 @Composable
 private fun Greeting(
-    user: String,
     modifier: Modifier,
     onStart: (String) -> Unit,
     onSchedule: () -> Unit,
 ) {
-    val first = user.trim().substringBefore(' ')
     // A line under the title, then what to start with as rows on one card, as search lists its commands.
     Column(modifier.padding(bottom = 12.dp)) {
         BasicText(
-            if (first.isEmpty()) "What can I do for you?" else "Hi $first, what can I do for you?",
+            "What can I do for you?",
             Modifier.padding(start = 6.dp, end = 6.dp, top = 2.dp),
             style = Mono.copy(color = Palette.muted, fontSize = TextSize.Item),
         )

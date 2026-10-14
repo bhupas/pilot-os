@@ -4,64 +4,99 @@ widget "notes" {
   size: 3x4
   minSize: 2x2
 
-  meta { owl: 8; description: "Quick notes typed on the home screen; tap a note to remove it. Tap the tile to read them in full."; version: "1.0"; license: "MIT"; category: "productivity" }
+  meta { owl: 9; description: "Quick notes, newest first. Tap the tile to read them, add one with +, and tap a note to change or delete it."; version: "2.0"; license: "MIT"; category: "productivity" }
 
   // Kept by the launcher across restarts; no file, no shell.
-  state notes = [] persist
+  state notes = [] persist       // ["text", ...], newest first, up to 50
+  state adding = false           // the note sheet is open
+  state editing = -1             // the note it changes, by its place in notes; -1 adds one
+  state draft = ""               // its text, as typed
 
   onTap: screen()
 
+  // The tile: how many, then the newest as there's room.
+  let short = (rows ?? 4) < 3
   Column {
-    gap: 6
+    gap: 2
     fill: true
-    Text { text: "NOTES"; style: label; color: muted }
-    Input { placeholder: "add a note"; clear: true; onSubmit: notes = value == "" ? notes : ([value] + notes).take(50) }
-    Column {
-      gap: 4
-      weight: 1
-      scroll: true
-      for note, i in notes {
-        Text { text: "- ${note}"; style: small; onTap: notes = notes.take(i) + notes.drop(i + 1) }
-      }
+    if !short {
+      Text { text: "NOTES"; style: label; color: muted; maxLines: 1 }
+    }
+    Text { text: "${len(notes)}"; fontSize: 40; maxLines: 1 }
+    Text { text: len(notes) == 0 ? "Tap to add one" : len(notes) == 1 ? "note" : "notes, newest first"; style: small; color: muted; maxLines: 1 }
+    Spacer { height: 4 }
+    for note in notes.take(max((rows ?? 4) * 4 - 9, 0)) {
+      Text { text: note; style: small; maxLines: 1 }
     }
   }
 
   screen {
     title: "notes"
     Column {
-      scroll: true
       gap: 12
+      fill: true
       padding: [0, 4, 0, 24]
       Column {
         gap: 0
         Text { text: "${len(notes)}"; fontSize: 48; bold: true; maxLines: 1 }
-        Text { text: len(notes) == 1 ? "note · tap it to copy" : "notes, newest first · tap one to copy it"; fontSize: 16; color: muted; maxLines: 1 }
+        Text { text: len(notes) == 1 ? "note" : "notes, newest first"; fontSize: 16; color: muted; maxLines: 1 }
       }
-      Input { placeholder: "Add a note"; clear: true; fontSize: 16; onSubmit: notes = value == "" ? notes : ([value] + notes).take(50) }
-      Column {
-        gap: 0
-        background: surface
-        radius: 28
-        clip: true
-        visible: len(notes) > 0
-        for note, i in notes {
-          Spacer { height: 1; fill: width; background: border; visible: i > 0 }
-          Row {
-            gap: 8
-            align: center
-            padding: [20, 6, 8, 6]
-            Text { text: note; fontSize: 16; weight: 1; padding: [0, 10]; onTap: copy(note) }
-            Box {
-              size: 48
-              radius: 24
+      Box {
+        weight: 1
+        fill: width
+        align: bottomEnd
+        Column {
+          gap: 0
+          fill: true
+          scroll: true
+          background: surface; radius: 28; clip: true
+          for note, i in notes {
+            Spacer { height: 1; fill: width; background: border; visible: i > 0 }
+            // Into the sheet, to change or delete it.
+            Text { text: note; fontSize: 16; maxLines: 2; padding: [20, 14]; onTap: { editing = i; draft = note; adding = true } }
+          }
+          if len(notes) == 0 { Text { text: "Notes you add show up here."; fontSize: 16; color: muted; padding: [20, 16] } }
+          // Room at the end, so the add button never covers the last note.
+          Spacer { height: 80 }
+        }
+        // Adding, as Google's apps do: a button over the list's corner, opening the sheet.
+        Box {
+          padding: 16
+          Box {
+            size: 56; radius: 16; align: center; background: accent
+            onTap: { editing = -1; draft = ""; adding = true }
+            Text { text: "+"; fontSize: 32; color: background; align: center; fill: width }
+          }
+        }
+      }
+
+      if adding {
+        Sheet {
+          title: editing >= 0 ? "Edit note" : "New note"
+          onDismiss: adding = false
+          Column {
+            gap: 16
+            padding: [0, 4, 0, 4]
+            Input {
+              text: draft
+              placeholder: "Note"
+              focus: adding
+              onChange: draft = value
+              onSubmit: { notes = trim(value) == "" ? notes : editing >= 0 ? notes.take(editing) + [trim(value)] + notes.drop(editing + 1) : ([trim(value)] + notes).take(50); adding = false }
+            }
+            Row {
+              gap: 8
               align: center
-              onTap: notes = notes.take(i) + notes.drop(i + 1)
-              Text { text: "×"; fontSize: 20; color: muted; align: center }
+              if editing >= 0 {
+                Text { text: "Delete"; fontSize: 15; color: red; padding: [8, 12]; onTap: { notes = notes.take(editing) + notes.drop(editing + 1); adding = false } }
+              }
+              Spacer { weight: 1 }
+              Text { text: "Cancel"; fontSize: 15; maxLines: 1; background: mix(surface, accent, 0.22); radius: 24; padding: [20, 12]; onTap: adding = false }
+              Text { text: "Save"; fontSize: 15; bold: true; maxLines: 1; background: accent; color: background; radius: 24; padding: [24, 12]; onTap: { notes = trim(draft) == "" ? notes : editing >= 0 ? notes.take(editing) + [trim(draft)] + notes.drop(editing + 1) : ([trim(draft)] + notes).take(50); adding = false } }
             }
           }
         }
       }
-      if len(notes) == 0 { Text { text: "Notes you add show up here, in full."; fontSize: 16; color: muted; align: center; fill: width; padding: [0, 24] } }
     }
   }
 }

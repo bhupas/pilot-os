@@ -1,6 +1,13 @@
 package dev.omalauncher.linux
 
 import android.content.ComponentName
+import dev.omalauncher.widgets.lang.Str
+import dev.omalauncher.widgets.lang.Num
+import dev.omalauncher.widgets.lang.Obj
+import dev.omalauncher.widgets.runtime.Modes
+import dev.omalauncher.widgets.runtime.Volume
+import dev.omalauncher.widgets.runtime.Media
+import android.os.SystemClock
 import dev.omalauncher.widgets.runtime.MediaListener
 import dev.omalauncher.widgets.WidgetServices
 import dev.omalauncher.Contacts
@@ -56,6 +63,17 @@ fun interface ScreenControl {
 
     /** Takes the question away, answered elsewhere. */
     fun dismissAsk() {}
+
+    /**
+     * What [agent] says over any app while the user is out of the chat: while it works ([done] false), quietly under
+     * the status, taps going through it; its last word when the turn is over ([done] true), as a card with the way to
+     * the chat. Null [text] takes both away. False if it can't be shown.
+     */
+    fun reply(
+        agent: String,
+        text: String?,
+        done: Boolean,
+    ): Boolean = false
 }
 
 /**
@@ -95,6 +113,7 @@ class AndroidBridge(
         // printf '%s\0' ends every field with a NUL.
         val fields = runCatching { req.readText().split('\u0000').dropLast(1) }.getOrNull() ?: return
         req.delete()
+        lastUsed = SystemClock.elapsedRealtime()
         val (code, out) =
             try {
                 run(fields.firstOrNull() ?: "/", fields.drop(1))
@@ -131,6 +150,12 @@ class AndroidBridge(
             "contacts" -> contacts(rest.joinToString(" "))
             "events" -> events(rest.firstOrNull())
             "event" -> event(rest)
+            "status" -> 0 to status()
+            "media" -> media(rest.firstOrNull()?.trim())
+            "volume" -> volume(rest.firstOrNull()?.trim())
+            "torch" -> torch(rest.firstOrNull()?.trim())
+            "settings" -> settings(rest.firstOrNull()?.trim())
+            "copy" -> copy(rest.joinToString(" "))
             else -> screen(command, rest)
         }
     }
@@ -291,6 +316,111 @@ class AndroidBridge(
         return 0 to "added \"${args[0]}\" on $at" + (end?.let { "–%02d:%02d".format(it.hour, it.minute) } ?: "")
     }
 
+    /** The phone at a glance: battery, connection, sound, Do Not Disturb, the next alarm and the time. */
+    private fun status(): String {
+        val battery = context.registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = battery?.let { b -> b.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1) * 100 / b.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1) }
+        val charging = battery?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0)?.let { it != 0 } == true
+        val net = context.getSystemService(android.net.ConnectivityManager::class.java)
+        val caps = net?.activeNetwork?.let { net.getNetworkCapabilities(it) }
+        val online =
+            when {
+                caps == null -> "offline"
+                caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+                caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile data"
+                else -> "online"
+            }
+        val audio = context.getSystemService(android.media.AudioManager::class.java)
+        val volume = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) * 100 / audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val ringer =
+            when (audio.ringerMode) {
+                android.media.AudioManager.RINGER_MODE_SILENT -> "silent"
+                android.media.AudioManager.RINGER_MODE_VIBRATE -> "vibrate"
+                else -> "ring"
+            }
+        val dnd = context.getSystemService(android.app.NotificationManager::class.java).currentInterruptionFilter != android.app.NotificationManager.INTERRUPTION_FILTER_ALL
+        val alarm = context.getSystemService(android.app.AlarmManager::class.java).nextAlarmClock?.triggerTime
+        return listOf(
+            "time: ${java.text.SimpleDateFormat("EEE d MMM yyyy HH:mm", java.util.Locale.getDefault()).format(java.util.Date())}",
+            "battery: ${level ?: "?"}%" + if (charging) ", charging" else "",
+            "connection: $online",
+            "sound: $ringer, media volume $volume%" + if (dnd) ", Do Not Disturb on" else "",
+            "next alarm: " + (alarm?.let { java.text.SimpleDateFormat("EEE HH:mm", java.util.Locale.getDefault()).format(java.util.Date(it)) } ?: "none"),
+        ).joinToString("\n")
+    }
+
+    /** What's playing, or play, pause, toggle, next and previous on it. */
+    private fun media(command: String?): Pair<Int, String> {
+        val media = Media(context.applicationContext)
+        if (!media.granted) return 1 to "android: Pilot OS can't see what's playing; ask the user to allow notification access for Pilot OS"
+        if (command != null) {
+            if (command !in setOf("play", "pause", "toggle", "next", "previous")) return 2 to "usage: android media [play|pause|toggle|next|previous]"
+            media.control(command)
+            SystemClock.sleep(400)
+        }
+        val now = media.value() as? Obj
+        val f = now?.fields.orEmpty()
+        val title = f["title"]?.toString()?.takeIf { it.isNotBlank() && it != "null" } ?: return 0 to "nothing is playing"
+        val artist = f["artist"]?.toString()?.takeIf { it.isNotBlank() && it != "null" }
+        val app = f["app"]?.toString()?.takeIf { it.isNotBlank() && it != "null" }
+        return 0 to (if (f["playing"]?.truthy == true) "playing: " else "paused: ") + title + (artist?.let { " · $it" } ?: "") + (app?.let { " ($it)" } ?: "")
+    }
+
+    /** The media volume: a level in percent, up, down, mute or unmute; the level after it. */
+    private fun volume(arg: String?): Pair<Int, String> {
+        val v = Volume(context.applicationContext)
+        if (arg != null) {
+            if (arg.toIntOrNull() == null && arg !in setOf("up", "down", "mute", "unmute")) return 2 to "usage: android volume [0-100|up|down|mute|unmute]"
+            v.control(arg.toIntOrNull()?.let { Num(it.toDouble()) } ?: Str(arg))
+        }
+        val f = (v.value() as? Obj)?.fields.orEmpty()
+        return 0 to "media volume ${f["level"]}%" + if (f["muted"]?.truthy == true) ", muted" else ""
+    }
+
+    /** The torch on, off or toggled. */
+    private fun torch(arg: String?): Pair<Int, String> {
+        if (arg !in setOf("on", "off", "toggle")) return 2 to "usage: android torch on|off|toggle"
+        Modes(context.applicationContext).torch(Str(arg!!))
+        return 0 to "torch $arg"
+    }
+
+    /** A page of the phone's settings, to change something there with taps: wifi, bluetooth, display and the rest. */
+    private fun settings(page: String?): Pair<Int, String> {
+        val action =
+            when (page?.lowercase()) {
+                null, "", "all" -> Settings.ACTION_SETTINGS
+                "wifi", "wi-fi" -> Settings.ACTION_WIFI_SETTINGS
+                "internet", "network" -> Settings.Panel.ACTION_INTERNET_CONNECTIVITY
+                "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
+                "display", "brightness" -> Settings.ACTION_DISPLAY_SETTINGS
+                "sound", "volume" -> Settings.ACTION_SOUND_SETTINGS
+                "battery" -> Intent.ACTION_POWER_USAGE_SUMMARY
+                "apps" -> Settings.ACTION_APPLICATION_SETTINGS
+                "location" -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
+                "notifications" -> "android.settings.NOTIFICATION_SETTINGS"
+                "dnd", "donotdisturb" -> Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS
+                "date", "time" -> Settings.ACTION_DATE_SETTINGS
+                "language" -> Settings.ACTION_LOCALE_SETTINGS
+                "storage" -> Settings.ACTION_INTERNAL_STORAGE_SETTINGS
+                "security" -> Settings.ACTION_SECURITY_SETTINGS
+                "accessibility" -> Settings.ACTION_ACCESSIBILITY_SETTINGS
+                "data" -> Settings.ACTION_DATA_USAGE_SETTINGS
+                "nfc" -> Settings.ACTION_NFC_SETTINGS
+                "airplane" -> Settings.ACTION_AIRPLANE_MODE_SETTINGS
+                "hotspot" -> "android.settings.TETHER_SETTINGS"
+                else -> return 2 to "usage: android settings [wifi|internet|bluetooth|display|sound|battery|apps|location|notifications|dnd|date|language|storage|security|accessibility|data|nfc|airplane|hotspot]"
+            }
+        return start(Intent(action), "opened ${page ?: "settings"}", show = true)
+    }
+
+    /** Puts [text] on the clipboard, to paste in an app. */
+    private fun copy(text: String): Pair<Int, String> {
+        if (text.isEmpty()) return 2 to "usage: android copy <text>"
+        val clip = context.getSystemService(android.content.ClipboardManager::class.java)
+        clip.setPrimaryClip(android.content.ClipData.newPlainText("Pilot OS", text))
+        return 0 to "copied"
+    }
+
     /** Starts [intent] as an app from the launcher; with [show], the screen after it, as actions print. */
     private fun start(
         intent: Intent,
@@ -371,6 +501,9 @@ class AndroidBridge(
         /** The agent's accessibility service, in the agent build's own source set. */
         const val AGENT_SERVICE = "dev.omalauncher.agent.AgentService"
 
+        /** When an agent last used the phone (elapsedRealtime), so a chat turn knows it did, whatever the agent. */
+        @Volatile var lastUsed = 0L
+
         /** The app template's asset directory: a React + Tailwind + shadcn/ui project, without its packages. */
         private const val APP_TEMPLATE = "webapp-template"
 
@@ -393,6 +526,7 @@ class AndroidBridge(
               screen                  what's on screen: numbered elements, their text, position and what they do
               tap <n>|<text>|<x> <y>  tap element n from the last screen, the first element showing text, or a point
               tap --text <text>       tap by text that is a number ("2" on a keypad)
+              longpress <n>|<text>|<x> <y>  press and hold (menus, selecting, rearranging)
               type [<n>] <text>       put text in the focused field (or element n)
               key back|home|recents|notifications|quicksettings|enter
               swipe up|down|left|right
@@ -409,6 +543,12 @@ class AndroidBridge(
               contacts <name>         matching contacts and their numbers
               events [days]           the calendar's next events (default 7 days)
               event <title> <yyyy-MM-dd[ HH:mm]> [end HH:mm]  add an event to the calendar
+              status                  battery, connection, sound, Do Not Disturb, next alarm, time
+              media [play|pause|toggle|next|previous]  what's playing, or control it
+              volume [0-100|up|down|mute|unmute]  the media volume
+              torch on|off|toggle     the flashlight
+              settings [page]         open a settings page (wifi, bluetooth, display, sound, battery, ...)
+              copy <text>             put text on the clipboard
             Actions print the screen after them. Taps on sending, paying, deleting and the like wait for the user's OK.
             """.trimIndent()
     }

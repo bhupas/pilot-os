@@ -51,6 +51,9 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -530,8 +533,19 @@ class WidgetInstance(
                                 // Clocks tick on the second (or minute) boundary so displays change in step;
                                 // other intervals count from the start of the update, however long it took.
                                 val target = if (g.kind == "clock") wait - System.currentTimeMillis() % wait else (start + wait - System.currentTimeMillis()).coerceAtLeast(0)
-                                // Sleeps until the interval is up, or a refresh() wakes it early.
-                                withTimeoutOrNull(target) { refreshes.first { it != seen } }
+                                // Sleeps until the interval is up, or a refresh() wakes it early; an http source also wakes when
+                                // the URL it's built from state changes (a search as it's typed), once the typing pauses.
+                                val url = if (g.kind == "http") eval(g.arg!!, root, g.name) else null
+                                val moved =
+                                    withTimeoutOrNull(target) {
+                                        if (url == null) {
+                                            refreshes.first { it != seen }
+                                            false
+                                        } else {
+                                            merge(refreshes.filter { it != seen }.map { false }, snapshotFlow { eval(g.arg!!, root, g.name) }.filter { it != url }.map { true }).first()
+                                        }
+                                    }
+                                if (moved == true) delay(URL_SETTLE_MS)
                             }
                         }
                     }
@@ -820,3 +834,6 @@ class WidgetInstance(
         private const val MAX_IMAGE_BYTES = 32 shl 20
     }
 }
+
+/** How long a URL built from state must stay the same before its source fetches it: typing pauses, then one request. */
+private const val URL_SETTLE_MS = 350L

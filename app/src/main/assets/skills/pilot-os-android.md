@@ -21,6 +21,18 @@ whenever they fit, and drive the screen only for what they don't cover:
   `android tap "Call"` or `android tap "Send"` finishes it.
 - `android notifications` lists what's in the shade (private: quote only what was asked for).
 - `android link https://…`, `android link "geo:0,0?q=coffee"` or `mailto:` opens the right app.
+- `android status` says the battery, connection, sound, Do Not Disturb and the next alarm.
+- `android media` says what's playing; `android media pause|play|next|previous` controls it.
+- `android volume 40` (or `up`, `down`, `mute`) sets the media volume; `android torch on|off`.
+- `android settings wifi` (bluetooth, display, sound, battery, location, dnd, hotspot …) opens that
+  page of the phone's settings, ready to tap through.
+- `android copy "text"` puts text on the clipboard, to paste with a long press.
+
+On the screen, `android longpress <n>` presses and holds an element (an item's menu, selecting text,
+moving icons).
+
+What you write while you work on the phone shows to the user over the app you're in, and your last
+message comes up there when you're done: keep messages short, and end with what you did.
 
 ## The loop
 

@@ -48,6 +48,12 @@ class AgentOverlay(
     private val dp = context.resources.displayMetrics.density
     private var pill: LinearLayout? = null
     private var card: View? = null
+
+    /** What the agent said last while it works, quiet under the pill; taps go through it to the app. */
+    private var bubble: TextView? = null
+
+    /** Its reply when the turn is over, from the bottom as the question card. */
+    private var replyCard: View? = null
     private val hide = Runnable { show(null) }
 
     /** The launcher's font, Google Sans Flex, so the pill and the card read as the chat does. */
@@ -106,6 +112,8 @@ class AgentOverlay(
         onAnswer: (String?) -> Unit,
     ) {
         dismissAsk()
+        said(null)
+        dismissReply()
         val view =
             LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
@@ -171,6 +179,123 @@ class AgentOverlay(
             },
         )
         card = view
+    }
+
+    /**
+     * What the agent says while it works on the phone, under the pill, as a quiet card that taps pass through, so it
+     * never takes the agent's own taps; null takes it away. A new line replaces the last.
+     */
+    fun said(text: String?) {
+        if (text.isNullOrBlank()) {
+            bubble?.let { away(it, up = true) }
+            bubble = null
+            return
+        }
+        val b =
+            bubble ?: label("", 15f, Palette.foreground.toArgb()).apply {
+                maxLines = 3
+                ellipsize = TextUtils.TruncateAt.END
+                maxWidth = context.resources.displayMetrics.widthPixels * 7 / 8
+                setPadding(px(18), px(12), px(18), px(12))
+                background = rounded(Palette.surface.toArgb(), 20f, stroke = Palette.border.toArgb())
+            }.also {
+                add(it, top(touchable = false).apply { y += px(64) })
+                it.alpha = 0f
+                it.translationY = -px(8).toFloat()
+                it.animate().alpha(1f).translationY(0f).setDuration(ENTER_MS).setInterpolator(DecelerateInterpolator(2f))
+                bubble = it
+            }
+        b.text = text
+    }
+
+    /**
+     * The agent's [text] when its turn is over and the user is in another app: a card from the bottom, as a sheet,
+     * with the way to the chat ([onOpen]) and a close; it stays until one is tapped or the chat opens.
+     */
+    fun replied(
+        title: String,
+        text: String,
+    ) {
+        said(null)
+        dismissAsk()
+        dismissReply()
+        val view =
+            LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(px(20), px(10), px(20), px(16))
+                background = rounded(Palette.surface.toArgb(), 28f, stroke = Palette.border.toArgb())
+                addView(
+                    View(context).apply { background = rounded(Palette.muted.toArgb(), 2f) },
+                    LinearLayout.LayoutParams(px(36), px(4)).apply {
+                        gravity = Gravity.CENTER_HORIZONTAL
+                        bottomMargin = px(14)
+                    },
+                )
+                addView(label(sentenceCase(title), 14f, Palette.accent.toArgb(), bold = true))
+                addView(
+                    label(text, 16f, Palette.foreground.toArgb()).apply {
+                        maxLines = 10
+                        ellipsize = TextUtils.TruncateAt.END
+                        setPadding(0, px(6), 0, px(14))
+                        setLineSpacing(0f, 1.15f)
+                    },
+                )
+                addView(
+                    LinearLayout(context).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                        addView(
+                            label("Close", 15f, Palette.muted.toArgb(), bold = true).apply {
+                                gravity = Gravity.CENTER
+                                minHeight = px(48)
+                                setPadding(px(16), 0, px(16), 0)
+                                setOnClickListener { dismissReply() }
+                            },
+                        )
+                        addView(
+                            label("Open chat", 15f, Palette.foreground.toArgb(), bold = true).apply {
+                                background = pressable(rounded(Palette.tonal.toArgb(), 24f), rounded(Palette.accent.copy(alpha = 0.35f).toArgb(), 24f))
+                                gravity = Gravity.CENTER
+                                minHeight = px(48)
+                                setPadding(px(24), 0, px(24), 0)
+                                setOnClickListener {
+                                    dismissReply()
+                                    onOpen()
+                                }
+                            },
+                            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = px(8) },
+                        )
+                    },
+                )
+                alpha = 0f
+                translationY = px(80).toFloat()
+                animate().alpha(1f).translationY(0f).setDuration(ENTER_MS).setInterpolator(DecelerateInterpolator(2f))
+            }
+        add(
+            view,
+            base(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT, touchable = true).apply {
+                gravity = Gravity.BOTTOM
+                horizontalMargin = 0.04f
+                y = px(36)
+            },
+        )
+        replyCard = view
+    }
+
+    /** Takes the reply away: read, or the chat opened. */
+    fun dismissReply() {
+        replyCard?.let { away(it, up = false) }
+        replyCard = null
+    }
+
+    /** Fades [view] out up or down, as it came, then removes it. */
+    private fun away(
+        view: View,
+        up: Boolean,
+    ) {
+        view.animate().cancel()
+        view.animate().alpha(0f).translationY((if (up) -px(8) else px(80)).toFloat()).setDuration(EXIT_MS).setInterpolator(AccelerateInterpolator())
+            .withEndAction { runCatching { wm.removeView(view) } }
     }
 
     /** Lets touches through the pill while the agent's own gesture runs, so it can't land on the pill. */

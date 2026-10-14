@@ -71,6 +71,8 @@ class AgentService :
         main.post {
             overlay.show(null)
             overlay.dismissAsk()
+            overlay.said(null)
+            overlay.dismissReply()
         }
         return super.onUnbind(intent)
     }
@@ -130,6 +132,24 @@ class AgentService :
         main.post { overlay.dismissAsk() }
     }
 
+    override fun reply(
+        agent: String,
+        text: String?,
+        done: Boolean,
+    ): Boolean {
+        main.post {
+            when {
+                text == null -> {
+                    overlay.said(null)
+                    overlay.dismissReply()
+                }
+                done -> overlay.replied(agent, text)
+                else -> overlay.said(text)
+            }
+        }
+        return true
+    }
+
     /** What the pill says for a command ("tapping 'Send'…"); null leaves it as it is. */
     private fun doing(
         command: String,
@@ -137,10 +157,11 @@ class AgentService :
     ): String? =
         when (command) {
             "screen" -> "reading the screen…"
-            "tap" -> {
+            "tap", "longpress" -> {
                 // An element's label is its words " · " its other words: the first part names it.
                 val what = (if (args.size == 1) numbered(args[0])?.let { label(it) ?: id(it) } ?: args[0] else args.filter { it != "--text" }.joinToString(" ")).substringBefore(" · ")
-                if (args.size == 2 && args.all { it.toFloatOrNull() != null }) "tapping…" else "tapping '${what.take(40)}'…"
+                val verb = if (command == "tap") "tapping" else "long-pressing"
+                if (args.size == 2 && args.all { it.toFloatOrNull() != null }) "$verb…" else "$verb '${what.take(40)}'…"
             }
             "type" -> "typing…"
             "key" -> "pressing ${args.firstOrNull().orEmpty()}…"
@@ -165,6 +186,7 @@ class AgentService :
         return when (command) {
             "screen" -> 0 to screen()
             "tap" -> tap(args)
+            "longpress" -> tap(args, long = true)
             "type" -> type(args)
             "key" -> key(args.firstOrNull().orEmpty())
             "swipe" -> swipe(args.firstOrNull().orEmpty())
@@ -304,7 +326,13 @@ class AgentService :
         return all.firstOrNull { label(it).equals(text, ignoreCase = true) } ?: all.firstOrNull { label(it)?.contains(text, ignoreCase = true) == true }
     }
 
-    private fun tap(args: List<String>): Pair<Int, String> {
+    /** A tap, or with [long] a long press (an item's menu, selecting text, dragging to rearrange). */
+    private fun tap(
+        args: List<String>,
+        long: Boolean = false,
+    ): Pair<Int, String> {
+        val press = if (long) 700L else 50L
+        val did = if (long) "long-pressed" else "tapped"
         val point = if (args.size == 2) args[0].toFloatOrNull()?.let { x -> args[1].toFloatOrNull()?.let { y -> x to y } } else null
         if (point != null) {
             val (x, y) = point
@@ -312,8 +340,8 @@ class AgentService :
             // The element there, for its label, so a tap by position can't slip past the OK.
             val under = deepestAt(rootInActiveWindow, x.toInt(), y.toInt())
             refusal(tapped(under))?.let { return 1 to it + screen() }
-            if (!gesture(Path().apply { moveTo(x, y) }, 50)) return 1 to "android: the tap didn't go through"
-            return 0 to "tapped ${x.toInt()},${y.toInt()}\n" + screen()
+            if (!gesture(Path().apply { moveTo(x, y) }, press)) return 1 to "android: the tap didn't go through"
+            return 0 to "$did ${x.toInt()},${y.toInt()}\n" + screen()
         }
         // --text: words that are a number ("2" on a keypad), not element 2.
         val byText = args.firstOrNull() == "--text"
@@ -326,15 +354,15 @@ class AgentService :
         target.refresh()
         val name = label(target) ?: id(target)
         refusal(target)?.let { return 1 to it + screen() }
-        // The element, or the nearest one around it that takes taps; else a tap on its middle.
+        // The element, or the nearest one around it that takes taps (long ones for a long press); else a press on its middle.
         var n: AccessibilityNodeInfo? = target
-        while (n != null && !n.isClickable) n = n.parent
-        val clicked = n?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        while (n != null && !(if (long) n.isLongClickable else n.isClickable)) n = n.parent
+        val clicked = n?.performAction(if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK) == true
         if (!clicked) {
             val r = Rect().also(target::getBoundsInScreen)
-            if (!gesture(Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()) }, 50)) return 1 to "android: the tap didn't go through"
+            if (!gesture(Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()) }, press)) return 1 to "android: the tap didn't go through"
         }
-        return 0 to "tapped ${name?.let { "\"$it\"" } ?: "element"}\n" + screen()
+        return 0 to "$did ${name?.let { "\"$it\"" } ?: "element"}\n" + screen()
     }
 
     private fun deepestAt(

@@ -3,7 +3,7 @@ widget "weather" {
   order: 2
   size: 3x3
   minSize: 3x2
-  meta { description: "The weather where you are, by IP or a city you type, from wttr.in: now, today's range and the next hours. Tap it for the next 24 hours, three days, wind, UV, sun and moon"; version: "2.0"; license: "MIT"; category: "world"; owl: 8 }
+  meta { description: "The weather where you are, by IP or a city you pick, from wttr.in: now, today's range and the next hours. Tap it for the next 24 hours, three days, wind, UV, sun and moon"; version: "2.1"; license: "MIT"; category: "world"; owl: 9 }
 
   source now = clock every 1m
   state city = "" persist
@@ -11,6 +11,18 @@ widget "weather" {
   let q = city.replace("%", "%25").replace("+", "%2B").replace("/", "%2F").replace("?", "%3F").replace("#", "%23").replace("&", "%26").replace("'", "%27").replace(" ", "+")
   // One request. Icons and °F countries match omarchy's weather panel.
   source wx = http("https://wttr.in/${q}?format=j1") every 30m timeout 10s json
+
+  // The city sheet: whether it's open, what's typed in it, and what its suggestions were last fetched for.
+  state picking = false
+  state typed = ""
+  // What's typed as one query value: "%", "&", "#", "+", "=" and ";" encoded, so it can't add, cut or change parameters.
+  // There's no encode function: Android's HTTP stack percent-encodes what's left (letters like ü, as UTF-8).
+  let typedQ = trim(typed).replace("%", "%25").replace("&", "%26").replace("#", "%23").replace("+", "%2B").replace("=", "%3D").replace(";", "%3B").replace("?", "%3F").replace("/", "%2F").replace(" ", "%20")
+  // Places matching it, from Open-Meteo, fetched again as it's typed (an http source's URL built from state). An empty
+  // name finds none.
+  source places = http("https://geocoding-api.open-meteo.com/v1/search?name=${typedQ}&count=5&language=en&format=json") every 24h timeout 8s json status
+  // Each as its name and where it is: region and country, without repeats ("Berlin, Germany", not "Berlin, Berlin, Germany").
+  let suggestions = len(trim(typed)) < 2 ? [] : (places.out.results ?? []).map(p => {name: p.name, where: join([p.admin1, p.country].filter(x => (x ?? "") != "" && x != p.name).unique(), ", ")})
   let cur = wx.current_condition[0]
   let day = wx.weather[0]
   let area = wx.nearest_area[0]
@@ -127,18 +139,24 @@ widget "weather" {
 
   screen {
     title: "weather"
-    Input {
-      text: city
-      placeholder: "A city, or empty to locate you by IP…"
-      onSubmit: { city = trim(value); refresh() }
-    }
-    if cur == null {
-      Text { text: wx == null ? "Loading…" : "Weather is offline"; fontSize: 16; color: muted }
-    } else {
-      Column {
-        scroll: true
+    Column {
+      scroll: true
+      gap: 12
+      padding: [0, 4, 0, 24]
+      // Where: a city picked in the sheet, or the phone's network location.
+      Row {
         gap: 12
-        padding: [0, 4, 0, 24]
+        align: center
+        padding: [20, 14]
+        background: surface; radius: 24
+        onTap: { typed = city; picking = true }
+        Text { text: "City"; fontSize: 16 }
+        Text { text: city == "" ? "My location" : city; fontSize: 16; color: muted; weight: 1; align: end; maxLines: 1 }
+        Text { text: "›"; fontSize: 18; color: muted }
+      }
+      if cur == null {
+        Text { text: wx == null ? "Loading…" : "Weather is offline"; fontSize: 16; color: muted }
+      } else {
         // Now.
         Row {
           gap: 16
@@ -252,6 +270,62 @@ widget "weather" {
         }
         // yr.no (Norwegian Meteorological Institute): ad-free and worldwide, opened at wttr's coordinates.
         Text { text: "Open the forecast on yr.no"; fontSize: 16; align: center; fill: width; background: surface; color: foreground; radius: 24; padding: [24, 14]; onTap: url("https://www.yr.no/en/forecast/daily-table/${area.latitude},${area.longitude}") }
+      }
+
+      // The city: typed, with places matching it to pick from, or the network's location.
+      if picking {
+        Sheet {
+          title: "City"
+          onDismiss: picking = false
+          Column {
+            gap: 16
+            padding: [0, 4, 0, 4]
+            Input {
+              text: typed
+              placeholder: "Search for a city"
+              focus: picking
+              onChange: typed = value
+              onSubmit: { city = trim(value); picking = false }
+            }
+            Column {
+              gap: 4
+              Row {
+                gap: 16
+                align: center
+                padding: [0, 12]
+                onTap: { city = ""; picking = false }
+                Column {
+                  gap: 0
+                  weight: 1
+                  Text { text: "Use my location"; fontSize: 16; color: accent; maxLines: 1 }
+                  Text { text: "Found from your network"; fontSize: 14; color: muted; maxLines: 1 }
+                }
+              }
+              // Stored as "Springfield, Illinois, United States", which wttr.in finds as surely as coordinates.
+              for p in suggestions {
+                Row {
+                  gap: 16
+                  align: center
+                  padding: [0, 12]
+                  onTap: { city = p.where == "" ? p.name : "${p.name}, ${p.where}"; picking = false }
+                  Column {
+                    gap: 0
+                    weight: 1
+                    Text { text: p.name; fontSize: 16; maxLines: 1 }
+                    Text { text: p.where; fontSize: 14; color: muted; maxLines: 1; visible: p.where != "" }
+                  }
+                }
+              }
+            }
+            Row {
+              gap: 8
+              align: center
+              Spacer { weight: 1 }
+              Text { text: "Cancel"; fontSize: 15; maxLines: 1; background: mix(surface, accent, 0.22); radius: 24; padding: [20, 12]; onTap: picking = false }
+              Text { text: "Save"; fontSize: 15; bold: true; maxLines: 1; background: accent; color: background; radius: 24; padding: [24, 12]; onTap: { city = trim(typed); picking = false } }
+            }
+          }
+        }
       }
     }
   }
