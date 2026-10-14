@@ -435,6 +435,9 @@ class AgentSession(
     /** Bumped by each [stop], so a stop's fallback only acts on its own turn. */
     private var stops = 0
 
+    /** Claude Code's turn results so far, so a stop can tell whether the stopped turn ended. */
+    private var turnResults = 0
+
     /** Holds the CPU awake through a turn nobody's watching start (a scheduled task); see [keepAwake]. */
     private var awake: android.os.PowerManager.WakeLock? = null
 
@@ -483,13 +486,20 @@ class AgentSession(
         return (owl + desktop).associate { it.path to it.lastModified() }
     }
 
-    /** After a turn: the widgets, mini apps and web apps it made or changed, as a card in the chat. */
-    private fun noteMade() {
-        val now = runCatching { watchedFiles() }.getOrDefault(before)
+    /**
+     * After a turn: the widgets, mini apps and web apps it made or changed since [start] (the files as the turn began),
+     * as a card in the chat; none once the chat was started over ([chat], as the turn ended).
+     */
+    private fun noteMade(
+        start: Map<String, Long>,
+        chat: Int,
+    ) {
+        if (chat != chats) return
+        val now = runCatching { watchedFiles() }.getOrDefault(start)
         val widgets = dev.omalauncher.LauncherData.widgetsDir(runtime.context).path + "/"
         val things =
-            now.filter { (path, at) -> before[path] != at }.keys.mapNotNull { path ->
-                val fresh = path !in before
+            now.filter { (path, at) -> start[path] != at }.keys.mapNotNull { path ->
+                val fresh = path !in start
                 when {
                     path.endsWith(".owl") -> MadeThing(path.removePrefix(widgets), web = false, fresh = fresh)
                     // A desktop entry is a web app's when it opens one.
@@ -498,9 +508,11 @@ class AgentSession(
                     else -> null
                 }
             }
-        before = now
         if (things.isNotEmpty()) entries += ChatEntry.Made(nextId++, things.sortedBy { !it.fresh })
     }
+
+    /** Bumped by [clear], so a turn's late "made" card doesn't land in the next chat. */
+    private var chats = 0
 
     private fun startTurn() {
         if (!thinking) {
@@ -520,15 +532,20 @@ class AgentSession(
             close()
             return
         }
+        // A question it's waiting on gets its answer, "stopped", or it would wait on it for good.
+        val asked = ask
+        asked?.let { control(it.requestId, JSONObject().put("behavior", "deny").put("message", "The user stopped this.")) }
         write(JSONObject().put("type", "control_request").put("request_id", "stop-${nextId++}").put("request", JSONObject().put("subtype", "interrupt")))
         entries += ChatEntry.Work(nextId++, "stopped")
         step = "stopping"
         ask = null
         AndroidBridge.screen?.dismissAsk()
         // The interrupted turn's result ends it. A command or a step on the phone can keep the agent going past an
-        // interrupt: then its process ends, so it really stops, and the next message resumes the conversation.
+        // interrupt, and one stopped at a question may not answer: then its process ends, so it really stops, and the
+        // next message resumes the conversation.
         val stop = ++stops
-        main.postDelayed({ if (thinking && stops == stop) close() }, 2000)
+        val results = turnResults
+        main.postDelayed({ if (stops == stop && (thinking || (asked != null && turnResults == results))) close() }, 2000)
     }
 
     /**
@@ -569,6 +586,7 @@ class AgentSession(
     fun clear() {
         AndroidBridge.screen?.reply(ASSISTANT, null, done = false)
         close()
+        chats++
         entries.clear()
         sessionId = null
         lastTool = null
@@ -694,6 +712,7 @@ class AgentSession(
                 }
             }
             "result" -> {
+                turnResults++
                 o.optJSONObject("modelUsage")?.let { m -> m.keys().asSequence().mapNotNull { m.optJSONObject(it)?.optInt("contextWindow") }.maxOrNull()?.takeIf { it > 0 }?.let { contextWindow = it } }
                 needsSignIn = o.optBoolean("is_error") && SIGN_IN.containsMatchIn(o.optString("result") + " " + (entries.lastOrNull() as? ChatEntry.Assistant)?.text.orEmpty())
                 // The sign-in banner says it plainly; the raw auth error would only repeat it.
@@ -716,8 +735,11 @@ class AgentSession(
         if (looked.isNotEmpty()) entries += ChatEntry.Preview(nextId++, looked.toList().takeLast(4))
         looked.clear()
         turnEnded()
-        // Saved files take the launcher a moment to load: look once they have.
-        main.postDelayed({ noteMade() }, MADE_DELAY)
+        // Saved files take the launcher a moment to load: look once they have, against this turn's start, as the next
+        // turn may begin meanwhile.
+        val start = before
+        val chat = chats
+        main.postDelayed({ noteMade(start, chat) }, MADE_DELAY)
         val said = (entries.lastOrNull { it is ChatEntry.Assistant } as ChatEntry.Assistant?)?.text
         val reply = said?.lineSequence()?.firstOrNull { it.isNotBlank() }
         when {

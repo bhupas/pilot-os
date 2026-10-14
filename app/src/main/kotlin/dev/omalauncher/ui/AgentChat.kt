@@ -255,7 +255,11 @@ fun AgentChatScreen(
     }
     val working = session.thinking && session.ask == null
     // Claude Code starts while the user types, not after they send.
-    LaunchedEffect(session) { session.warm() }
+    LaunchedEffect(session) {
+        session.warm()
+        // A name taken from the account's email ("myaitrainer") isn't one to greet by.
+        withContext(Dispatchers.IO) { accountHandle(runtime) }?.takeIf { it.equals(runtime.userName, ignoreCase = true) }?.let { runtime.userName("") }
+    }
     // Greets the user by their account's name until they give their own.
     LaunchedEffect(Unit) { if (runtime.userName.isBlank()) withContext(Dispatchers.IO) { accountName(runtime) }?.let(runtime::userName) }
     // Newest at the bottom: the list is laid out from there, so it stays in view as the space above the bar changes.

@@ -87,9 +87,17 @@ internal fun signInStatus(
 /** The name on the agent's account (Claude Code keeps it in ~/.claude.json), for greeting the user. Blocking. */
 internal fun accountName(runtime: Runtime): String? =
     runCatching {
-        val account = JSONObject(java.io.File(runtime.proot.home, ".claude.json").readText()).optJSONObject("oauthAccount")
-        listOf("displayName", "fullName").mapNotNull { account?.optString(it)?.takeIf { n -> n.isNotBlank() } }.firstOrNull()
+        val account = claudeAccount(runtime)
+        // An account named after its email ("myaitrainer" for myaitrainer@…) has no name to greet the user by.
+        listOf("displayName", "fullName").mapNotNull { account?.optString(it)?.takeIf { n -> n.isNotBlank() && !n.equals(emailHandle(account), ignoreCase = true) } }.firstOrNull()
     }.getOrNull()
+
+/** The start of the Claude account's email ("myaitrainer"), which an account without a name shows as its name. */
+internal fun accountHandle(runtime: Runtime): String? = runCatching { emailHandle(claudeAccount(runtime)) }.getOrNull()
+
+private fun claudeAccount(runtime: Runtime) = JSONObject(java.io.File(runtime.proot.home, ".claude.json").readText()).optJSONObject("oauthAccount")
+
+private fun emailHandle(account: JSONObject?) = account?.optString("emailAddress")?.substringBefore('@')?.takeIf { it.isNotBlank() }
 
 /**
  * Who the agent talks to, on one card: the user's name (their own, or else their account's) with the account's email
@@ -113,6 +121,8 @@ internal fun YouGroup(
     LaunchedEffect(asked) {
         status = withContext(Dispatchers.IO) { signInStatus(runtime, bin) }
         checked = true
+        // A name taken from the account before it knew better (its email's start) goes, so the chat greets plainly.
+        withContext(Dispatchers.IO) { accountHandle(runtime) }?.takeIf { it.equals(runtime.userName, ignoreCase = true) }?.let { runtime.userName("") }
         if (runtime.userName.isBlank()) withContext(Dispatchers.IO) { accountName(runtime) }?.let(runtime::userName)
     }
     val signedIn = status?.first == true

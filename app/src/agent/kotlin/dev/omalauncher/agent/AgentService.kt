@@ -393,6 +393,8 @@ class AgentService :
         // A field some apps don't show to accessibility (Contacts' name fields) still takes text through the keyboard's
         // own connection to whatever field has focus (Android 13 on), rather than going into another field.
         if (given == null && focused == null && Build.VERSION.SDK_INT >= 33) {
+            // Just after a tap the connection may still be the last field's: a moment for it to follow the focus.
+            SystemClock.sleep(300)
             inputMethod?.currentInputConnection?.let { ic ->
                 ic.performContextMenuAction(android.R.id.selectAll)
                 ic.commitText(text, 1, null)
