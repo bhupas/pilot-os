@@ -718,7 +718,7 @@ internal fun NavRow(
 
 /** A row picking one of [options], as libadwaita's combo rows: the choice at its end, the others in a popover. */
 @Composable
-private fun ChoiceRow(
+internal fun ChoiceRow(
     icon: ImageVector,
     title: String,
     options: List<String>,

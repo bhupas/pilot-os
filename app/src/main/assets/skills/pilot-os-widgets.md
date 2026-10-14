@@ -19,10 +19,13 @@ anything: choose sensible defaults and say what you chose.
   `screen { title: "..." }` that opens full screen. Saved, it shows up within seconds: the launcher
   puts a new one on home and in the app list and search. Tell the user it's a widget on home that
   opens as a mini app.
-- Start with `meta { owl: 9; icon: "..."; description: "..." }`. Icons: `notes`, `math`,
+- Start with `meta { owl: 9; icon: "💧"; description: "..." }`. Give every mini app its own icon:
+  one emoji that says what it is (`"💧"` water, `"🧾"` expenses, `"🏋️"` workouts), shown on a tile
+  as the launcher's own icons are. The launcher's glyph names work too (`notes`, `math`,
   `calendar`, `timer`, `counter`, `music`, `weather`, `web`, `battery`, `terminal`, `agent`,
-  `volume`, `notifications`, `focus` or `updates`. Search finds the mini app by its description too,
-  so say plainly what it does. Leave out `size`, `minSize` and `page`.
+  `volume`, `notifications`, `focus`, `updates`), but an emoji tells apps apart. Search finds the
+  mini app by its description too, so say plainly what it does. Leave out `size`, `minSize` and
+  `page`.
 - **A new one gets a new name:** no `.owl` file in `~/.config/pilot-os/widgets/` or its
   `mini-apps/` may have it yet. Change an existing one only when the user asked for that one, and
   then edit its file in place.

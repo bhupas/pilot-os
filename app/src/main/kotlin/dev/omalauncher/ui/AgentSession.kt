@@ -27,6 +27,34 @@ import kotlin.concurrent.thread
 private const val TAG = "agent-session"
 private const val NOTIFY_DONE = "chat_notify_done"
 private const val RETURN_WHEN_DONE = "chat_return_when_done"
+private const val MODEL = "chat_model"
+private const val EFFORT = "chat_effort"
+
+/** How each agent's CLI takes a model, for those the chat can set one for; the others run their own default. */
+private val MODEL_FLAGS = mapOf("claude" to "--model", "codex" to "-m", "opencode" to "-m", "copilot" to "--model", "cursor-agent" to "--model")
+
+/** A model an agent offers, as the agent lists it: its id for the CLI, its name, what it's for, and the thinking levels it takes. */
+data class ChatModel(
+    val id: String,
+    val name: String,
+    val about: String,
+    val efforts: List<String>,
+)
+
+/** Claude Code's models, from its handshake's answer (`models`), "default" among them. */
+internal fun claudeModels(a: JSONArray): List<ChatModel> =
+    (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { m ->
+        ChatModel(m.optString("value"), m.optString("displayName"), m.optString("description"), m.optJSONArray("supportedEffortLevels")?.let { e -> (0 until e.length()).map(e::optString) }.orEmpty())
+    }.filter { it.id.isNotBlank() }
+
+/** Codex's models, from `codex debug models`: those its own picker shows, in its order; empty if it can't say. */
+internal fun codexModels(json: String): List<ChatModel> =
+    runCatching {
+        val a = JSONObject(json.substring(json.indexOf('{'))).getJSONArray("models")
+        (0 until a.length()).mapNotNull { a.optJSONObject(it) }.filter { it.optString("visibility") == "list" }.sortedBy { it.optInt("priority", Int.MAX_VALUE) }.map { m ->
+            ChatModel(m.optString("slug"), m.optString("display_name"), m.optString("description"), m.optJSONArray("supported_reasoning_levels")?.let { e -> (0 until e.length()).mapNotNull { e.optJSONObject(it)?.optString("effort") } }.orEmpty())
+        }
+    }.getOrDefault(emptyList())
 
 /** What an agent says when its sign-in is gone or was never there. */
 private val SIGN_IN =
@@ -166,7 +194,7 @@ class AgentSession(
     val isClaude = agent.bin == "claude"
 
     /** Codex, whose events the chat reads; the rest answer in plain text ([runPlain]). */
-    private val isCodex = agent.bin == "codex"
+    val isCodex = agent.bin == "codex"
 
     /** What signs the agent in, in a terminal. */
     val signInCommand =
@@ -346,6 +374,48 @@ class AgentSession(
         returnWhenDone = on
         prefs.edit().putBoolean(RETURN_WHEN_DONE, on).apply()
     }
+
+    /** The model the chat runs (the chat's settings), kept per agent: one of [models], or typed; "" for the agent's own default. */
+    var model by mutableStateOf(prefs.getString(MODEL + "_" + agent.bin, null).orEmpty())
+        private set
+
+    /** The models the agent offers, as it lists them: Claude Code's with its handshake, Codex's from [loadModels]. */
+    var models by mutableStateOf<List<ChatModel>>(emptyList())
+        private set
+
+    /** Asks Codex for its models (Claude Code says them as it starts); off the main thread. */
+    fun loadModels() {
+        if (!isCodex || models.isNotEmpty()) return
+        thread(name = "codex-models", isDaemon = true) {
+            val found = codexModels(guestOutput(runtime, inAgentHome("codex debug models")))
+            android.os.Handler(android.os.Looper.getMainLooper()).post { models = found }
+        }
+    }
+
+    /** Whether the chat can set this agent's model ([MODEL_FLAGS]). */
+    val takesModel get() = agent.bin in MODEL_FLAGS
+
+    /** The model as its CLI's argument, " -m gpt-…", or "" for its default. */
+    private val modelArg get() = model.takeIf { it.isNotBlank() }?.let { " ${MODEL_FLAGS[agent.bin]} " + shellQuote(it) }.orEmpty()
+
+    /** How long it thinks before answering (the chat's settings), kept per agent: a level the model takes; "" for its default. */
+    var effort by mutableStateOf(prefs.getString(EFFORT + "_" + agent.bin, null).orEmpty())
+        private set
+
+    /** Changes [model] or [effort]: the agent starts again with it on the next message, carrying on the same conversation. */
+    fun choose(
+        model: String = this.model,
+        effort: String = this.effort,
+    ) {
+        if (model == this.model && effort == this.effort) return
+        this.model = model
+        this.effort = effort
+        prefs.edit().putString(MODEL + "_" + agent.bin, model).putString(EFFORT + "_" + agent.bin, effort).apply()
+        // Mid-turn, once the turn is over.
+        if (thinking || ask != null) restartAfterTurn = true else close()
+    }
+
+    private var restartAfterTurn = false
 
     /** Messages waiting for their time; see [dev.omalauncher.ScheduledAsk]. */
     val scheduled = mutableStateListOf<Scheduled>().apply { addAll(ScheduledAsk.saved(runtime.context)) }
@@ -533,8 +603,8 @@ class AgentSession(
         val cmd =
             "mkdir -p $AGENT_HOME && cd $AGENT_HOME && exec ${agent.bin} -p --input-format stream-json " +
                 "--output-format stream-json --verbose --permission-mode manual --permission-prompt-tool stdio" +
-                // A phone chat wants quick answers: Sonnet, with less deliberation per turn than Claude Code's default.
-                " --model sonnet --settings " + shellQuote("{\"effortLevel\":\"low\"}") +
+                // The model and effort the chat's settings picked; none, Claude Code's own.
+                modelArg + effort.takeIf { it.isNotBlank() }?.let { " --settings " + shellQuote("{\"effortLevel\":\"$it\"}") }.orEmpty() +
                 (sessionId?.let { " --resume " + shellQuote(it) } ?: "") +
  " --append-system-prompt " + shellQuote(listOfNotNull(runtime.userName.takeIf { it.isNotBlank() }?.let { "The user's name is $it." }, MEMORY_PROMPT).joinToString(" "))
         val p = runtime.proot.process(cmd).start()
@@ -607,6 +677,7 @@ class AgentSession(
                     }
                     // The handshake's answer lists the agent's commands, with what each does.
                     if (id == "init") {
+                        body.optJSONArray("models")?.let { models = claudeModels(it) }
                         body.optJSONArray("commands")?.let { a ->
                             commands = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { it.optString("name").removePrefix("/") to it.optString("description") }.filter { it.first.isNotBlank() }
                         }
@@ -682,11 +753,11 @@ class AgentSession(
     ): String {
         val p = shellQuote(if (message.startsWith("-")) " $message" else message)
         return when (agent.bin) {
-            "opencode" -> "opencode run" + (if (more) " -c" else "") + " $p"
+            "opencode" -> "opencode run" + modelArg + (if (more) " -c" else "") + " $p"
             "crush" -> "crush run -q -y" + (if (more) " -C" else "") + " $p"
             "pi" -> "pi" + (if (more) " -c" else "") + " -p $p"
-            "cursor-agent" -> "cursor-agent -p --force --output-format json" + (sessionId?.takeIf { more }?.let { " --resume " + shellQuote(it) } ?: "") + " $p"
-            "copilot" -> "copilot -s --allow-all-tools -p $p"
+            "cursor-agent" -> "cursor-agent -p --force --output-format json" + modelArg + (sessionId?.takeIf { more }?.let { " --resume " + shellQuote(it) } ?: "") + " $p"
+            "copilot" -> "copilot -s --allow-all-tools" + modelArg + " -p $p"
             "grok" -> "grok --always-approve --no-auto-update -p $p"
             // It prints nothing into a pipe (google-antigravity/antigravity-cli#76): it gets a terminal of its own.
             "agy" -> "script -qfec " + shellQuote("agy --dangerously-skip-permissions -p $p") + " /dev/null"
@@ -772,7 +843,7 @@ class AgentSession(
         val cmd =
             "mkdir -p $AGENT_HOME && cd $AGENT_HOME && exec codex exec --json --skip-git-repo-check " +
                 // The guest is the sandbox: Codex's own needs kernel features proot doesn't have.
-                "--dangerously-bypass-approvals-and-sandbox -c " + shellQuote("developer_instructions=$toml") +
+                "--dangerously-bypass-approvals-and-sandbox -c " + shellQuote("developer_instructions=$toml") + effort.takeIf { it.isNotBlank() }?.let { " -c " + shellQuote("model_reasoning_effort=$it") }.orEmpty() + modelArg +
                 (sessionId?.let { " resume " + shellQuote(it) } ?: "") +
                 " " + shellQuote(if (prompt.startsWith("-")) " $prompt" else prompt) + " < /dev/null"
         val p = launch(cmd) ?: return
@@ -859,6 +930,11 @@ class AgentSession(
 
     private fun turnEnded() {
         letSleep()
+        if (restartAfterTurn) {
+            restartAfterTurn = false
+            // A new model or effort was picked during the turn: the agent takes it on the next message.
+            close()
+        }
         thinking = false
         streaming = null
         phoneAction = null
@@ -973,7 +1049,7 @@ class AgentSession(
         val simple = a.questions.size == 1 && !q.multi
         if (usedPhone) AndroidBridge.screen?.status("waiting for your answer…")
         val shown =
-            AndroidBridge.screen?.ask("$ASSISTANT asks", q.text.ifBlank { q.header }, if (simple) q.options else emptyList()) { pick ->
+            AndroidBridge.screen?.ask(ASSISTANT, q.text.ifBlank { q.header }, if (simple) q.options else emptyList()) { pick ->
                 main.post { if (pick != null && ask === a) answer(listOf(listOf(pick))) }
             } == true
         if (!shown && notifyDone) ScheduledAsk.notify(runtime.context, "$ASSISTANT has a question", q.text.ifBlank { "Open the chat to answer it" })

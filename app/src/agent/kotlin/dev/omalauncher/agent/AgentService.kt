@@ -357,12 +357,22 @@ class AgentService :
         // The element, or the nearest one around it that takes taps (long ones for a long press); else a press on its middle.
         var n: AccessibilityNodeInfo? = target
         while (n != null && !(if (long) n.isLongClickable else n.isClickable)) n = n.parent
-        val clicked = n?.performAction(if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK) == true
+        // A web page's elements (web apps, Chrome) say they were clicked and often weren't: they get a real touch instead.
+        val clicked = !inWebPage(target) && n?.performAction(if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK) == true
         if (!clicked) {
             val r = Rect().also(target::getBoundsInScreen)
             if (!gesture(Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()) }, press)) return 1 to "android: the tap didn't go through"
         }
         return 0 to "$did ${name?.let { "\"$it\"" } ?: "element"}\n" + screen()
+    }
+
+    private fun inWebPage(n: AccessibilityNodeInfo): Boolean {
+        var e: AccessibilityNodeInfo? = n
+        while (e != null) {
+            if (e.className?.toString() == "android.webkit.WebView") return true
+            e = e.parent
+        }
+        return false
     }
 
     private fun deepestAt(
@@ -379,10 +389,20 @@ class AgentService :
         if (args.size > 1 && args[0].toIntOrNull() != null) moved()?.let { return 1 to it }
         val given = if (args.size > 1) numbered(args[0]) else null
         val text = (if (given != null) args.drop(1) else args).joinToString(" ")
+        val focused = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
+        // A field some apps don't show to accessibility (Contacts' name fields) still takes text through the keyboard's
+        // own connection to whatever field has focus (Android 13 on), rather than going into another field.
+        if (given == null && focused == null && Build.VERSION.SDK_INT >= 33) {
+            inputMethod?.currentInputConnection?.let { ic ->
+                ic.performContextMenuAction(android.R.id.selectAll)
+                ic.commitText(text, 1, null)
+                return 0 to "typed\n" + screen()
+            }
+        }
         val field =
-            given ?: rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-                ?: listed.firstOrNull { it.isEditable }
-                ?: return 1 to "android: no text field; tap one first\n" + screen()
+            given ?: focused
+                ?: listed.filter { it.isEditable }.singleOrNull()
+                ?: return 1 to "android: can't tell which field to type in; tap one first, or name it: android type <n> <text>\n" + screen()
         val bundle = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
         if (!field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, bundle)) return 1 to "android: that field doesn't take text\n" + screen()
         return 0 to "typed\n" + screen()

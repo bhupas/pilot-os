@@ -65,6 +65,9 @@ class WidgetSpec(
 
     /** What its meta says it does; search finds it by these words too. */
     val description get() = program?.meta?.get("description")?.text()
+
+    /** Its meta's icon when that's an emoji ("💧") rather than one of the launcher's icon names: its own icon. */
+    val emoji get() = program?.meta?.get("icon")?.text()?.takeIf { i -> i.length <= 8 && i.any { it.isSurrogate() || it.code >= 0x2190 } }
 }
 
 /**

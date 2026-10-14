@@ -577,6 +577,44 @@ private fun ChatSettings(
     } else {
         Group("what it knows", memory)
     }
+    // The model and how long it thinks, as the agent itself lists them (none listed: a name typed); Default passes
+    // nothing, so the agent picks. The next message uses them.
+    LaunchedEffect(session) { session.loadModels() }
+    var typingModel by remember { mutableStateOf(false) }
+    val listed = session.models.filter { it.id != "default" }
+    val picked = listed.firstOrNull { it.id == session.model }
+    val efforts = (picked ?: session.models.firstOrNull { it.id == "default" } ?: listed.firstOrNull())?.efforts.orEmpty()
+    val modelRow: @Composable () -> Unit = {
+        if (listed.isNotEmpty()) {
+            ChoiceRow(Icons.Agent, "model", listOf("Default") + listed.map { it.name }, listed.indexOf(picked) + 1) { i ->
+                val next = listed.getOrNull(i - 1)
+                // A level the new model doesn't take goes back to its default.
+                session.choose(model = next?.id.orEmpty(), effort = session.effort.takeIf { it in (next?.efforts ?: efforts) }.orEmpty())
+            }
+        } else {
+            NavRow(Icons.Agent, "model", session.model.ifBlank { "Default" }) { typingModel = true }
+        }
+    }
+    val effortRow: @Composable () -> Unit = {
+        ChoiceRow(Icons.Timer, "thinking", listOf("Default") + efforts.map(::sentenceCase), efforts.indexOf(session.effort) + 1) { session.choose(effort = efforts.getOrNull(it - 1).orEmpty()) }
+    }
+    when {
+        session.takesModel && efforts.isNotEmpty() -> Group("model", modelRow, effortRow)
+        session.takesModel -> Group("model", modelRow)
+    }
+    if (typingModel) {
+        TextDialog(
+            "Model",
+            session.model,
+            "save",
+            hint = "A model ${session.agent.name} knows; empty for its own default",
+            allowBlank = true,
+            onDismiss = { typingModel = false },
+        ) {
+            typingModel = false
+            session.choose(model = it.trim())
+        }
+    }
     val newChat: @Composable () -> Unit = { NavRow(Icons.NewChat, "new chat", "start over; this conversation is put away", onNewChat) }
     val terminal: @Composable () -> Unit = {
         NavRow(Icons.Terminal, "open in terminal", "this conversation in the agent's own terminal, with all its commands") {

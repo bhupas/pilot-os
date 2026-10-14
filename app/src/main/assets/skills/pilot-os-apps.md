@@ -39,10 +39,24 @@ them. **Never run `npm install`, `npx shadcn` or add packages:** the app must bu
   Name=Groceries
   Comment=Shopping list with aisles
   Exec=pilot-webapp /root/apps/groceries
+  Icon=/root/apps/groceries/icon.svg
   Terminal=false
   ```
 
-  No `Icon` line: the launcher shows the app's initials.
+- **Its own icon:** write `icon.svg` in the project: a 48×48 rounded square in a colour that suits
+  the app, and one Lucide glyph in white over it (copy the glyph's elements from
+  `node_modules/lucide-react/dist/esm/icons/<name>.js`, drawn on Lucide's 24 grid):
+
+  ```
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+    <rect width="48" height="48" rx="14" fill="#1a73e8"/>
+    <g transform="translate(12 12)" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <!-- the glyph's paths -->
+    </g>
+  </svg>
+  ```
+
+  Without an `Icon` line the launcher shows the app's initials.
 
 ## Look and work like Google's apps
 

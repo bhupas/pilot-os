@@ -11,7 +11,8 @@ as the user would. `android help` lists every command.
 ## Straight to it first
 
 These need no screen: they're quicker and can't tap the wrong thing. Use them whenever they fit,
-and drive the screen only for what they don't cover.
+and drive the screen only for what they don't cover. What's written here is current: run them
+straight away, without `--help` first (the user sees each command you run).
 
 | Job | Command |
 |---|---|

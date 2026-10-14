@@ -1,5 +1,9 @@
 package dev.omalauncher.ui
 
+import androidx.compose.ui.semantics.contentDescription
+
+import androidx.compose.ui.semantics.semantics
+
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.draggable
@@ -141,6 +145,9 @@ internal sealed interface AppHit {
     /** What it says it does (a mini app's description, a Linux app's comment, an Android app's category): search finds it by these words too, last. */
     val description: String? get() = null
 
+    /** Its own icon as an emoji, where a mini app's meta gives one (`icon: "💧"`). */
+    val emoji: String? get() = null
+
     /** In a paused work profile: shown dimmed, and opening it turns work apps back on. */
     fun paused(runtime: Runtime) = false
 
@@ -170,6 +177,7 @@ internal sealed interface AppHit {
         override val label: String,
         val glyph: ImageVector,
         override val description: String? = null,
+        override val emoji: String? = null,
     ) : AppHit {
         override val key get() = "b:$id"
     }
@@ -311,7 +319,7 @@ internal fun ownApps(runtime: Runtime): List<AppHit> = (chatApp(runtime) + Built
  * out. The app list keeps them under their own label, and any of them can sit in the row atop it.
  */
 internal fun widgetApps(runtime: Runtime): List<AppHit> =
-    toolApps(runtime) + runtime.widgets.screens.map { AppHit.Builtin(SCREEN + it.file.name, sentenceCase(it.name), toolGlyph(it, Icons.Apps), it.description) }.filter { it.key !in runtime.hiddenApps.all }
+    toolApps(runtime) + runtime.widgets.screens.map { AppHit.Builtin(SCREEN + it.file.name, sentenceCase(it.name), toolGlyph(it, Icons.Apps), it.description, it.emoji) }.filter { it.key !in runtime.hiddenApps.all }
 
 /** The file a tool's or a widget screen's entry opens. */
 internal val AppHit.Builtin.file get() = id.substringAfter(':')
@@ -325,7 +333,7 @@ internal val dev.omalauncher.linux.LinuxApp.isWebApp get() = exec.startsWith("$W
 /** A widget's screen { } listed as an app, by its file. */
 internal const val SCREEN = "screen:"
 
-internal fun toolApps(runtime: Runtime) = runtime.widgets.tools.map { AppHit.Builtin(TOOL + it.file.name, sentenceCase(it.name), toolGlyph(it), it.description) }.filter { it.key !in runtime.hiddenApps.all }
+internal fun toolApps(runtime: Runtime) = runtime.widgets.tools.map { AppHit.Builtin(TOOL + it.file.name, sentenceCase(it.name), toolGlyph(it), it.description, it.emoji) }.filter { it.key !in runtime.hiddenApps.all }
 
 /** A mini app's icon, named in its meta { icon: ... } or else by its name; [fallback] when neither is one we have. */
 internal fun toolGlyph(
@@ -557,7 +565,7 @@ private fun HitCell(
             ).padding(horizontal = 4.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        AppIcon(hit.label, icon, mask, glyph, 48.dp, hit.spoken)
+        AppIcon(hit.label, icon, mask, glyph, 48.dp, hit.spoken, hit.emoji)
         Spacer(Modifier.height(4.dp))
         BasicText(hit.label, style = Mono.copy(fontSize = TextSize.Small, textAlign = TextAlign.Center), maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (menuOpen) AppSheet(runtime, hit, handlers, onDismiss = { menuOpen = false })
@@ -1435,7 +1443,7 @@ private fun TextAppRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BasicText(letter?.toString().orEmpty(), Modifier.width(LetterGutter), style = Mono.copy(color = Palette.accent, fontSize = TextSize.Small, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center))
-        AppIcon(hit.label, icon, mask, glyph, RowIconSize, hit.spoken)
+        AppIcon(hit.label, icon, mask, glyph, RowIconSize, hit.spoken, hit.emoji)
         Spacer(Modifier.width(14.dp))
         BasicText(hit.label, Modifier.weight(1f, fill = false), style = Mono.copy(fontSize = 19.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (menuOpen) AppSheet(runtime, hit, handlers, onDismiss = { menuOpen = false })
@@ -1550,12 +1558,18 @@ private fun AppIcon(
     size: Dp,
     /** What screen readers say for it, as in [AppHit.spoken]. */
     spoken: String = label,
+    /** A mini app's own emoji, in place of [glyph]. */
+    emoji: String? = null,
 ) {
     val mono = LauncherStyle.monochromeIcons
     val plate = LocalIconPlate.current
     // In the adaptive icon shape the apps' own icons have, or on the icon pack's plate, so the launcher's own apps sit
     // among them as equals.
     when {
+        emoji != null ->
+            Box(Modifier.size(size).clip(AdaptiveShape).background(if (mono) Palette.surface else Palette.tonal), contentAlignment = Alignment.Center) {
+                BasicText(emoji, Modifier.semantics { contentDescription = spoken }, style = Mono.copy(fontSize = (size.value * 0.5f).sp, lineHeight = (size.value * 0.6f).sp))
+            }
         glyph != null && plate != null && !mono ->
             Box(Modifier.size(size), contentAlignment = Alignment.Center) {
                 Image(plate.first, spoken, Modifier.fillMaxSize())
@@ -1596,7 +1610,7 @@ private fun AppSheet(
         return
     }
     val (icon, mask, glyph) = hit.icons(runtime)
-    TileSheet(hit.label, hit.kind, onDismiss, icon = { AppIcon(hit.label, icon, mask, glyph, 40.dp) }) {
+    TileSheet(hit.label, hit.kind, onDismiss, icon = { AppIcon(hit.label, icon, mask, glyph, 40.dp, emoji = hit.emoji) }) {
         for ((label, run) in shortcuts) {
             SheetRow(Icons.Open, label) {
                 onDismiss()
