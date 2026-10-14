@@ -209,21 +209,23 @@ class LauncherState {
     /** Direction of the most recent drag step; a fallback when no fling velocity is reported. */
     private var lastDragUp = false
 
-    fun dragBy(fraction: Float) = scope.launch {
+    // Undispatched: the panel moves in the same frame as the finger, not one behind it.
+    fun dragBy(fraction: Float) = scope.launch(start = CoroutineStart.UNDISPATCHED) {
         if (fraction != 0f) lastDragUp = fraction > 0
         drawer.snapTo((drawer.value + fraction).coerceIn(0f, 1f)) }
 
-    /** Settles after a drag; [velocity] is in px/s, negative = upwards. */
+    /**
+     * Settles after a drag; [velocity] is in px/s, negative = upwards. A fling goes its way; a slow let-go goes the way
+     * the finger last moved, unless it barely left where it started, so pausing mid-swipe never turns it back.
+     */
     fun settle(velocity: Float) {
         // Upwards opens: as a share of the panel per second.
         val speed = -velocity / heightPx
         when {
             velocity < -800f -> open(speed)
             velocity > 800f -> close(speed)
-            // Compose sometimes reports 0 velocity for the first gesture after resuming.
-            velocity == 0f && drawer.value > 0.05f -> if (lastDragUp) open() else close()
-            drawer.value > 0.2f -> open(speed)
-            else -> close(speed)
+            lastDragUp -> if (drawer.value > 0.1f) open(speed) else close(speed)
+            else -> if (drawer.value < 0.9f) close(speed) else open(speed)
         }
     }
 }

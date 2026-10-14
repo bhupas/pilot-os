@@ -1,5 +1,7 @@
 package dev.omalauncher.ui
 
+import androidx.compose.foundation.LocalIndication
+
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -127,7 +129,13 @@ fun LauncherRoot(
         val backdrop = remember(wallpaper, window) { wallpaper?.let { Backdrop(it, window) { state.wallpaperOffset } } }
         val system = LocalHapticFeedback.current
         val haptics = remember(system) { SettingHapticFeedback(system) }
-        CompositionLocalProvider(LocalBackdrop provides backdrop, LocalHapticFeedback provides haptics, LocalIconPlate provides runtime.androidApps.packPlate, LocalSheetDock provides state) {
+        CompositionLocalProvider(
+            LocalBackdrop provides backdrop,
+            LocalHapticFeedback provides haptics,
+            LocalIconPlate provides runtime.androidApps.packPlate,
+            LocalSheetDock provides state,
+            LocalIndication provides DefaultStateLayer,
+        ) {
             if (ready) DesktopScreen(runtime, state) else SetupScreen(runtime)
         }
     }

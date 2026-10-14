@@ -1,5 +1,7 @@
 package dev.omalauncher
 
+import dev.omalauncher.ui.chatSession
+
 import android.app.ActivityManager
 import android.content.ComponentCallbacks
 import android.content.Context
@@ -94,7 +96,7 @@ class Runtime(
     val themes = ThemeStore(context, proot, style, isLinux = { linux }, onConfigChanged = ::syncGuest)
     private val audio = AudioBridge(proot)
     private val openBridge = OpenBridge(context, proot, onOpenFiles = ::openFiles)
-    private val androidBridge = AndroidBridge(context, proot, androidApps)
+    private val androidBridge = AndroidBridge(context, proot, androidApps, tasks = { chatSession().scheduled })
     val agents = AgentStore(proot, onChanged = ::syncGuest)
     val pacman = Pacman(context, proot)
     val widgets = WidgetEngine(context, proot, this)

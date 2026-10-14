@@ -12,6 +12,8 @@ data class LinuxApp(
     val wmClass: String?,
     /** Icon= value: a theme icon name or an absolute guest path. */
     val icon: String? = null,
+    /** GenericName, Comment and Keywords: what it is and does, which search finds it by too. */
+    val description: String? = null,
 )
 
 /** Whether a window with Wayland [appId] belongs to this app: by desktop id, StartupWMClass, or reverse-DNS tail. */
@@ -54,7 +56,8 @@ private fun parseDesktopEntry(file: File): LinuxApp? {
     if (fields["NoDisplay"] == "true" || fields["Hidden"] == "true") return null
     val name = fields["Name"] ?: return null
     val exec = fields["Exec"]?.replace(FIELD_CODE, "")?.trim() ?: return null
-    return LinuxApp(name, exec, fields["Terminal"] == "true", file.nameWithoutExtension, fields["StartupWMClass"], fields["Icon"])
+    val description = listOfNotNull(fields["GenericName"], fields["Comment"], fields["Keywords"]?.replace(';', ' ')).joinToString(" ").ifBlank { null }
+    return LinuxApp(name, exec, fields["Terminal"] == "true", file.nameWithoutExtension, fields["StartupWMClass"], fields["Icon"], description)
 }
 
 private val ICON_SIZES = listOf("256x256", "192x192", "128x128", "96x96", "72x72", "64x64", "48x48")

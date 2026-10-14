@@ -26,6 +26,8 @@ import android.provider.Settings
 import android.util.Log
 import dev.omalauncher.AndroidAppCatalog
 import dev.omalauncher.BuildConfig
+import dev.omalauncher.ScheduledAsk
+import dev.omalauncher.ui.Scheduled
 import dev.omalauncher.upgrade.Managed
 import dev.omalauncher.upgrade.Policy
 import java.io.File
@@ -86,6 +88,8 @@ class AndroidBridge(
     private val context: Context,
     private val proot: Proot,
     private val apps: AndroidAppCatalog,
+    /** The chat's scheduled tasks, which `schedule` adds to; read and changed on the main thread. */
+    private val tasks: () -> MutableList<Scheduled>,
 ) {
     private val dir = File(proot.runtimeDir, "android")
 
@@ -156,6 +160,8 @@ class AndroidBridge(
             "torch" -> torch(rest.firstOrNull()?.trim())
             "settings" -> settings(rest.firstOrNull()?.trim())
             "copy" -> copy(rest.joinToString(" "))
+            "schedule" -> schedule(rest)
+            "unschedule" -> unschedule(rest.firstOrNull()?.trim()?.toIntOrNull())
             else -> screen(command, rest)
         }
     }
@@ -421,6 +427,41 @@ class AndroidBridge(
         return 0 to "copied"
     }
 
+    /**
+     * Work for the chat's agent later, as the chat's own scheduler sets it: at that time the task's text goes into the
+     * chat as a message, screen on or off. Without arguments, the tasks, numbered for `unschedule`.
+     */
+    private fun schedule(args: List<String>): Pair<Int, String> {
+        if (args.isEmpty()) return 0 to onMain { scheduledList() }
+        val (at, daily, task) = scheduleOf(args, java.time.ZonedDateTime.now()) ?: return 2 to SCHEDULE_USAGE
+        return onMain {
+            ScheduledAsk.add(context, tasks(), task, at, daily)
+            val late = if (ScheduledAsk.exact(context)) "" else "\n(Android may run it up to an hour late until the user allows Pilot OS alarms & reminders)"
+            0 to "scheduled for ${whenOf(Scheduled(0, task, at, daily))}: $task$late"
+        }
+    }
+
+    private fun unschedule(n: Int?): Pair<Int, String> =
+        onMain {
+            val task = n?.let { tasks().sortedBy { it.at }.getOrNull(it - 1) } ?: return@onMain 2 to "usage: android unschedule <n> (n from android schedule)\n${scheduledList()}"
+            ScheduledAsk.remove(context, tasks(), task)
+            0 to "removed: ${task.text}"
+        }
+
+    private fun scheduledList() = tasks().sortedBy { it.at }.mapIndexed { i, s -> "[${i + 1}] ${whenOf(s)}  ${s.text}" }.ifEmpty { listOf("nothing scheduled") }.joinToString("\n")
+
+    private fun whenOf(s: Scheduled) =
+        java.time.Instant.ofEpochMilli(s.at).atZone(java.time.ZoneId.systemDefault()).let { t ->
+            if (s.daily) "every day %02d:%02d".format(t.hour, t.minute) else "%s %02d:%02d".format(t.toLocalDate(), t.hour, t.minute)
+        }
+
+    /** Runs [block] on the main thread, where the chat's state lives, and waits for it. */
+    private fun <T> onMain(block: () -> T): T {
+        val task = java.util.concurrent.FutureTask(block)
+        android.os.Handler(android.os.Looper.getMainLooper()).post(task)
+        return task.get()
+    }
+
     /** Starts [intent] as an app from the launcher; with [show], the screen after it, as actions print. */
     private fun start(
         intent: Intent,
@@ -549,6 +590,11 @@ class AndroidBridge(
               torch on|off|toggle     the flashlight
               settings [page]         open a settings page (wifi, bluetooth, display, sound, battery, ...)
               copy <text>             put text on the clipboard
+            Work for later (the task's text comes to the chat as a message at that time):
+              schedule                list what's scheduled
+              schedule <HH:MM|"yyyy-MM-dd HH:MM"|20m|1h30m> <task>  once
+              schedule daily <HH:MM> <task>  every day
+              unschedule <n>          remove task n of the list
             Actions print the screen after them. Taps on sending, paying, deleting and the like wait for the user's OK.
             """.trimIndent()
     }
@@ -574,6 +620,35 @@ fun openAccessibilitySettings(
             .putExtra(":settings:show_fragment_args", Bundle().apply { putString(":settings:fragment_args_key", key) })
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { context.startActivity(list) }
+}
+
+private const val SCHEDULE_USAGE = "usage: android schedule [daily] <HH:MM | \"yyyy-MM-dd HH:MM\" | 20m | 1h30m> <task>"
+
+/**
+ * `schedule`'s when and what: `daily 8:00 <task>`, `8:00 <task>` (today, or tomorrow once that's passed),
+ * `"2026-10-20 15:00" <task>` or `20m <task>`, as the time in epoch ms, whether it's daily, and the task; null if it isn't one.
+ */
+internal fun scheduleOf(
+    args: List<String>,
+    now: java.time.ZonedDateTime,
+): Triple<Long, Boolean, String>? {
+    val daily = args.firstOrNull()?.trim() == "daily"
+    val rest = if (daily) args.drop(1) else args
+    val time = rest.firstOrNull()?.trim() ?: return null
+    val task = rest.drop(1).joinToString(" ").trim().ifEmpty { return null }
+    val clock =
+        clockOf(time)?.let { (h, m) ->
+            now.withHour(h).withMinute(m).truncatedTo(java.time.temporal.ChronoUnit.MINUTES).let { if (it.isAfter(now)) it else it.plusDays(1) }
+        }
+    val at =
+        when {
+            clock != null -> clock
+            daily -> null
+            else ->
+                durationOf(time)?.let { now.plusSeconds(it.toLong()) }
+                    ?: runCatching { java.time.LocalDateTime.parse(time.replace(' ', 'T')).atZone(now.zone) }.getOrNull()?.takeIf { it.isAfter(now) }
+        } ?: return null
+    return Triple(at.toInstant().toEpochMilli(), daily, task)
 }
 
 /** "7:30", "07:30", "730" or "7" as an hour and minute, or null. */

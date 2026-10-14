@@ -7,6 +7,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
 import dev.omalauncher.widgets.WidgetEngine
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.graphics.ColorFilter
@@ -61,14 +64,20 @@ internal fun WidgetTile(
             // A tile is big: it gives a little, not as much as an icon.
             .pressScale(pressed, to = 0.98f)
             .frame(2.dp, if (focused) Palette.accent else Palette.border, radius = 18.dp)
-            .pointerInput(spec, onLongPress) {
+            // Pressed anywhere, on what's inside too (a button, the widget's own tap), the tile gives as a whole; up, or
+            // the touch taken by a swipe (a page turning), it comes back.
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    pressed = true
+                    do {
+                        val e = awaitPointerEvent(PointerEventPass.Final)
+                    } while (e.changes.any { it.pressed } && e.changes.none { it.previousPressed && it.pressed && it.isConsumed })
+                    pressed = false
+                }
+            }.pointerInput(spec, onLongPress) {
                 detectTapGestures(
                     onLongPress = onLongPress?.let { hold -> { hold() } },
-                    onPress = {
-                        pressed = true
-                        tryAwaitRelease()
-                        pressed = false
-                    },
                     onTap = { onTap() },
                 )
             },

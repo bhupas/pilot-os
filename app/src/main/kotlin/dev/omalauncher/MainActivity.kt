@@ -155,7 +155,8 @@ class MainActivity : ComponentActivity() {
 
     /** From a notification about the chat (a scheduled message started): the chat, on screen. */
     private fun handleChat(intent: Intent) {
-        if (intent.getBooleanExtra(ScheduledAsk.OPEN_CHAT, false)) runtime.openChat()
+        // Also the phone's assist gesture, with Pilot OS as its assistant.
+        if (intent.getBooleanExtra(ScheduledAsk.OPEN_CHAT, false) || intent.action == Intent.ACTION_ASSIST) runtime.openChat()
     }
 
     /** Launcher shortcuts (Super+key), then typing into a terminal tile that has the keyboard. Back stays the launcher's. */

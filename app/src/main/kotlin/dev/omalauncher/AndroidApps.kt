@@ -56,6 +56,8 @@ data class AndroidApp(
     val system: Boolean = false,
     /** [user] is a clone profile, holding a second copy of an app the owner has too, rather than a work profile. */
     val clone: Boolean = false,
+    /** Its Play category ("Maps & navigation") and its own description, if it has one: search finds it by these, last. */
+    val description: String? = null,
 ) {
     /** Stable across restarts and unique across profiles; icons, usage and pinned apps go by it. */
     val key get() = androidAppKey(component, profile)
@@ -350,7 +352,10 @@ class AndroidAppCatalog(
                                     .onFailure { Log.w(TAG, "cannot list apps in $user", it) }
                                     .getOrDefault(emptyList())
                                     .filter { it.componentName.packageName != context.packageName }
-                                    .map { it to AndroidApp(it.label.toString(), it.componentName, user, profile, it.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM != 0, clone = clone) }
+                                    .map {
+                                        val info = it.applicationInfo
+                                        it to AndroidApp(it.label.toString(), it.componentName, user, profile, info.flags and ApplicationInfo.FLAG_SYSTEM != 0, clone, describe(info))
+                                    }
                             }
                     }
                 pausedProfiles = paused
@@ -402,6 +407,13 @@ class AndroidAppCatalog(
                 }
             }
     }
+
+    /** [AndroidApp.description]: few apps describe themselves, but most say their Play category. */
+    private fun describe(info: ApplicationInfo) =
+        listOfNotNull(
+            ApplicationInfo.getCategoryTitle(context, info.category),
+            runCatching { info.loadDescription(context.packageManager) }.getOrNull(),
+        ).joinToString(" ").ifBlank { null }
 
     /**
      * Whether [user] is a clone profile. Only Android 15 on tells a launcher a profile's kind;

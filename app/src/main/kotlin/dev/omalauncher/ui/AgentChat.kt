@@ -1,5 +1,7 @@
 package dev.omalauncher.ui
 
+import android.content.Intent
+
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.SizeTransform
@@ -48,6 +50,7 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
@@ -138,6 +141,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
@@ -178,11 +182,13 @@ fun AgentChatScreen(
             onDismiss()
         }
 
-    fun dragBy(dy: Float) = scope.launch { shown.snapTo((shown.value - dy / cardHeight).coerceIn(0f, 1f)) }
+    // Undispatched: the chat moves in the same frame as the finger, not one behind it.
+    fun dragBy(dy: Float) = scope.launch(start = CoroutineStart.UNDISPATCHED) { shown.snapTo((shown.value - dy / cardHeight).coerceIn(0f, 1f)) }
 
-    // Let go of: back into the bar past a quarter of the way down, or on a fling down; else back up.
+    // Let go of: a fling goes its way; slower, back into the bar past a quarter of the way down, else back up.
     fun settle(velocity: Float) {
-        if (shown.value < 0.75f || velocity > 1500f) close(-velocity / cardHeight) else scope.launch { shown.animateTo(1f, BarRise.open(), initialVelocity = -velocity / cardHeight) }
+        val down = if (velocity > 1000f || velocity < -1000f) velocity > 0f else shown.value < 0.75f
+        if (down) close(-velocity / cardHeight) else scope.launch { shown.animateTo(1f, BarRise.open(), initialVelocity = -velocity / cardHeight) }
     }
     // Pulling down past the start of the chat takes it down, as the app list does past its end.
     val pullToClose =
@@ -591,6 +597,14 @@ private fun ChatSettings(
         { SwitchRow(Icons.Phone, "come back to the chat after using apps", session.returnWhenDone, session::returnWhenDone) },
         { SwitchRow(Icons.Bolt, "tell me when it's done or asks something", session.notifyDone, session::notifyDone) },
     )
+    // The phone's assistant: its gesture (a corner swipe, holding home or the power button) opens this chat.
+    val assistant = remember { context.getSystemService(android.app.role.RoleManager::class.java)?.isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT) == true }
+    val asAssistant: @Composable () -> Unit = {
+        NavRow(Icons.Bolt, "your phone's assistant", if (assistant) "on · the assistant gesture opens this chat" else "off · pick Pilot OS as the digital assistant app, and its gesture opens this chat") {
+            val page = Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(page) }.onFailure { runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+        }
+    }
     // Only builds that aren't for Play let agents use the phone (see AndroidBridge).
     if (BuildConfig.FULL_CONTROL) {
         val on by AndroidBridge.controlOn
@@ -601,7 +615,10 @@ private fun ChatSettings(
                     openAccessibilitySettings(context, AndroidBridge.AGENT_SERVICE)
                 }
             },
+            asAssistant,
         )
+    } else {
+        Group("phone", asAssistant)
     }
     BasicText(
         "$name runs commands in Linux without asking" +
@@ -622,14 +639,15 @@ private fun Greeting(
     onStart: (String) -> Unit,
     onSchedule: () -> Unit,
 ) {
-    // A line under the title, then what to start with as rows on one card, as search lists its commands.
+    // A line under the title, then what to start with as rows on one card, as search lists its commands; they come in
+    // one after another.
     Column(modifier.padding(bottom = 12.dp)) {
         BasicText(
             "What can I do for you?",
-            Modifier.padding(start = 6.dp, end = 6.dp, top = 2.dp),
-            style = Mono.copy(color = Palette.muted, fontSize = TextSize.Item),
+            Modifier.padding(start = 6.dp, end = 6.dp, top = 28.dp).entrance(from = 1f, rise = 10.dp),
+            style = Mono.copy(color = Palette.muted, fontSize = TextSize.Title),
         )
-        Section("Start with")
+        Box(Modifier.padding(top = 8.dp).entrance(from = 1f, rise = 10.dp, delay = STAGGER_MS)) { Section("Start with") }
         val rows =
             listOfNotNull<@Composable () -> Unit>(
                 { ResultRow("Make a widget", "A tile for home that opens as a mini app", icon = { RowIcon(Icons.Toolbox, Palette.tonal) }, onClick = { onStart("/widget ") }) },
@@ -639,9 +657,12 @@ private fun Greeting(
                 { ResultRow("Schedule a task", "Something to do later, or every day", icon = { RowIcon(Icons.Timer, Palette.tonal) }, onClick = onSchedule) },
                 { ResultRow("Remember something", "Kept for every chat", icon = { RowIcon(Icons.TextFile, Palette.tonal) }, onClick = { onStart("Remember that ") }) },
             )
-        ResultCard(*rows.toTypedArray())
+        ResultCard(*rows.mapIndexed { i, row -> @Composable { Box(Modifier.entrance(from = 1f, rise = 14.dp, delay = STAGGER_MS * (i + 2))) { row() } } }.toTypedArray())
     }
 }
+
+/** Between one starter row coming in and the next. */
+private const val STAGGER_MS = 35
 
 /** Earlier conversations, newest first; a tap brings one back into the chat. */
 @Composable
@@ -969,13 +990,17 @@ private fun Working(session: AgentSession) {
     val seconds = ((now - session.since) / 1000).coerceAtLeast(0)
     Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Dots()
-            BasicText(
+            // Each new step rises in as the last one leaves, so the line reads as progress rather than flicker.
+            AnimatedContent(
                 sentenceCase(session.step ?: "thinking"),
                 Modifier.weight(1f),
-                style = Mono.copy(fontSize = TextSize.Small),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+                transitionSpec = {
+                    (fadeIn(Motion.fade()) + slideInVertically(Motion.fastSpatial()) { it / 2 }) togetherWith
+                        (fadeOut(Motion.fade()) + slideOutVertically(Motion.exit()) { -it / 2 }) using SizeTransform(clip = false)
+                },
+                contentAlignment = Alignment.CenterStart,
+                label = "step",
+            ) { step -> BasicText(step, style = Mono.copy(fontSize = TextSize.Small), maxLines = 1, overflow = TextOverflow.Ellipsis) }
             BasicText(if (seconds < 60) "${seconds}s" else "${seconds / 60}m ${seconds % 60}s", Modifier.padding(start = 8.dp), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
     }
 }
@@ -1008,16 +1033,21 @@ private fun LongChat(session: AgentSession) {
     }
 }
 
-/** Three dots pulsing in turn, so the wait looks alive. */
+/** Three dots in a wave, each rising and brightening in turn, so the wait looks alive. */
 @Composable
 private fun Dots() {
     val phase = rememberInfiniteTransition(label = "dots").animateFloat(0f, 3f, infiniteRepeatable(tween(1200, easing = LinearEasing)), label = "phase")
-    Row(Modifier.padding(end = 10.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(Modifier.padding(end = 10.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         repeat(3) { i ->
             Box(
                 Modifier
                     .size(7.dp)
-                    .graphicsLayer { alpha = 0.25f + 0.75f * (1f - (phase.value - i).mod(3f) / 3f) }
+                    .graphicsLayer {
+                        // 1 at a dot's turn, easing off to 0 a third of the way round.
+                        val lift = (1f - ((phase.value - i).mod(3f)).coerceAtMost(1f)).let { it * it * (3f - 2f * it) }
+                        alpha = 0.3f + 0.7f * lift
+                        translationY = -3.dp.toPx() * lift
+                    }
                     .clip(CircleShape)
                     .background(Palette.accent),
             )
@@ -1114,6 +1144,8 @@ private fun ChatBar(
             return
         }
         if (!session.send(t)) return
+        // Sent: felt, as the message rises into the chat.
+        haptics.confirm()
         text = ""
     }
 

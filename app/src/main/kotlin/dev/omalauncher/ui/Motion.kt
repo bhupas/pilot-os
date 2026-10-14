@@ -44,6 +44,17 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.interaction.FocusInteraction
+import androidx.compose.foundation.interaction.HoverInteraction
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.node.DelegatableNode
+import androidx.compose.ui.node.DrawModifierNode
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Pilot OS's motion: one set of durations, easings and springs for everything that moves, so opening, closing and
@@ -204,14 +215,108 @@ internal fun Modifier.pressScale(
     }
 }
 
-/** Comes in once, when first composed: fades in, growing from [from] and rising by [rise], as sheets and dialogs arrive. */
+/** How far a pressed row or pill gives, whatever its size: a wide row as much as a small pill, never more than [PRESSED_SCALE]. */
+private val PRESS_GIVE = 5.dp
+
+/** [pressScale] by a few dp rather than a fraction, for things of any size (a mini app's rows, cards and pills). */
+@Composable
+internal fun Modifier.pressGive(interaction: InteractionSource): Modifier {
+    val pressed by interaction.collectIsPressedAsState()
+    val p by animateFloatAsState(if (pressed) 1f else 0f, Motion.fastSpatial(), label = "press")
+    return graphicsLayer {
+        val scale = 1f - p * (PRESS_GIVE.toPx() / size.maxDimension.coerceAtLeast(1f)).coerceAtMost(1f - PRESSED_SCALE)
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
+/**
+ * What a press looks like on everything that can be tapped: Material 3's state layer, the foreground laid over it
+ * faintly, quick to come and slow to go, and held long enough that a quick tap still shows. It replaces Compose's flat
+ * grey flash. [radius] rounds it where the pressed thing isn't clipped to its shape (a mini app's pill).
+ */
+internal class StateLayer(
+    private val radius: Dp = 0.dp,
+) : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode = StateLayerNode(interactionSource, radius)
+
+    override fun equals(other: Any?) = other is StateLayer && other.radius == radius
+
+    override fun hashCode() = radius.hashCode()
+}
+
+private class StateLayerNode(
+    private val source: InteractionSource,
+    private val radius: Dp,
+) : Modifier.Node(),
+    DrawModifierNode {
+    private val alpha = Animatable(0f)
+
+    override fun onAttach() {
+        coroutineScope.launch {
+            var pressed = 0
+            var focused = 0
+            var hovered = 0
+            var shownAt = 0L
+            var change: Job? = null
+            source.interactions.collect { i ->
+                when (i) {
+                    is PressInteraction.Press -> pressed++
+                    is PressInteraction.Release, is PressInteraction.Cancel -> pressed = (pressed - 1).coerceAtLeast(0)
+                    is FocusInteraction.Focus -> focused++
+                    is FocusInteraction.Unfocus -> focused = (focused - 1).coerceAtLeast(0)
+                    is HoverInteraction.Enter -> hovered++
+                    is HoverInteraction.Exit -> hovered = (hovered - 1).coerceAtLeast(0)
+                }
+                val target =
+                    when {
+                        pressed > 0 -> PRESSED_LAYER
+                        focused > 0 -> FOCUSED_LAYER
+                        hovered > 0 -> HOVERED_LAYER
+                        else -> 0f
+                    }
+                if (target > 0f) shownAt = SystemClock.uptimeMillis()
+                change?.cancel()
+                change =
+                    launch {
+                        // A quick tap's press shows in full before it goes.
+                        if (target == 0f) delay(LAYER_IN_MS - (SystemClock.uptimeMillis() - shownAt))
+                        alpha.animateTo(target, tween(if (target > alpha.value) LAYER_IN_MS.toInt() else LAYER_OUT_MS))
+                    }
+            }
+        }
+    }
+
+    override fun ContentDrawScope.draw() {
+        drawContent()
+        val a = alpha.value
+        if (a <= 0f) return
+        val color = Palette.foreground.copy(alpha = a)
+        if (radius > 0.dp) drawRoundRect(color, cornerRadius = CornerRadius(radius.toPx())) else drawRect(color)
+    }
+}
+
+private const val PRESSED_LAYER = 0.12f
+private const val FOCUSED_LAYER = 0.10f
+private const val HOVERED_LAYER = 0.06f
+private const val LAYER_IN_MS = 90L
+private const val LAYER_OUT_MS = 260
+
+/** Every press in Pilot OS, as [StateLayer] draws it. */
+internal val DefaultStateLayer = StateLayer()
+
+/**
+ * Comes in once, when first composed: fades in, growing from [from] and rising by [rise], as sheets and dialogs arrive.
+ * [delay] staggers things that come together, one after another.
+ */
 @Composable
 internal fun Modifier.entrance(
     from: Float = 0.94f,
     rise: Dp = 0.dp,
+    delay: Int = 0,
 ): Modifier {
     val progress = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { progress.animateTo(1f, Motion.enter()) }
+    LaunchedEffect(Unit) { progress.animateTo(1f, tween(Motion.MEDIUM, delayMillis = delay, easing = Motion.EmphasizedDecelerate)) }
     return graphicsLayer {
         val p = progress.value
         alpha = p

@@ -1,5 +1,10 @@
 package dev.omalauncher.widgets.render
 
+import dev.omalauncher.ui.pressGive
+import dev.omalauncher.ui.StateLayer
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.CompositionLocalProvider
 
 import android.os.Build
@@ -548,6 +553,11 @@ private fun common(
                 }
             }
     }
+    // A tappable pill, chip or card gives a little under the finger, its background with it. On a tile the rest is the
+    // tile's to show (it gives as a whole); on a screen a bare row lights up, as Google's lists do.
+    val framed = p.has("background") || p.has("border")
+    val press = p.el.handlers["onTap"]?.takeIf { framed || LocalSansText.current }?.let { remember(p.el) { MutableInteractionSource() } }
+    if (press != null && framed) m = m.pressGive(press)
     if (p.has("background") || p.has("border")) {
         val bg = p.color("background") { Color.Transparent }
         val borderColor = p.color("borderColor") { Palette.border }
@@ -562,13 +572,16 @@ private fun common(
                 if (w > 0f) drawRoundRect(borderColor(), Offset(w / 2, w / 2), Size(size.width - w, size.height - w), r, style = Stroke(w))
             }
     }
-    m = m.then(handlers(p))
+    m = m.then(handlers(p, press))
     padding(p.observe("padding"))?.let { m = m.padding(it) }
     return m
 }
 
 @Composable
-private fun handlers(p: Props): Modifier {
+private fun handlers(
+    p: Props,
+    press: MutableInteractionSource?,
+): Modifier {
     val el = p.el
     if (el.handlers.isEmpty()) return Modifier
     val density = LocalDensity.current.density
@@ -578,7 +591,19 @@ private fun handlers(p: Props): Modifier {
         vararg v: Float,
     ) = a.run(p.env, v.map { Num((it / density).toDouble()) })
     el.handlers["onTap"]?.let { a ->
-        m = m.pointerInput(el, p.env) { detectTapGestures { o -> fire(a, o.x, o.y) } }
+        // The press shows as the launcher's do: a state layer over it, rounded as its background is.
+        if (press != null) m = m.indication(press, StateLayer((p.observe("radius")?.num() ?: 0.0).dp))
+        m =
+            m.pointerInput(el, p.env) {
+                detectTapGestures(
+                    onPress = { o ->
+                        val down = PressInteraction.Press(o)
+                        press?.emit(down)
+                        val up = if (tryAwaitRelease()) PressInteraction.Release(down) else PressInteraction.Cancel(down)
+                        press?.emit(up)
+                    },
+                ) { o -> fire(a, o.x, o.y) }
+            }
     }
     el.handlers["onDrag"]?.let { a ->
         m = m.pointerInput(el, p.env) { detectDragGestures { change, drag -> change.consume(); fire(a, drag.x, drag.y, change.position.x, change.position.y) } }

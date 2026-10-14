@@ -144,6 +144,9 @@ internal sealed interface AppHit {
      */
     val alias: String? get() = null
 
+    /** What it says it does (a mini app's description, a Linux app's comment, an Android app's category): search finds it by these words too, last. */
+    val description: String? get() = null
+
     /** In a paused work profile: shown dimmed, and opening it turns work apps back on. */
     fun paused(runtime: Runtime) = false
 
@@ -152,6 +155,7 @@ internal sealed interface AppHit {
     ) : AppHit {
         override val key get() = "l:" + app.id
         override val label get() = app.name
+        override val description get() = app.description
     }
 
     data class Android(
@@ -161,6 +165,7 @@ internal sealed interface AppHit {
         override val label get() = app.label
         override val spoken get() = app.spoken
         override val alias get() = if (app.profile != null) "${app.label} ${if (app.clone) "clone" else "work"}" else null
+        override val description get() = app.description
 
         override fun paused(runtime: Runtime) = runtime.androidApps.paused(app.profile)
     }
@@ -170,6 +175,7 @@ internal sealed interface AppHit {
         val id: String,
         override val label: String,
         val glyph: ImageVector,
+        override val description: String? = null,
     ) : AppHit {
         override val key get() = "b:$id"
     }
@@ -180,6 +186,7 @@ internal sealed interface AppHit {
     ) : AppHit {
         override val key get() = "w:" + spec.file.name
         override val label get() = sentenceCase(spec.name)
+        override val description get() = spec.description
     }
 }
 
@@ -325,7 +332,7 @@ internal fun ownApps(runtime: Runtime): List<AppHit> = (chatApp(runtime) + Built
  * out. The app list keeps them under their own label, and any of them can sit in the row atop it.
  */
 internal fun widgetApps(runtime: Runtime): List<AppHit> =
-    toolApps(runtime) + runtime.widgets.screens.map { AppHit.Builtin(SCREEN + it.file.name, sentenceCase(it.name), toolGlyph(it, Icons.Apps)) }.filter { it.key !in runtime.hiddenApps.all }
+    toolApps(runtime) + runtime.widgets.screens.map { AppHit.Builtin(SCREEN + it.file.name, sentenceCase(it.name), toolGlyph(it, Icons.Apps), it.description) }.filter { it.key !in runtime.hiddenApps.all }
 
 /** The file a tool's or a widget screen's entry opens. */
 internal val AppHit.Builtin.file get() = id.substringAfter(':')
@@ -339,7 +346,7 @@ internal val dev.omalauncher.linux.LinuxApp.isWebApp get() = exec.startsWith("$W
 /** A widget's screen { } listed as an app, by its file. */
 internal const val SCREEN = "screen:"
 
-internal fun toolApps(runtime: Runtime) = runtime.widgets.tools.map { AppHit.Builtin(TOOL + it.file.name, sentenceCase(it.name), toolGlyph(it)) }.filter { it.key !in runtime.hiddenApps.all }
+internal fun toolApps(runtime: Runtime) = runtime.widgets.tools.map { AppHit.Builtin(TOOL + it.file.name, sentenceCase(it.name), toolGlyph(it), it.description) }.filter { it.key !in runtime.hiddenApps.all }
 
 /** A mini app's icon, named in its meta { icon: ... } or else by its name; [fallback] when neither is one we have. */
 internal fun toolGlyph(
@@ -407,6 +414,7 @@ internal fun searchApps(
             boost = { (runtime.usage.score(it.key, now) * 10).toInt() },
             alias = { it.alias },
             keywords = { it.keywords() },
+            description = { it.description },
         )
     return BarSearch(ranked.map { it.first }, ranked.firstOrNull()?.let { isStrongMatch(it.second, name) } == true)
 }

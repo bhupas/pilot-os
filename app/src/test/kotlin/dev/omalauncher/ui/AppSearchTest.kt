@@ -87,6 +87,19 @@ class AppSearchTest {
         assertEquals(listOf("Webull"), ranked("w"))
     }
 
+    @Test fun descriptionsFindBelowNamesAndKeywords() {
+        val items = listOf("Maps" to "Maps & navigation", "Navigator" to null, "Weather" to "Forecast for your city", "Notes" to "To-do and journal")
+        val ranked = { q: String -> rankMatches(items, q, { it.first }, keywords = { if (it.first == "Notes") listOf("mini app") else emptyList() }, description = { it.second }).map { it.first.first } }
+        // The name first, then what only its description says.
+        assertEquals(listOf("Navigator", "Maps"), ranked("navi"))
+        assertEquals(listOf("Weather"), ranked("forecast city"))
+        // Every word must be there, and common or short words alone find nothing.
+        assertTrue(ranked("forecast tomorrow").isEmpty())
+        assertTrue(ranked("for").isEmpty())
+        // A description never opens the app on Enter.
+        assertFalse(isStrongMatch(rankMatches(items, "journal", { it.first }, description = { it.second }).first().second, "journal"))
+    }
+
     @Test fun noMatchIsEmpty() {
         assertTrue(rankMatches(apps, "zzz", { it }).isEmpty())
         assertTrue(rankMatches(apps, "  ", { it }).isEmpty())

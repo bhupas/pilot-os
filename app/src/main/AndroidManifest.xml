@@ -95,6 +95,16 @@
             </intent-filter>
         </activity>
 
+        <!-- The phone's assistant (Settings › Apps › Default apps › Digital assistant app): its gesture opens the chat. -->
+        <activity-alias
+            android:name=".Assistant"
+            android:exported="true"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
         <!-- "Ask agent" in Android's share sheet: text, links, photos and files go to the agents' chat (MainActivity.handleShare). -->
         <activity-alias
             android:name=".ShareToAgent"

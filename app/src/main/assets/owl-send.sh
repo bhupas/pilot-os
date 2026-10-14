@@ -33,8 +33,8 @@ case $cmd in
   refresh) [ $# -eq 2 ] || usage ;;
   *) usage ;;
 esac
-if [ ! -f "$dir/$name" ]; then
-  echo "$name: no such widget in $dir" >&2
+if [ ! -f "$dir/$name" ] && [ ! -f "$dir/mini-apps/$name" ]; then
+  echo "$name: no such widget or mini app in $dir" >&2
   exit 1
 fi
 

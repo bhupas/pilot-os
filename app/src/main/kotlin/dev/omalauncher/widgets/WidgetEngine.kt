@@ -44,6 +44,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import dev.omalauncher.widgets.lang.text
 
 /** A widget file, compiled. [program] is null when it doesn't compile; [error] says why. */
 class WidgetSpec(
@@ -61,6 +62,9 @@ class WidgetSpec(
     val stamp: Long = 0,
 ) {
     fun onPage(page: Int) = WidgetSpec(file, name, page, order, program, error, size, minSize, stamp)
+
+    /** What its meta says it does; search finds it by these words too. */
+    val description get() = program?.meta?.get("description")?.text()
 }
 
 /**
@@ -982,8 +986,9 @@ class WidgetEngine(
     fun guestManaged(): List<Managed> =
         // Codex reads its standing instructions from ~/.codex, not the home folder.
         listOf("AGENTS.md", "CLAUDE.md", ".codex/AGENTS.md").map { Managed.text(File(proot.home, it), Policy.Seeded) { AGENT_POINTER } } +
-            // Claude Code skills: loaded by themselves whenever a widget, a tool, a Linux app or something on the phone is asked for.
-            listOf("pilot-os-widgets", "pilot-os-apps", "pilot-os-android").map { skill ->
+            // Claude Code skills: loaded by themselves whenever a widget, a tool, a Linux app or something on the phone is asked
+            // for; pilot-os for anything asked from the chat, pointing to the rest.
+            listOf("pilot-os", "pilot-os-widgets", "pilot-os-apps", "pilot-os-android").map { skill ->
                 Managed(File(proot.home, ".claude/skills/$skill/SKILL.md"), Policy.Seeded) { context.assets.open("skills/$skill.md").use { it.readBytes() } }
             } +
             listOf("owl-check", "owl-send").map { bin ->
@@ -1015,7 +1020,8 @@ class WidgetEngine(
                 "examples/ holds more widgets to learn from or move up to use. To make widgets (tiles that can also open full screen) follow " +
                 "~/.claude/skills/pilot-os-widgets/SKILL.md, and for apps (web apps the launcher shows as Android apps) ~/.claude/skills/pilot-os-apps/SKILL.md. To do " +
                 "things on the phone itself (open apps, read and use the screen), use the `android` command as " +
-                "~/.claude/skills/pilot-os-android/SKILL.md says. Scripts, cron jobs and hooks can set a running " +
+                "~/.claude/skills/pilot-os-android/SKILL.md says; `android schedule` sets work for you to do later, once or every day. " +
+                "~/.claude/skills/pilot-os/SKILL.md is the overview of all of it. Scripts, cron jobs and hooks can set a running " +
                 "widget's state or refresh it with `owl-send <file> set <state> <value>` and `owl-send <file> refresh`.\n\n" +
                 "The launcher's look (theme, background, tile spacing and borders, corners, the system bars' colors, the " +
                 "terminals' font) is ~/${StyleStore.GUEST_DIR}/${StyleStore.FILE}; ${StyleStore.DEFAULTS} next to it lists every " +
