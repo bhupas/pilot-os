@@ -1,5 +1,9 @@
 package dev.omalauncher.ui
 
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.draw.drawWithContent
@@ -669,6 +673,10 @@ internal fun AppPanel(
     val commandMode = makeShortcut(query) == null && makeCommands(query).isNotEmpty()
     // A mini app picked by "/": Enter opens it, so there's no row saying it would do something else.
     val miniAppCommand = query.trimStart().startsWith("/") && search.hits.isNotEmpty()
+    // Anything to show while typing; else the card says so, calmly, rather than going blank.
+    val found =
+        query.trimStart().startsWith("/") || search.hits.isNotEmpty() || answer != null || contacts.isNotEmpty() || searchSettings(query).isNotEmpty() ||
+            enter is EnterAction.Make || enter is EnterAction.Open || (!contactsAllowed && !contactsDeclined && query.any(Char::isLetter))
 
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         // Full width: a wide screen fits more icons in each row rather than leaving the sides empty.
@@ -680,14 +688,10 @@ internal fun AppPanel(
                 // top corners to meet it). It shrinks to the results as typing starts, and grows back to the list.
                 Box(
                     Modifier
-                        .weight(1f, fill = query.isBlank())
-                        // Nothing found: no card at all, rather than a sliver of one with its corners showing.
-                        .layout { measurable, constraints ->
-                            val card = measurable.measure(constraints)
-                            if (query.isNotBlank() && card.height < EmptyCard.roundToPx()) layout(card.width, 0) {} else layout(card.width, card.height) { card.place(0, 0) }
-                        }.fillMaxWidth()
+                        // As tall as it can be, typing or not, so it never jumps as results come and go.
+                        .weight(1f)
+                        .fillMaxWidth()
                         .padding(top = 8.dp)
-                        .animateContentSize(Motion.spatial())
                         .clip(PanelShape)
                         // Its outline open at the bottom, where the bar's card goes on with it: no line between them.
                         .drawWithContent {
@@ -696,6 +700,20 @@ internal fun AppPanel(
                         },
                 ) {
                     Glass()
+                    // The sheets' handle, as they have it: the list is one of them, and a drag on it brings the list down.
+                    Box(
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .zIndex(1f)
+                            .fillMaxWidth()
+                            .height(24.dp)
+                            .draggable(
+                                orientation = Orientation.Vertical,
+                                state = rememberDraggableState { dy -> state.dragBy(-dy / screenHeight) },
+                                onDragStopped = { velocity -> state.settle(velocity) },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) { Box(Modifier.size(width = 36.dp, height = 4.dp).clip(CircleShape).background(Palette.muted)) }
                     // The list and what's found fade into each other as typing starts or the bar is cleared.
                     Crossfade(query.isBlank(), animationSpec = tween(Motion.SHORT), label = "panel") { browsing ->
                     if (browsing) {
@@ -716,8 +734,11 @@ internal fun AppPanel(
                                 AppList(runtime, linuxState, state, handlers, pullToClose, icons = !LauncherStyle.textAppList, work = shown == DrawerTab.Work, Modifier.fillMaxSize())
                             }
                         }
+                    } else if (!found) {
+                        NothingFound(query, runtime.agents.default?.name)
                     } else {
-                        Column(Modifier.padding(horizontal = 4.dp)) {
+                        // What's found sits at the bottom, by the bar, the best right over it.
+                        Column(Modifier.fillMaxSize().padding(horizontal = 4.dp), verticalArrangement = Arrangement.Bottom) {
                             BoxWithConstraints(Modifier.weight(1f, fill = false)) {
                                 val columns = gridColumns(maxWidth)
                                 val slash = query.trimStart().startsWith("/")
@@ -1331,8 +1352,28 @@ private fun ListTitle(
 /** The icon pack's plate and the ink that reads on it, for the launcher's own glyph icons (AndroidAppCatalog.packPlate). */
 internal val LocalIconPlate = androidx.compose.runtime.staticCompositionLocalOf<Pair<ImageBitmap, Color>?> { null }
 
-/** Shorter than this, the results card has nothing in it worth a card. */
-private val EmptyCard = 40.dp
+/** Typing found nothing: said in the middle of the card, with where to look instead (the shortcuts below it). */
+@Composable
+private fun NothingFound(
+    query: String,
+    agent: String?,
+) = Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.entrance(from = 0.96f)) {
+        Image(Icons.Search, null, Modifier.size(28.dp), colorFilter = ColorFilter.tint(Palette.muted))
+        BasicText(
+            "Nothing called “${query.trim()}”",
+            Modifier.padding(top = 12.dp),
+            style = Mono.copy(fontSize = TextSize.Item, textAlign = TextAlign.Center),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        BasicText(
+            if (agent != null) "Search the web or ask $agent, below" else "Search the web, below",
+            Modifier.padding(top = 4.dp),
+            style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small, textAlign = TextAlign.Center),
+        )
+    }
+}
 
 /** The list's card: rounded on top, square where it meets the bar's card. */
 private val PanelShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)

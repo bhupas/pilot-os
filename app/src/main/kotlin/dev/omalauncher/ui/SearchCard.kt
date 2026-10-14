@@ -1,5 +1,15 @@
 package dev.omalauncher.ui
 
+import androidx.compose.ui.graphics.graphicsLayer
+import dev.omalauncher.widgets.lang.Num
+import androidx.compose.animation.scaleIn
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.rememberInfiniteTransition
 import kotlin.math.abs
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.pointer.pointerInput
@@ -149,6 +159,7 @@ internal fun SearchCard(
                 when (pages.getOrElse(page) { GlancePage.Toggles }) {
                     GlancePage.Date -> DatePage(runtime, upcoming = flipped)
                     GlancePage.Agent -> AgentPage(runtime, chat)
+                    GlancePage.Weather -> WeatherPage(runtime)
                     GlancePage.Battery -> BatteryPage(battery)
                     GlancePage.Music -> MusicPage(media, music)
                     GlancePage.Toggles -> QuickToggles(framed = false) {}
@@ -177,6 +188,7 @@ enum class GlancePage(
 ) {
     Date("date", "date, next event and alarm", Icons.Calendar),
     Agent("agent", "what the agent is doing", Icons.Agent),
+    Weather("weather", "weather", Icons.Globe),
     Battery("battery", "battery", Icons.Bolt),
     Music("music", "what's playing", Icons.Play),
     Toggles("toggles", "quick toggles", Icons.Wifi),
@@ -411,25 +423,132 @@ private fun AgentPage(
     }
 }
 
+/** The weather where the phone is, from wttr.in (as the weather widget has it): what [WeatherPage] shows. */
+private data class Weather(
+    val temp: Int,
+    val sky: String,
+    val high: Int,
+    val low: Int,
+    val place: String,
+)
+
+/** Fetched again at most this often, in ms. */
+private const val WEATHER_EVERY = 30 * 60_000L
+
+/** The last weather fetched and when, shared by every glance card while the launcher runs. */
+private var lastWeather: Pair<Long, Weather>? = null
+
+/** The weather where the phone is (located by its IP, as the widget does), or null offline. */
+private fun fetchWeather(): Weather? =
+    runCatching {
+        val conn = java.net.URL("https://wttr.in/?format=j1").openConnection() as java.net.HttpURLConnection
+        conn.connectTimeout = 8000
+        conn.readTimeout = 8000
+        conn.setRequestProperty("User-Agent", "curl")
+        val json = org.json.JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+        val now = json.getJSONArray("current_condition").getJSONObject(0)
+        val today = json.getJSONArray("weather").getJSONObject(0)
+        val area = json.getJSONArray("nearest_area").getJSONObject(0)
+        Weather(
+            temp = now.getString("temp_C").toInt(),
+            sky = now.getJSONArray("weatherDesc").getJSONObject(0).getString("value").trim(),
+            high = today.getString("maxtempC").toInt(),
+            low = today.getString("mintempC").toInt(),
+            place = area.getJSONArray("areaName").getJSONObject(0).getString("value"),
+        )
+    }.getOrNull()
+
+/** The weather now: the temperature in the circle, the sky, and where and today's range; a tap opens the weather mini app. */
+@Composable
+private fun WeatherPage(runtime: Runtime) {
+    val weather by produceState(lastWeather?.second) {
+        while (true) {
+            val last = lastWeather
+            if (last == null || System.currentTimeMillis() - last.first > WEATHER_EVERY) {
+                withContext(Dispatchers.IO) { fetchWeather() }?.let {
+                    lastWeather = System.currentTimeMillis() to it
+                    value = it
+                }
+            }
+            delay(WEATHER_EVERY)
+        }
+    }
+    val w = weather
+    Glance(
+        Icons.Globe,
+        w?.sky ?: "Weather",
+        w?.let { "${it.place} · ↑${it.high}° ↓${it.low}°" } ?: "Finding the weather where you are…",
+        onClick = {
+            val screen = runtime.widgets.specs.firstOrNull { it.file.name == "10-today.owl" }
+            if (screen != null) runtime.widgets.openScreen = screen.file.name
+        },
+        lead = w?.let { { BasicText("${it.temp}°", style = Mono.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold)) } },
+    )
+}
+
+/**
+ * The battery as Searcho has it: the level in the circle and as a bar under its line, charging or not, and how the
+ * phone is online (Wi-Fi, mobile data, or not at all). A tap opens the battery's settings.
+ */
 @Composable
 private fun BatteryPage(battery: Pair<Int, Boolean>) {
     val context = LocalContext.current
     val (level, charging) = battery
+    val online by rememberConnection()
     Glance(
         Icons.Bolt,
-        if (charging) "Charging" else "Battery",
-        if (charging) "Plugged in" else "On battery",
+        if (charging) "Charging" else "On battery",
+        online,
         onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_POWER_USAGE_SUMMARY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } },
-    ) {
-        Column(horizontalAlignment = Alignment.End) {
-            BasicText("$level%", style = Mono.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold, color = if (level <= LOW_BATTERY && !charging) Palette.red else Palette.foreground))
-            Box(Modifier.padding(top = 4.dp).size(width = 64.dp, height = 5.dp).clip(CircleShape).background(Palette.border)) {
-                Box(Modifier.size(width = (64 * level / 100).dp, height = 5.dp).clip(CircleShape).background(if (charging) Palette.green else Palette.foreground))
+        lead = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                // Charging, the bolt breathes.
+                val pulse = if (charging) rememberInfiniteTransition(label = "charging").animateFloat(0.5f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "bolt").value else 1f
+                Image(Icons.Bolt, null, Modifier.size(14.dp).graphicsLayer { alpha = pulse }, colorFilter = ColorFilter.tint(if (charging) Palette.green else Palette.foreground))
+                BasicText("$level%", style = Mono.copy(fontSize = 10.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold, color = if (level <= LOW_BATTERY && !charging) Palette.red else Palette.foreground))
             }
-        }
-    }
+        },
+        progress = level / 100f,
+    )
 }
 
+/** How the phone is online, said shortly, kept up to date. */
+@Composable
+private fun rememberConnection(): androidx.compose.runtime.State<String> {
+    val context = LocalContext.current
+    val state = remember { mutableStateOf("Offline") }
+    DisposableEffect(context) {
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+        fun update(caps: android.net.NetworkCapabilities?) {
+            state.value =
+                when {
+                    caps == null -> "Offline"
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi connected"
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "Mobile data"
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+                    else -> "Online"
+                }
+        }
+        update(cm?.getNetworkCapabilities(cm.activeNetwork))
+        val callback =
+            object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onCapabilitiesChanged(
+                    network: android.net.Network,
+                    caps: android.net.NetworkCapabilities,
+                ) = update(caps)
+
+                override fun onLost(network: android.net.Network) = update(cm?.getNetworkCapabilities(cm.activeNetwork))
+            }
+        runCatching { cm?.registerDefaultNetworkCallback(callback) }
+        onDispose { runCatching { cm?.unregisterNetworkCallback(callback) } }
+    }
+    return state
+}
+
+/**
+ * What's playing: its cover in the circle, the track's progress under its artist, and back, play or pause and next.
+ * A tap opens the app that plays it.
+ */
 @Composable
 private fun MusicPage(
     media: Media,
@@ -439,8 +558,23 @@ private fun MusicPage(
     val title = fields?.get("title")?.takeIf { it != Null }?.text()
     val artist = fields?.get("artist")?.takeIf { it != Null }?.text()
     val playing = fields?.get("playing")?.truthy == true
-    Glance(Icons.Play, title ?: "Nothing playing", artist ?: "Music from any app shows here", onClick = { media.control("open") }) {
-        IconButton(if (playing) Icons.Pause else Icons.Play, if (playing) "pause" else "play") { media.control("toggle") }
+    val art = fields?.get("art")?.takeIf { it != Null }?.text()
+    val cover = remember(art) { art?.let(media::art)?.asImageBitmap() }
+    val position = (fields?.get("position") as? Num)?.v
+    val duration = (fields?.get("duration") as? Num)?.v
+    Glance(
+        Icons.Play,
+        title ?: "Nothing playing",
+        artist ?: "Music from any app shows here",
+        onClick = { media.control("open") },
+        lead = cover?.let { { Image(it, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop) } },
+        progress = if (position != null && duration != null && duration > 0) (position / duration).toFloat() else null,
+    ) {
+        if (title != null) IconButton(Icons.Back, "previous") { media.control("previous") }
+        // Play and pause swap with a turn, so the change is seen.
+        AnimatedContent(playing, transitionSpec = { (fadeIn(Motion.fade()) + scaleIn(Motion.fastSpatial(), initialScale = 0.6f)) togetherWith fadeOut(Motion.fade()) }, label = "play") { on ->
+            IconButton(if (on) Icons.Pause else Icons.Play, if (on) "pause" else "play") { media.control("toggle") }
+        }
         IconButton(Icons.Next, "next") { media.control("next") }
     }
 }

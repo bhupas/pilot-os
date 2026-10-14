@@ -1,5 +1,7 @@
 package dev.omalauncher.ui
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.border
 import androidx.compose.ui.semantics.selected
@@ -343,31 +345,41 @@ internal fun QuickToggles(
         onDone()
     }
     val haptics = rememberHaptics()
+    // Whether each is on, as far as an app may know, read again each time the launcher comes back.
+    var checks by remember { mutableIntStateOf(0) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { checks++ }
+    val wifi = remember(checks) { context.getSystemService(android.net.ConnectivityManager::class.java)?.let { cm -> cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) } == true }
+    val bluetooth = remember(checks) { runCatching { context.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter?.isEnabled }.getOrNull() }
+    val quiet = remember(checks) { context.getSystemService(android.app.NotificationManager::class.java)?.currentInterruptionFilter.let { it != null && it != android.app.NotificationManager.INTERRUPTION_FILTER_ALL } }
     val toggles =
         listOfNotNull(
             torchId?.let { id -> Toggle("Torch", Icons.Torch, torch) { runCatching { cameras.setTorchMode(id, !torch) } } },
-            Toggle("Wi-Fi", Icons.Wifi, null, panel(Settings.Panel.ACTION_WIFI)),
+            Toggle("Wi-Fi", Icons.Wifi, wifi, panel(Settings.Panel.ACTION_WIFI)),
             Toggle("Internet", Icons.Globe, null, panel(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)),
-            Toggle("Bluetooth", Icons.Bluetooth, null, panel(Settings.ACTION_BLUETOOTH_SETTINGS)),
+            Toggle("Bluetooth", Icons.Bluetooth, bluetooth, panel(Settings.ACTION_BLUETOOTH_SETTINGS)),
             Toggle("Volume", Icons.Volume, null, panel(Settings.Panel.ACTION_VOLUME)),
-            Toggle("Do not disturb", Icons.DoNotDisturb, null, panel(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)),
+            Toggle("Do not disturb", Icons.DoNotDisturb, quiet, panel(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)),
         )
     // A card as the other results are; on the glance card, just the row.
     Row(Modifier.fillMaxWidth().then(if (framed) Modifier.padding(vertical = 6.dp).clip(LauncherStyle.shape(28.dp)).background(Palette.surface).padding(vertical = 12.dp) else Modifier)) {
         for (t in toggles) {
+            val press = remember { MutableInteractionSource() }
             Column(
-                Modifier.weight(1f).clip(LauncherStyle.shape(16.dp)).clickable {
+                Modifier.weight(1f).pressScale(press).clip(LauncherStyle.shape(16.dp)).clickable(press, null) {
                     // The torch flips here; the others open their panel.
-                    t.on?.let { haptics.toggle(!it) }
+                    if (t.on != null) haptics.toggle(!t.on) else haptics.tick()
                     t.tap()
                 }.padding(vertical = 2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                // On is the accent, as a switch's track; off, a tonal circle.
+                // On is filled with the accent, as a switch's track; off, a thin ring, so on stands out at a glance.
+                val on = t.on == true
+                val fill by animateColorAsState(if (on) Palette.accent else Palette.accent.copy(alpha = 0f), Motion.fade(), label = "toggle")
+                val ink by animateColorAsState(if (on) Palette.onAccent else Palette.foreground, Motion.fade(), label = "toggle ink")
                 Box(
-                    Modifier.size(48.dp).clip(CircleShape).background(if (t.on == true) Palette.accent else Palette.tonal),
+                    Modifier.size(46.dp).clip(CircleShape).background(fill).border(1.5.dp, if (on) Color.Transparent else Palette.border, CircleShape),
                     contentAlignment = Alignment.Center,
-                ) { Image(t.icon, t.label, Modifier.size(22.dp), colorFilter = ColorFilter.tint(if (t.on == true) Palette.onAccent else Palette.foreground)) }
+                ) { Image(t.icon, t.label, Modifier.size(22.dp), colorFilter = ColorFilter.tint(ink)) }
                 // On the glance card there's room for the circles only.
                 if (framed) {
                     BasicText(
