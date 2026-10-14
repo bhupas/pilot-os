@@ -622,6 +622,7 @@ class AgentSession(
 
     /** Stops the turn in flight, a question it's waiting on included; the conversation stays. */
     fun stop() {
+        Voice.stop()
         if ((!thinking && ask == null) || process == null) return
         // Pilot OS's own agent is told to cancel, and stays up; if the turn hasn't ended in a moment, its process does.
         if (isAcp) {
@@ -705,6 +706,7 @@ class AgentSession(
     /** Answers the agent's question with the picked option labels per question. */
     fun answer(selections: List<List<String>>) {
         val a = ask ?: return
+        Voice.stop()
         startTurn()
         ask = null
         AndroidBridge.screen?.dismissAsk()
@@ -1397,6 +1399,11 @@ class AgentSession(
             thinking = false
             val a = parseAsk(requestId, input)
             ask = a
+            // Spoken to, it asks aloud too, wherever the user is: over the app it's using, or in the chat.
+            readAloud?.let { language ->
+                val q = a.questions.first()
+                Voice.say(runtime.context, (listOf(q.text.ifBlank { q.header }) + q.options).joinToString(". "), language.ifBlank { null }, "ask")
+            }
             if (!watched) away(a)
         } else {
             // Everything else runs without asking (sandboxed; phone actions confirm on the phone).

@@ -37,7 +37,8 @@ internal fun acpStep(
     val label =
         when {
             command.isNotBlank() -> (if (running) "running " else "ran ") + command
-            kind == "execute" || title.isBlank() -> return null
+            // Nor a file before its path is known: "read" alone, not "reading read".
+            kind == "execute" || title.isBlank() || title == kind -> return null
             verbs != null -> (if (running) verbs.first else verbs.second) + " " + title.trimEnd('/').substringAfterLast('/')
             // A replay leaves the kind out: a path is shown by its file's name.
             '/' in title && ' ' !in title -> title.trimEnd('/').substringAfterLast('/')

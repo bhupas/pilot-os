@@ -197,11 +197,14 @@ class AgentService :
         }
     }
 
-    /** Waits until the screen has been still a moment (at most 4 s), as after a tap or an app opening. */
+    /**
+     * Waits until the screen has been still a moment, as after a tap or an app opening: at most 2 s, as a video, a
+     * spinner or a ticking clock never stops changing, and each step waiting out more made the agent slow.
+     */
     private fun settle() {
         val start = SystemClock.uptimeMillis()
         SystemClock.sleep(250)
-        while (SystemClock.uptimeMillis() - changedAt < 350 && SystemClock.uptimeMillis() - start < 4000) SystemClock.sleep(50)
+        while (SystemClock.uptimeMillis() - changedAt < 350 && SystemClock.uptimeMillis() - start < 2000) SystemClock.sleep(50)
     }
 
     private fun screen(): String {

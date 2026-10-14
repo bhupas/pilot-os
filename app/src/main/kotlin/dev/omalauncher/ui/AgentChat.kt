@@ -160,6 +160,8 @@ fun AgentChatScreen(
     onAgents: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    // Closed, it stops reading aloud: the user has moved on. (Over another app it stays open, and goes on reading.)
+    DisposableEffect(session) { onDispose { Voice.stop() } }
     // How far it has come out of the bar, 0 to 1, on the app list's springs.
     val shown = remember { Animatable(0f) }
     LaunchedEffect(Unit) { shown.animateTo(1f, BarRise.open()) }
@@ -1445,16 +1447,23 @@ private fun ChatBar(
                     session.stop()
                 }
             }
-            // The mic turns into send as soon as there's something to send, the one growing out of the other.
+            // The mic turns into send as soon as there's something to send, the one growing out of the other; while a
+            // reply is read aloud, into the button that stops it.
             val typing = (text.isNotBlank() || session.attachments.isNotEmpty()) && !listening
+            val reading = Voice.speaking != null && !listening
             AnimatedContent(
-                typing,
+                if (typing) MicMode.Send else if (reading) MicMode.Reading else MicMode.Mic,
                 transitionSpec = { (fadeIn(Motion.fade()) + scaleIn(Motion.fastSpatial(), initialScale = 0.6f)) togetherWith (fadeOut(Motion.fade()) + scaleOut(Motion.exit(), targetScale = 0.6f)) },
                 label = "send",
-            ) { sending ->
-                if (sending) {
+            ) { mode ->
+                if (mode == MicMode.Send) {
                     // Codex takes the next message once this one is done: no send that wouldn't, until then.
                     if (session.isClaude || !session.thinking) RoundButton(Icons.Send, "send", Palette.accent, Palette.background) { if (enabled) send() }
+                } else if (mode == MicMode.Reading) {
+                    RoundButton(Icons.Stop, "stop reading", Palette.tonal, Palette.foreground) {
+                        haptics.reject()
+                        Voice.stop()
+                    }
                 } else {
                     MicButton(
                         listening = listening,
@@ -1469,6 +1478,9 @@ private fun ChatBar(
         }
     }
 }
+
+/** What the chat bar's last button is: the mic, send, or stop reading aloud. */
+private enum class MicMode { Mic, Send, Reading }
 
 /**
  * What the agent made or changed in its turn, as a card under its reply: each thing's name, whether it's new, and what

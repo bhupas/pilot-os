@@ -28,6 +28,7 @@ class AcpEventsTest {
         // The last update leaves the command out: it's remembered.
         assertEquals(CodexEvent.Step("t1", "ran android timer 3m", running = false), acpStep(JSONObject("""{"toolCallId":"t1","status":"completed"}"""), tools))
         assertEquals(CodexEvent.Step("t2", "read SKILL.md", running = false, failed = true), acpStep(JSONObject("""{"toolCallId":"t2","title":"root/.claude/skills/pilot-os/SKILL.md","kind":"read","status":"failed"}"""), tools))
+        assertNull(acpStep(JSONObject("""{"toolCallId":"t3","title":"read","kind":"read","status":"pending"}"""), tools))
         assertEquals("timer started", acpStep(JSONObject("""{"toolCallId":"t1","status":"completed","rawOutput":{"output":"timer started"}}"""), tools)?.output)
     }
 

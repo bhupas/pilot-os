@@ -500,6 +500,9 @@ class AndroidBridge(
                 """
                 #!/bin/sh
                 # Pilot OS: use the phone from Linux; run `android help` (see AndroidBridge.kt)
+                # -q: a step in a chain, only its first line on success, the screen left for the last step.
+                quiet=
+                [ "${'$'}1" = -q ] && { quiet=1; shift; }
                 [ ${'$'}# -eq 0 ] && set -- help
                 dir=${Proot.GUEST_RUNTIME_DIR}/android
                 id=${'$'}${'$'}.${'$'}(date +%s%N)
@@ -512,7 +515,7 @@ class AndroidBridge(
                   sleep 0.05
                 done
                 code=${'$'}(head -n 1 "${'$'}dir/${'$'}id.res")
-                tail -n +2 "${'$'}dir/${'$'}id.res"
+                if [ -n "${'$'}quiet" ] && [ "${'$'}code" = 0 ]; then sed -n 2p "${'$'}dir/${'$'}id.res"; else tail -n +2 "${'$'}dir/${'$'}id.res"; fi
                 rm -f "${'$'}dir/${'$'}id.res"
                 exit "${'$'}code"
                 """.trimIndent() + "\n"
@@ -596,7 +599,8 @@ class AndroidBridge(
               schedule <HH:MM|"yyyy-MM-dd HH:MM"|20m|1h30m> <task>  once
               schedule daily <HH:MM> <task>  every day
               unschedule <n>          remove task n of the list
-            Actions print the screen after them. Taps on sending, paying, deleting and the like wait for the user's OK.
+            Actions print the screen after them; android -q <action> prints one line (all of it if it fails), for
+            steps chained with &&. Taps on sending, paying, deleting and the like wait for the user's OK.
             """.trimIndent()
     }
 }

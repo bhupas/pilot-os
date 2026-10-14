@@ -163,7 +163,10 @@ class AgentOverlay(
                 addView(body(text).apply { maxLines = 8 })
                 addView(
                     actions(
-                        "Close" to { dismissReply() },
+                        "Close" to {
+                            dev.omalauncher.ui.Voice.stop()
+                            dismissReply()
+                        },
                         primary = "Open chat" to {
                             dismissReply()
                             onOpen()

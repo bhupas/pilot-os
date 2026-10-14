@@ -83,9 +83,16 @@ android unschedule 1                     # removes task 1 of that list
      `android scroll 5 down` scrolls element 5.
    - `android wait "Results"` waits until that text shows (10 s, or `android wait "Results" 30`).
 4. **Read the output.** Every action prints the screen again once it has settled. Numbers change
-   with every listing: use the latest, and one numbered action per command. To chain steps without
-   reading in between, tap by text.
-5. **Repeat** until it's done, then say in a line what you did.
+   with every listing: use the latest, and one numbered action per command.
+5. **Chain what you know.** Each command is a wait for the user, so steps you can name by text go in
+   one command, with `-q` on all but the last: those print a line, the last prints the screen.
+   A step that fails prints why and the screen, and stops the chain.
+
+   ```sh
+   android -q open youtube && android -q tap "Search" && android -q type "lofi beats" && android key enter
+   ```
+
+6. **Repeat** until it's done, then say in a line what you did.
 
 When the user answers you in the chat, the launcher is in front, not the app you were in: run
 `android open <app>` again before you act.
