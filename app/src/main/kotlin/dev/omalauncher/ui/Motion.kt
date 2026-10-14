@@ -1,5 +1,6 @@
 package dev.omalauncher.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
 import android.os.Build
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
@@ -81,7 +82,10 @@ internal fun PageTransition(
     /** The page's name in Back's order ([BackSwipe.target]), so it follows a predictive back swipe. */
     back: String? = null,
     content: @Composable () -> Unit,
-) = AnimatedVisibility(visible, enter = PageEnter, exit = PageExit, label = "page") { Box(Modifier.backSwipe(back, this)) { content() } }
+) = AnimatedVisibility(visible, enter = PageEnter, exit = PageExit, label = "page") {
+    // A page covers the bar: its sheets rise from the bottom rather than standing on it.
+    Box(Modifier.backSwipe(back, this)) { CompositionLocalProvider(LocalSheetDock provides null) { content() } }
+}
 
 /** [PageTransition] for a page shown while [value] isn't null: the last value stays on screen while the page leaves. */
 @Composable
@@ -96,8 +100,10 @@ internal fun <T : Any> PageTransitionFor(
     if (value != null) last[0] = value
     AnimatedVisibility(value != null, enter = enter, exit = exit, label = "page") {
         Box(Modifier.backSwipe(back, this)) {
-            @Suppress("UNCHECKED_CAST")
-            (last[0] as T?)?.let { content(it) }
+            CompositionLocalProvider(LocalSheetDock provides null) {
+                @Suppress("UNCHECKED_CAST")
+                (last[0] as T?)?.let { content(it) }
+            }
         }
     }
 }

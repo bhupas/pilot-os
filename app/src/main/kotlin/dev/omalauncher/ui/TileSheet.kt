@@ -1,5 +1,16 @@
 package dev.omalauncher.ui
 
+import kotlin.math.roundToInt
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.positionOnScreen
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.animation.core.animate
 import androidx.compose.ui.unit.Velocity
@@ -71,7 +82,8 @@ internal fun TileSheet(
     // opens it rather than cutting to it (Motion). A row's action closes it at once: what it opens takes over.
     val shown = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { shown.animateTo(1f, Motion.enter()) }
+    // A spring, as the app list rises: it follows on smoothly from the long press.
+    LaunchedEffect(Unit) { shown.animateTo(1f, spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow)) }
     var leaving by remember { mutableStateOf(false) }
 
     fun dismiss() {
@@ -123,26 +135,67 @@ internal fun TileSheet(
                 }
             }
         }
-    Popup(onDismissRequest = ::dismiss, properties = PopupProperties(focusable = true)) {
+    // On home, it stands on the bar's card as the app list does: out of its top edge, as wide, one card with it (the
+    // bar squares its top to meet it), the bar left clear. Over a full-screen page, with no bar, it rises from the bottom.
+    val dock = LocalSheetDock.current?.takeIf { it.barTop > 0 }
+    DisposableEffect(dock) {
+        dock?.let { it.docked++ }
+        onDispose { dock?.let { it.docked-- } }
+    }
+    val border = Palette.border
+    Popup(popupPositionProvider = WindowTop, onDismissRequest = ::dismiss, properties = PopupProperties(focusable = true)) {
+        // Docked: from the popup's top on the screen down to the bar's card's top, both measured on the screen (a popup's
+        // window needn't start at the screen's top).
+        var popupTop by remember { mutableIntStateOf(0) }
         Box(
             Modifier
-                .fillMaxSize()
-                .graphicsLayer { alpha = shown.value * (1f - (pull / sheetHeight).coerceIn(0f, 1f) * 0.6f) }
-                .background(Color.Black.copy(alpha = 0.4f))
-                .clickable(interactionSource = null, indication = null, onClick = ::dismiss),
-            contentAlignment = Alignment.BottomCenter,
+                .fillMaxWidth()
+                .then(
+                    if (dock != null) {
+                        Modifier
+                            .onGloballyPositioned { popupTop = it.positionOnScreen().y.roundToInt() }
+                            .layout { measurable, constraints ->
+                                val h = (dock.barTop - popupTop).coerceIn(0, constraints.maxHeight)
+                                val p = measurable.measure(constraints.copy(minHeight = h, maxHeight = h))
+                                layout(p.width, h) { p.place(0, 0) }
+                            }.clipToBounds()
+                    } else {
+                        Modifier.fillMaxSize()
+                    },
+                ),
         ) {
+            // The dim, over everything but the bar it stands on; a tap on it closes the sheet.
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .graphicsLayer { alpha = shown.value * (1f - (pull / sheetHeight).coerceIn(0f, 1f) * 0.6f) }
+                    .background(Color.Black.copy(alpha = 0.4f))
+                    .clickable(interactionSource = null, indication = null, onClick = ::dismiss),
+            )
             Column(
                 Modifier
-                    .graphicsLayer { translationY = (1f - shown.value) * 64.dp.toPx() + pull }
+                    .align(Alignment.BottomCenter)
+                    // Docked, it comes out from behind the bar, its own height, as the list does; else it rises a little.
+                    .graphicsLayer { translationY = (1f - shown.value) * (if (dock != null) sheetHeight.toFloat() else 64.dp.toPx()) + pull }
                     .onSizeChanged { sheetHeight = it.height.coerceAtLeast(1) }
+                    .then(if (dock != null) Modifier.padding(horizontal = EdgeGap) else Modifier)
                     .widthIn(max = 640.dp)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                    .background(Palette.popover)
+                    .then(
+                        if (dock != null) {
+                            // The bar's card's own color and outline, open where it meets the bar.
+                            Modifier.background(Palette.surface.copy(alpha = cardAlpha)).drawWithContent {
+                                drawContent()
+                                drawPath(openOutline(size, BarCorner.toPx(), 1.dp.toPx(), openTop = false), border, style = Stroke(1.dp.toPx()))
+                            }
+                        } else {
+                            Modifier.background(Palette.popover)
+                        },
+                    )
                     // Taps on the sheet stay on it.
                     .clickable(interactionSource = null, indication = null) {}
-                    .navigationBarsPadding()
+                    .then(if (dock == null) Modifier.navigationBarsPadding() else Modifier)
                     .heightIn(max = 560.dp)
                     .nestedScroll(pullDown)
                     .verticalScroll(rememberScrollState())
@@ -161,6 +214,19 @@ internal fun TileSheet(
             }
         }
     }
+}
+
+/** The launcher's state where sheets can stand on the bar's card (home, the app list); null over full-screen pages. */
+internal val LocalSheetDock = androidx.compose.runtime.staticCompositionLocalOf<LauncherState?> { null }
+
+/** Puts a sheet's popup at the window's top left, wherever it was opened from: it lays itself out over the screen. */
+private object WindowTop : androidx.compose.ui.window.PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: androidx.compose.ui.unit.IntRect,
+        windowSize: androidx.compose.ui.unit.IntSize,
+        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+        popupContentSize: androidx.compose.ui.unit.IntSize,
+    ) = androidx.compose.ui.unit.IntOffset.Zero
 }
 
 /** A fling down this fast (px/s) closes a sheet, wherever it was let go. */

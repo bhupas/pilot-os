@@ -1,5 +1,6 @@
 package dev.omalauncher.ui
 
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.animation.core.tween
@@ -680,7 +681,11 @@ internal fun AppPanel(
                 Box(
                     Modifier
                         .weight(1f, fill = query.isBlank())
-                        .fillMaxWidth()
+                        // Nothing found: no card at all, rather than a sliver of one with its corners showing.
+                        .layout { measurable, constraints ->
+                            val card = measurable.measure(constraints)
+                            if (query.isNotBlank() && card.height < EmptyCard.roundToPx()) layout(card.width, 0) {} else layout(card.width, card.height) { card.place(0, 0) }
+                        }.fillMaxWidth()
                         .padding(top = 8.dp)
                         .animateContentSize(Motion.spatial())
                         .clip(PanelShape)
@@ -1325,6 +1330,9 @@ private fun ListTitle(
 
 /** The icon pack's plate and the ink that reads on it, for the launcher's own glyph icons (AndroidAppCatalog.packPlate). */
 internal val LocalIconPlate = androidx.compose.runtime.staticCompositionLocalOf<Pair<ImageBitmap, Color>?> { null }
+
+/** Shorter than this, the results card has nothing in it worth a card. */
+private val EmptyCard = 40.dp
 
 /** The list's card: rounded on top, square where it meets the bar's card. */
 private val PanelShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)

@@ -124,7 +124,7 @@ fun LauncherRoot(
         val backdrop = remember(wallpaper) { wallpaper?.let { Backdrop(it) { state.wallpaperOffset } } }
         val system = LocalHapticFeedback.current
         val haptics = remember(system) { SettingHapticFeedback(system) }
-        CompositionLocalProvider(LocalBackdrop provides backdrop, LocalHapticFeedback provides haptics, LocalIconPlate provides runtime.androidApps.packPlate) {
+        CompositionLocalProvider(LocalBackdrop provides backdrop, LocalHapticFeedback provides haptics, LocalIconPlate provides runtime.androidApps.packPlate, LocalSheetDock provides state) {
             if (ready) DesktopScreen(runtime, state) else SetupScreen(runtime)
         }
     }

@@ -1,5 +1,7 @@
 package dev.omalauncher.ui
 
+import androidx.compose.ui.layout.positionOnScreen
+import androidx.compose.ui.layout.positionInWindow
 import kotlin.math.abs
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.mutableFloatStateOf
@@ -322,7 +324,7 @@ internal fun PromptBar(
     LaunchedEffect(frame, panelShown, gap, edge) { if (frame > 0 && !panelShown) state.barHeight = frame + gap + edge }
     // As the list comes up, the bar's card meets it, with the drawer, under the finger: the gap above it closes and
     // its top corners square off. Read while laying out and drawing only, so the bar doesn't recompose every frame.
-    val joined = remember(state) { { state.drawer.value.coerceIn(0f, 1f) } }
+    val joined = remember(state) { { if (state.docked > 0) 1f else state.drawer.value.coerceIn(0f, 1f) } }
     val border = Palette.border
     // The whole bar and the gutter around it focus the field, not just the text: it's the main way in.
     Column(
@@ -350,6 +352,8 @@ internal fun PromptBar(
         // One card of glass, as home's other cards: [top] over the field. No ring when it's tapped: the cursor says so.
         Box(
             Modifier
+                // Where sheets stand (TileSheet): on this card, as the list does.
+                .onGloballyPositioned { state.barTop = it.positionOnScreen().y.roundToInt() }
                 .graphicsLayer {
                     shape = barShape(squared(joined() * state.heightPx, BarCorner.toPx()))
                     clip = true

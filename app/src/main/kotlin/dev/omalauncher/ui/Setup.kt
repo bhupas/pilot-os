@@ -67,7 +67,6 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -577,12 +576,10 @@ internal fun HomeStyleGrid(
     themes: ThemeStore,
     wallpaper: ImageBitmap?,
 ) {
-    // Each card shaped as this phone's screen, so the small homes look like it rather than stretched.
-    val config = LocalConfiguration.current
-    val screen = config.screenWidthDp.toFloat() / config.screenHeightDp
+    // A phone's screen, a little shorter than this one's, so three fit side by side without towering.
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         for (layout in HomeLayout.entries) {
-            PickCard(sentenceCase(layout.label), layout == LauncherStyle.home, Modifier.weight(1f), onClick = { themes.setHomeLayout(layout) }, aspect = screen) {
+            PickCard(sentenceCase(layout.label), layout == LauncherStyle.home, Modifier.weight(1f), onClick = { themes.setHomeLayout(layout) }, aspect = PREVIEW_ASPECT) {
                 if (wallpaper != null) Image(wallpaper, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 MiniHomeStyle(layout)
             }
@@ -598,6 +595,9 @@ internal fun HomeStyleGrid(
         style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
     )
 }
+
+/** The home style previews' width to height. */
+private const val PREVIEW_ASPECT = 0.6f
 
 /**
  * A home style drawn small as it shows: the clock (in its style, if it's on), the terminal and what else the style has,
