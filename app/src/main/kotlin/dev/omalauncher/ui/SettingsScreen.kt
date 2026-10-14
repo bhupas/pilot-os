@@ -155,8 +155,36 @@ fun SettingsScreen(
                         { ChoiceRow(Icons.Copy, "pages", listOf("automatic", "1", "2", "3", "4", "5"), LauncherStyle.pageCount.coerceIn(0, 5)) { store.setPageCount(it) } },
                         { SwitchRow(Icons.Info, "status bar", LauncherStyle.statusBar, store::setStatusBar) },
                     )
-                    // What the card above search swipes through, and in what order.
+                    // What the card above search swipes through, and in what order; a page with settings has a gear.
                     val order = LauncherStyle.glanceOrder
+                    var weatherSettings by remember { mutableStateOf(false) }
+                    var editingPlace by remember { mutableStateOf<Int?>(null) }
+                    val places = LauncherStyle.weatherPlaces
+                    if (weatherSettings) {
+                        TileSheet("Weather", "Two places, each with its weather and time", onDismiss = { weatherSettings = false }) {
+                            SheetRow(Icons.Globe, "First · " + places[0].ifBlank { "where you are" }) {
+                                weatherSettings = false
+                                editingPlace = 0
+                            }
+                            SheetRow(Icons.Globe, "Second · " + places[1].ifBlank { "none" }) {
+                                weatherSettings = false
+                                editingPlace = 1
+                            }
+                        }
+                    }
+                    editingPlace?.let { i ->
+                        TextDialog(
+                            if (i == 0) "First place" else "Second place",
+                            places[i],
+                            "save",
+                            hint = if (i == 0) "A city, or empty for where you are" else "A city to show beside the first, or empty for none",
+                            allowBlank = true,
+                            onDismiss = { editingPlace = null },
+                        ) { place ->
+                            editingPlace = null
+                            store.setWeatherPlace(i, place)
+                        }
+                    }
                     Group(
                         "glance card",
                         { SwitchRow(Icons.Calendar, "glance card above search", LauncherStyle.glanceCard, store::setGlanceCard) },
@@ -171,6 +199,7 @@ fun SettingsScreen(
                                         on = page !in LauncherStyle.glanceHidden,
                                         onToggle = { on -> store.setGlancePages(order, if (on) LauncherStyle.glanceHidden - page else LauncherStyle.glanceHidden + page) },
                                         onMove = if (i > 0) ({ store.setGlancePages(order.toMutableList().apply { add(i - 1, removeAt(i)) }, LauncherStyle.glanceHidden) }) else null,
+                                        onSettings = if (page == GlancePage.Weather) ({ weatherSettings = true }) else null,
                                     )
                                 }
                             }.toTypedArray()
@@ -428,6 +457,8 @@ private fun PickRow(
     onMove: (() -> Unit)?,
     /** False dims it and takes no taps: the list has all it can hold. */
     enabled: Boolean = true,
+    /** Its own settings (the weather's places), behind a gear beside it; null when it has none. */
+    onSettings: (() -> Unit)? = null,
 ) {
     Row(
         Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.4f).clickable(enabled = enabled) { onToggle(!on) }.padding(start = 14.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
@@ -435,6 +466,7 @@ private fun PickRow(
     ) {
         RowIcon(icon)
         BasicText(sentenceCase(label), Modifier.weight(1f), style = Mono.copy(fontSize = TextSize.Item, color = if (on) Palette.foreground else Palette.muted))
+        if (onSettings != null) IconButton(Icons.Gear, "$label settings", onClick = onSettings)
         if (onMove != null) IconButton(Icons.Chevron, "move $label up", onClick = onMove) else Spacer(Modifier.size(48.dp))
         Spacer(Modifier.width(8.dp))
         Switch(on)

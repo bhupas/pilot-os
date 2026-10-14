@@ -267,6 +267,7 @@ class ThemeStore(
         // Just search, unless the agent was picked.
         LauncherStyle.searchEngine = SearchEngine.of(prefs.getString(SEARCH_ENGINE, SearchEngine.Google.id))
         LauncherStyle.inAppSearch = prefs.getString(IN_APP_SEARCH, null)?.split(',')?.filter { it.isNotEmpty() }
+        LauncherStyle.weatherPlaces = (prefs.getString(WEATHER_PLACES, null)?.split('|').orEmpty() + listOf("", "")).take(2)
         LauncherStyle.longPress = Gesture.of(prefs.getString(LONG_PRESS, null), Gesture.Menu)
         LauncherStyle.swipeDown = Gesture.of(prefs.getString(SWIPE_DOWN, null), Gesture.Notifications)
         LauncherStyle.swipeUp = Gesture.of(prefs.getString(SWIPE_UP, null), Gesture.Apps)
@@ -301,6 +302,16 @@ class ThemeStore(
     fun setStatusBar(shown: Boolean) {
         LauncherStyle.statusBar = shown
         prefs.edit().putBoolean(STATUS_BAR, shown).apply()
+    }
+
+    /** Sets the glance card's weather place [index] (0 or 1) to [place]; blank is where the phone is, or none for the second. */
+    fun setWeatherPlace(
+        index: Int,
+        place: String,
+    ) {
+        val places = LauncherStyle.weatherPlaces.toMutableList().apply { this[index] = place.trim().replace("|", " ") }
+        LauncherStyle.weatherPlaces = places
+        prefs.edit().putString(WEATHER_PLACES, places.joinToString("|")).apply()
     }
 
     fun setInAppSearch(packages: List<String>) {
@@ -770,6 +781,7 @@ class ThemeStore(
         private const val GLANCE_HIDDEN = "glance_hidden"
         private const val SEARCH_ENGINE = "search_engine"
         private const val IN_APP_SEARCH = "in_app_search"
+        private const val WEATHER_PLACES = "weather_places"
         private const val LONG_PRESS = "long_press"
         private const val SWIPE_DOWN = "swipe_down"
         private const val SWIPE_UP = "swipe_up"

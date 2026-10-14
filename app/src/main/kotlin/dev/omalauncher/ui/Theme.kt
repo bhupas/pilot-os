@@ -271,6 +271,9 @@ object LauncherStyle {
     /** The apps by the bar that search what's typed (packages, at most [MAX_IN_APP_SEARCH]); null for the first installed. */
     var inAppSearch by mutableStateOf<List<String>?>(null)
 
+    /** The glance card's weather places, at most two (wttr.in names: "Copenhagen", "Kathmandu"); blank is where the phone is. */
+    var weatherPlaces by mutableStateOf(listOf("", ""))
+
     /** The app list opens the app by itself once what's typed matches only that one. */
     var openSingleMatch by mutableStateOf(false)
 
