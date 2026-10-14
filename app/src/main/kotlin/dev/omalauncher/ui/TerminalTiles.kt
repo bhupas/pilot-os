@@ -271,7 +271,8 @@ internal fun HomeTerminal(
     BackHandler(enabled = selected) { selected = false }
     val shape = LauncherStyle.shape(28.dp)
     Box(modifier.fillMaxWidth().then(if (selected) Modifier.border(2.dp, Palette.accent, shape) else Modifier).clip(shape).background(Palette.surface)) {
-        if (linux == LinuxState.Installed) {
+        // Installed, or coming up after an app update: the terminal, which starts once Linux is up ("starting…" till then).
+        if (linux == LinuxState.Installed || runtime.bootstrap.comingUp) {
             val term = remember { runtime.terminals.create(HOME_TERMINAL, null) }
             DisposableEffect(term) { onDispose { term.close() } }
             TerminalView(term, Modifier.fillMaxSize(), onLongPress = hold)

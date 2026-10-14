@@ -193,7 +193,7 @@ private fun DesktopScreen(
             state.hiddenAppsOpen, state.licensesOpen, state.linuxOpen, state.shared != null, state.sharing != null, runtime.widgets.openScreen != null,
         ).count { it }
     val pageDepth = remember { Animatable(0f) }
-    LaunchedEffect(openPages > 0) { pageDepth.animateTo(if (openPages > 0) 1f else 0f, Motion.spatial()) }
+    LaunchedEffect(openPages > 0) { pageDepth.animateTo(if (openPages > 0) 1f else 0f, depthMotion()) }
     // How far home has come forward under a back swipe on the last page: what it's drawn at.
     val homeBack = remember(state) { { if (openPages == 1 && BackSwipe.target in PAGE_NAMES) backEased(BackSwipe.progress) else 0f } }
     PredictiveBackHandler { swipe ->

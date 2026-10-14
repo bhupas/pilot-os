@@ -154,6 +154,13 @@ class Bootstrap(
     /** A fresh install is under way, not an update of an installed system. */
     val settingUp get() = !journal.setupComplete && choiceFile.exists()
 
+    /**
+     * An installed Linux on its way up: being checked or updated after the app started, not a fresh install, and not
+     * failed or going away. What's asked of it meanwhile waits rather than offering the install.
+     */
+    val comingUp: Boolean
+        get() = journal.setupComplete && _state.value.let { it == LinuxState.Checking || it == LinuxState.Installed || it is LinuxState.Installing }
+
     /** An install was started (and may still need to finish), or one finished. */
     val wanted get() = journal.setupComplete || choiceFile.exists() || File(proot.filesDir, "rootfs-ready").exists()
 

@@ -21,7 +21,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import android.view.HapticFeedbackConstants
@@ -139,12 +138,11 @@ internal fun <T : Any> PageSwitch(
 ) = AnimatedContent(
     page,
     transitionSpec = {
-        val forward = targetState != null
-        val side = if (forward) 1 else -1
-        (
-            (slideInHorizontally(Motion.enter()) { side * it / 5 } + fadeIn(Motion.enter())) togetherWith
-                (slideOutHorizontally(Motion.exit()) { -side * it / 10 } + fadeOut(PageExitFade))
-        ).apply { targetContentZIndex = if (forward) 1f else -1f }
+        // Material's shared axis, as Android's settings: the old page fades out first and quickly, then the new one fades
+        // in, both a short step along the way they go, so the two never show through each other.
+        val side = if (targetState != null) 1 else -1
+        (slideInHorizontally(tween(PAGE_MS, easing = Motion.EmphasizedDecelerate)) { side * it / 14 } + fadeIn(tween(PAGE_MS - AXIS_OUT_MS, delayMillis = AXIS_OUT_MS))) togetherWith
+            (slideOutHorizontally(tween(PAGE_MS, easing = Motion.EmphasizedDecelerate)) { -side * it / 14 } + fadeOut(tween(AXIS_OUT_MS)))
     },
     contentKey = { it != null },
     label = "page",
@@ -207,14 +205,21 @@ private fun Modifier.backSwipe(
 private const val BACK_SHRINK = 0.1f
 private val BACK_CORNER = 32.dp
 
-private val PageEnter get() = fadeIn(Motion.enter()) + scaleIn(Motion.enter(), initialScale = 0.94f) + slideInVertically(Motion.enter()) { it / 24 }
-
 /**
- * A page's fade as it leaves: under way from the first frame, then easing out. The exit's accelerating easing held it
- * nearly opaque for half its time and then cut it, which read as a stutter after Back.
+ * Pages come and go as Android's screens: growing in from a little smaller as they fade in, and shrinking away as they
+ * fade out, while home behind moves the other way on the same curve ([depthMotion]). Leaving decelerates too, so after a
+ * back swipe the page goes on from where the finger let go of it rather than stopping first; and it's gone quickly.
  */
-private val PageExitFade get() = tween<Float>(Motion.EXIT, easing = LinearOutSlowInEasing)
-private val PageExit get() = fadeOut(PageExitFade) + scaleOut(Motion.exit(), targetScale = 0.94f)
+private val PageEnter get() = fadeIn(tween(PAGE_MS - AXIS_OUT_MS, easing = LinearOutSlowInEasing)) + scaleIn(tween(PAGE_MS, easing = Motion.EmphasizedDecelerate), initialScale = 0.92f)
+private val PageExit get() = fadeOut(tween(PAGE_FADE_OUT_MS, easing = LinearOutSlowInEasing)) + scaleOut(tween(PAGE_MS, easing = Motion.EmphasizedDecelerate), targetScale = 0.9f)
+
+/** How long a page takes to come or go, how long the old one takes to fade under a new one, and a page to fade away, in ms. */
+private const val PAGE_MS = 300
+private const val AXIS_OUT_MS = 90
+private const val PAGE_FADE_OUT_MS = 180
+
+/** Home's depth behind pages, as they come and go: their own curve and time, and no overshoot. */
+internal fun <T> depthMotion(): FiniteAnimationSpec<T> = tween(PAGE_MS, easing = Motion.EmphasizedDecelerate)
 
 /**
  * How things rise out of the bar's card, the one motion for all of them (the app list, the sheets on home): the spring

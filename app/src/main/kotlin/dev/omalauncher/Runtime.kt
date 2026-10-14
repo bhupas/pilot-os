@@ -140,7 +140,27 @@ class Runtime(
         private set
 
     /** Linux is installed and its services run: guest commands (like the update check) can go. */
-    private var linux = false
+    private var linux by mutableStateOf(false)
+
+    /** What was asked of Linux while it was coming up (after an app update it takes a few seconds): run once it's up. */
+    private val waiting = ArrayList<() -> Unit>()
+
+    /**
+     * [action] now if Linux is up, or once it is when it's on its way up (installed, being started or updated); else
+     * false, for the caller to offer the install. Before, a terminal opened in those seconds after an update went to
+     * the Linux page and its tile was left "exited".
+     */
+    private fun withLinux(action: () -> Unit): Boolean {
+        synchronized(waiting) {
+            if (!linux) {
+                if (!bootstrap.comingUp) return false
+                waiting += action
+                return true
+            }
+        }
+        action()
+        return true
+    }
 
     /** Whether Linux is up, its bridges included: what an agent started without the home screen waits for. */
     val linuxReady get() = linux
@@ -328,7 +348,12 @@ class Runtime(
             // Linux installed again: its new home has no foot-font.ini yet.
             terminalFont.write()
         }
-        linux = true
+        val asked =
+            synchronized(waiting) {
+                linux = true
+                waiting.toList().also { waiting.clear() }
+            }
+        asked.forEach { it() }
         // Search finds Linux apps before the app list is ever opened.
         scope.launch { refreshApps() }
         // Themes picked without Linux are written into the guest now.
@@ -491,7 +516,7 @@ class Runtime(
         agent: Agent? = null,
     ) {
         if (!linux) {
-            linuxWanted = true
+            if (!withLinux { terminal(command, name, agent) }) linuxWanted = true
             return
         }
         val appId = terminalAppId(name, agent)
@@ -586,8 +611,10 @@ class Runtime(
         onExit: () -> Unit = {},
     ) {
         if (!linux) {
-            linuxWanted = true
-            onExit()
+            if (!withLinux { launch(command, onExit) }) {
+                linuxWanted = true
+                onExit()
+            }
             return
         }
         Log.i(TAG, "launch: $command")
