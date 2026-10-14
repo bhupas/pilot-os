@@ -285,6 +285,23 @@ class AndroidAppCatalog(
         private set
     private var pack: IconPack? = iconPack?.let(::loadPack)
 
+    /** [icon] in the pack's look for icons it doesn't cover (Linux's, the launcher's own); null without one. */
+    fun packWrap(icon: Bitmap): Bitmap? = pack?.wrap(icon)
+
+    /**
+     * The pack's look with nothing on it, for the launcher's own glyph icons to sit on, and the ink that reads on it;
+     * null when the pack has no look (or there's no pack).
+     */
+    var packPlate by mutableStateOf(plate())
+        private set
+
+    private fun plate(): Pair<ImageBitmap, androidx.compose.ui.graphics.Color>? {
+        val bmp = pack?.wrap(Bitmap.createBitmap(iconPx, iconPx, Bitmap.Config.ARGB_8888)) ?: return null
+        val c = bmp.getPixel(iconPx / 2, iconPx / 2)
+        val light = (0.3 * Color.red(c) + 0.59 * Color.green(c) + 0.11 * Color.blue(c)) > 140
+        return bmp.asImageBitmap() to if (light) androidx.compose.ui.graphics.Color(0xDD000000) else androidx.compose.ui.graphics.Color.White
+    }
+
     private fun loadPack(name: String) = runCatching { IconPack(context, name) }.onFailure { Log.w(TAG, "icon pack $name is gone", it) }.getOrNull()
 
     /** Draws every icon from [name]'s pack from now on, or the apps' own icons for null. */
@@ -292,6 +309,7 @@ class AndroidAppCatalog(
         iconPack = name
         prefs.edit().putString(ICON_PACK, name).apply()
         pack = name?.let(::loadPack)
+        packPlate = plate()
         icons.clear()
         masks.clear()
         reload()
@@ -363,13 +381,14 @@ class AndroidAppCatalog(
                         val rendered =
                             withContext(iconDispatcher) {
                                 runCatching {
-                                    val d = pack?.drawable(info.componentName) ?: info.getIcon(0)
+                                    val packed = pack?.drawable(info.componentName)
+                                    val d = packed ?: info.getIcon(0)
                                     var bmp = Bitmap.createBitmap(iconPx, iconPx, Bitmap.Config.ARGB_8888)
                                     d.setBounds(0, 0, iconPx, iconPx)
                                     d.draw(Canvas(bmp))
-                                    // Not adaptive (an old-style icon, or one the phone hands over already drawn): in the
-                                    // same shape as the rest. Icon packs keep their own look.
-                                    if (pack == null && d !is AdaptiveIconDrawable) bmp = adaptiveBitmap(bmp)
+                                    // One the pack doesn't cover gets its look, where it has one; otherwise, if it isn't
+                                    // adaptive (an old-style icon, or one the phone hands over drawn), the shape of the rest.
+                                    if (packed == null) bmp = pack?.wrap(bmp) ?: if (d !is AdaptiveIconDrawable) adaptiveBitmap(bmp) else bmp
                                     var mask = iconMask(d, iconPx)
                                     if (app.profile != null) mask = addBadge(bmp, mask, if (app.clone) cloneMark else briefcase)
                                     bmp.asImageBitmap() to mask.asImageBitmap()

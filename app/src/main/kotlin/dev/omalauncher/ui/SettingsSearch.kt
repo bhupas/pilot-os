@@ -19,7 +19,6 @@ internal val SETTING_ENTRIES =
         SettingEntry("Status bar", SettingsPage.Home, listOf("notifications", "battery", "time")),
         SettingEntry("Glance card above search", SettingsPage.Home, listOf("at a glance", "calendar", "weather", "card")),
         SettingEntry("App list style", SettingsPage.AppList, listOf("text", "icons", "grid", "drawer", "all apps")),
-        SettingEntry("Mini apps above the list", SettingsPage.AppList, listOf("top row", "widget row", "tools", "widgets", "app list")),
         SettingEntry("Open single match", SettingsPage.AppList, listOf("search", "launch", "automatically")),
         SettingEntry("Hidden apps", SettingsPage.AppList, listOf("hide", "unhide", "show apps")),
         SettingEntry("Wallpaper and themes", SettingsPage.Style, listOf("theme", "colors", "background", "dark", "light", "font", "text size", "terminal")),

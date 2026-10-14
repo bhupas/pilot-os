@@ -320,7 +320,7 @@ fun HomeScreen(
                                 }
                             }
                             if (shortcuts.isNotEmpty()) SheetDivider()
-                            if (item is WidgetItem && (item.spec.program?.screen != null || engine.isTool(item.spec))) {
+                            if (item is WidgetItem && item.spec.program?.terminal == false) {
                                 SheetRow(Icons.Expand, "Open full screen") {
                                     done()
                                     engine.openScreen = item.spec.file.name
@@ -369,7 +369,6 @@ fun HomeScreen(
                             onInstall = { engine.installDependencies(item.spec) },
                             waitsForLinux = if (engine.waitsForLinux(item.spec)) linuxState else null,
                             onInstallLinux = { state.linuxOpen = true },
-                            opens = item.spec.program?.screen != null || engine.isTool(item.spec),
                             onFix = { log -> editWidget(runtime, state, item.spec, dependencyProblem(item.spec, log)) },
                         )
                     }

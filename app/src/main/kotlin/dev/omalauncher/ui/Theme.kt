@@ -1,5 +1,6 @@
 package dev.omalauncher.ui
 
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -222,7 +223,7 @@ object LauncherStyle {
     var home by mutableStateOf(HomeLayout.Pages)
 
     /** The app list as names, with an A–Z index, instead of icons. */
-    var textAppList by mutableStateOf(true)
+    var textAppList by mutableStateOf(false)
 
     /** How many home pages there are; 0 grows them as tiles need room. */
     var pageCount by mutableIntStateOf(0)
@@ -257,11 +258,12 @@ object LauncherStyle {
     /** The glance card's pages that show, in order. */
     val glancePages get() = glanceOrder - glanceHidden
 
-    /** How many tools the row atop the app list holds while [toolRow] isn't set (settings before it); 0 hides it. */
-    var toolsShown by mutableIntStateOf(4)
+    /** The shortcuts on the bar while searching, as the glance card's pages: shown at all, their order, those off. */
+    var shortcuts by mutableStateOf(true)
+    var shortcutOrder by mutableStateOf(BarShortcut.entries.toList())
+    var shortcutHidden by mutableStateOf(emptySet<BarShortcut>())
+    val barShortcuts get() = if (shortcuts) shortcutOrder - shortcutHidden else emptyList()
 
-    /** The tools in the row atop the app list, by file name, in order (settings › app list); empty hides it, null takes the first [toolsShown]. */
-    var toolRow by mutableStateOf<List<String>?>(null)
 
     /** Where the bar sends what's typed: a search engine, in the default browser (Google unless picked); null for the agent. */
     var searchEngine by mutableStateOf<SearchEngine?>(SearchEngine.Google)
@@ -344,6 +346,24 @@ enum class Blur(
 
     companion object {
         fun of(id: String?) = entries.firstOrNull { it.id == id } ?: Strong
+    }
+}
+
+/** A shortcut on the bar while searching (BarShortcuts); settings › home turns each on and orders them. */
+enum class BarShortcut(
+    /** Saved in preferences: never rename. */
+    val id: String,
+    val label: String,
+    val icon: ImageVector,
+) {
+    Search("search", "search the web", Icons.Search),
+    Agent("agent", "ask the agent", Icons.Agent),
+    Commands("commands", "/ commands", Icons.Slash),
+    Apps("apps", "search in apps", Icons.Apps),
+    ;
+
+    companion object {
+        fun of(id: String) = entries.firstOrNull { it.id == id }
     }
 }
 

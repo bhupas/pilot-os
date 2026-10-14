@@ -26,6 +26,7 @@ import dev.omalauncher.ui.SearchEngine
 import dev.omalauncher.ui.Gesture
 import dev.omalauncher.ui.Transparency
 import dev.omalauncher.ui.GlancePage
+import dev.omalauncher.ui.BarShortcut
 import dev.omalauncher.ui.HERO_TERMINAL
 import dev.omalauncher.ui.HomeLayout
 import dev.omalauncher.ui.HapticLevel
@@ -244,7 +245,7 @@ class ThemeStore(
             edit.apply()
         }
         LauncherStyle.home = HomeLayout.of(prefs.getString(HOME_LAYOUT, null))
-        LauncherStyle.textAppList = prefs.getBoolean(TEXT_APP_LIST, true)
+        LauncherStyle.textAppList = prefs.getBoolean(TEXT_APP_LIST, false)
         LauncherStyle.pageCount = prefs.getInt(PAGE_COUNT, 0)
         LauncherStyle.drawerTransparency = Transparency.of(prefs.getString(DRAWER_TRANSPARENCY, null))
         LauncherStyle.drawerBlur = Blur.of(prefs.getString(DRAWER_BLUR, null))
@@ -253,8 +254,6 @@ class ThemeStore(
         LauncherStyle.statusBar = prefs.getBoolean(STATUS_BAR, true)
         LauncherStyle.openSingleMatch = prefs.getBoolean(OPEN_SINGLE_MATCH, false)
         LauncherStyle.haptics = HapticLevel.of(prefs.getString(HAPTICS, null))
-        LauncherStyle.toolsShown = prefs.getInt(TOOLS_SHOWN, 4)
-        LauncherStyle.toolRow = prefs.getString(TOOL_ROW, null)?.let { if (it.isEmpty()) emptyList() else it.split(',') }
         LauncherStyle.glanceCard = prefs.getBoolean(GLANCE_CARD, true)
         LauncherStyle.hero = prefs.getString(HERO, null) ?: HERO_TERMINAL
         LauncherStyle.heroLow = prefs.getBoolean(HERO_LOW, false)
@@ -262,6 +261,9 @@ class ThemeStore(
         val order = prefs.getString(GLANCE_ORDER, null)?.split(',')?.mapNotNull(GlancePage::of).orEmpty()
         LauncherStyle.glanceOrder = (order + GlancePage.entries).distinct()
         LauncherStyle.glanceHidden = prefs.getString(GLANCE_HIDDEN, null)?.split(',')?.mapNotNull(GlancePage::of)?.toSet().orEmpty()
+        LauncherStyle.shortcuts = prefs.getBoolean(SHORTCUTS, true)
+        LauncherStyle.shortcutOrder = (prefs.getString(SHORTCUT_ORDER, null)?.split(',')?.mapNotNull(BarShortcut::of).orEmpty() + BarShortcut.entries).distinct()
+        LauncherStyle.shortcutHidden = prefs.getString(SHORTCUT_HIDDEN, null)?.split(',')?.mapNotNull(BarShortcut::of)?.toSet().orEmpty()
         // Just search, unless the agent was picked.
         LauncherStyle.searchEngine = SearchEngine.of(prefs.getString(SEARCH_ENGINE, SearchEngine.Google.id))
         LauncherStyle.inAppSearch = prefs.getString(IN_APP_SEARCH, null)?.split(',')?.filter { it.isNotEmpty() }
@@ -311,6 +313,20 @@ class ThemeStore(
         prefs.edit().putString(SEARCH_ENGINE, engine?.id ?: SearchEngine.AGENT).apply()
     }
 
+    fun setShortcuts(on: Boolean) {
+        LauncherStyle.shortcuts = on
+        prefs.edit().putBoolean(SHORTCUTS, on).apply()
+    }
+
+    fun setShortcutOrder(
+        order: List<BarShortcut>,
+        hidden: Set<BarShortcut>,
+    ) {
+        LauncherStyle.shortcutOrder = order
+        LauncherStyle.shortcutHidden = hidden
+        prefs.edit().putString(SHORTCUT_ORDER, order.joinToString(",") { it.id }).putString(SHORTCUT_HIDDEN, hidden.joinToString(",") { it.id }).apply()
+    }
+
     fun setGlanceCard(on: Boolean) {
         LauncherStyle.glanceCard = on
         prefs.edit().putBoolean(GLANCE_CARD, on).apply()
@@ -334,12 +350,6 @@ class ThemeStore(
         LauncherStyle.glanceOrder = order
         LauncherStyle.glanceHidden = hidden
         prefs.edit().putString(GLANCE_ORDER, order.joinToString(",") { it.id }).putString(GLANCE_HIDDEN, hidden.joinToString(",") { it.id }).apply()
-    }
-
-    /** The tools in the app list's row, by file name, in order; empty hides the row, null puts the first ones back. */
-    fun setToolRow(tools: List<String>?) {
-        LauncherStyle.toolRow = tools
-        prefs.edit().apply { if (tools == null) remove(TOOL_ROW) else putString(TOOL_ROW, tools.joinToString(",")) }.apply()
     }
 
     fun setHaptics(level: HapticLevel) {
@@ -750,9 +760,10 @@ class ThemeStore(
         private const val STATUS_BAR = "status_bar"
         private const val OPEN_SINGLE_MATCH = "open_single_match"
         private const val HAPTICS = "haptics"
-        private const val TOOLS_SHOWN = "tools_shown"
-        private const val TOOL_ROW = "tool_row"
         private const val GLANCE_CARD = "glance_card"
+        private const val SHORTCUTS = "shortcuts"
+        private const val SHORTCUT_ORDER = "shortcut_order"
+        private const val SHORTCUT_HIDDEN = "shortcut_hidden"
         private const val GLANCE_ORDER = "glance_order"
         private const val HERO = "home_hero"
         private const val HERO_LOW = "home_hero_low"

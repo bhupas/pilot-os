@@ -70,7 +70,7 @@ position after another app came to the front does nothing; you get the current s
 
 ## If it says full control is off
 
-Android's accessibility settings open on the phone. Ask the user to turn on "Pilot OS phone
-control" there, then run the command again. It turns itself off five minutes after the last command, as
-banking apps won't open while it's on, so expect to ask again in a later task. In the Play version of the launcher, `android` can only list
-and open apps.
+Android's accessibility settings open on the phone. Ask the user to turn on "Pilot OS" there,
+then run the command again. It turns itself off five minutes after the last command, as banking
+apps won't open while it's on, so expect to ask again in a later task. In the Play version of the
+launcher, `android` can only list and open apps.

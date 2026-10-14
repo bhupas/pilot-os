@@ -1,6 +1,8 @@
 package dev.omalauncher.ui
 
+import androidx.compose.foundation.border
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -324,16 +326,6 @@ internal val dev.omalauncher.linux.LinuxApp.isWebApp get() = exec.startsWith("$W
 
 /** A widget's screen { } listed as an app, by its file. */
 internal const val SCREEN = "screen:"
-
-/** At most this many mini apps sit in the row atop the app list, each with room for its name. */
-internal const val TOOL_ROW_MAX = 4
-
-/** The widgets in the row atop the app list: those settings › app list picked, in its order, or else the first tools. */
-internal fun toolRow(runtime: Runtime): List<AppHit> {
-    val all = widgetApps(runtime)
-    val picked = LauncherStyle.toolRow ?: return all.take(LauncherStyle.toolsShown)
-    return picked.mapNotNull { name -> all.firstOrNull { (it as AppHit.Builtin).file == name } }.take(TOOL_ROW_MAX)
-}
 
 internal fun toolApps(runtime: Runtime) = runtime.widgets.tools.map { AppHit.Builtin(TOOL + it.file.name, sentenceCase(it.name), toolGlyph(it)) }.filter { it.key !in runtime.hiddenApps.all }
 
@@ -677,155 +669,142 @@ internal fun AppPanel(
         // Full width: a wide screen fits more icons in each row rather than leaving the sides empty.
         Column(Modifier.fillMaxSize()) {
             // Only as tall as its rows, so taps above a short list reach the scrim behind and close the panel.
-            Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.Bottom) {
-                if (query.isBlank()) {
-                    // Typing searches every profile, so the tabs show over the list alone.
-                    if (tabs.size > 1) ProfileTabs(tabs, tab, onPick = { state.tab = it })
-                    // A tab slides in from the side it was swiped or tapped towards.
-                    AnimatedContent(
-                        tab,
-                        // Clipped, so rows scrolled up or stretched by an overscroll stop short of the tabs.
-                        Modifier.weight(1f).clipToBounds().swipeTabs(runtime, state),
-                        transitionSpec = {
-                            val sign = if (targetState.ordinal > initialState.ordinal) 1 else -1
-                            slideInHorizontally(Motion.spatial()) { it * sign } togetherWith slideOutHorizontally(Motion.spatial()) { -it * sign }
-                        },
-                        label = "drawer tab",
-                    ) { shown ->
-                        val work = shown == DrawerTab.Work
-                        val tools = if (work) emptyList() else toolRow(runtime)
-                        AppList(runtime, linuxState, state, tools, handlers, pullToClose, icons = !LauncherStyle.textAppList, work = work, Modifier.fillMaxSize())
-                    }
-                } else BoxWithConstraints(Modifier.weight(1f, fill = false)) {
-                    val columns = gridColumns(maxWidth)
-                    val slash = query.trimStart().startsWith("/")
-                    // Rows bottom-up: the first item sits right above the bar.
-                    LazyColumn(
-                        state = listState,
-                        reverseLayout = true,
-                        modifier = Modifier.fillMaxWidth().nestedScroll(pullToClose),
-                        contentPadding = PaddingValues(top = 8.dp, bottom = 4.dp),
-                    ) {
-                        // Bottom up, each group's label after it, as Pixel's search groups them: a sum's answer by the
-                        // bar, then the apps (best first), or the offer to make one when none matches; Searcho's "/"
-                        // toggles and make shortcuts; the apps that search it themselves; then settings and people.
-                        answer?.let { value ->
-                            item(key = "answer") {
-                                // Enter copies it unless an app is picked, so it takes the highlight the enter row would.
-                                AnswerCard(query, Calculator.format(value), selected = highlighted == -1) {
-                                    haptics.confirm()
-                                    copyToClipboard(context, Calculator.format(value))
-                                    done()
-                                }
+            Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = EdgeGap), verticalArrangement = Arrangement.Bottom) {
+                // The bar's card grown upward: the list, or what's found, on its top, one card with it (the bar squares its
+                // top corners to meet it). It shrinks to the results as typing starts, and grows back to the list.
+                Box(
+                    Modifier
+                        .weight(1f, fill = query.isBlank())
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                        // Over the bar's top edge by its hairline, so the seam is one line.
+                        .offset(y = 1.dp)
+                        .animateContentSize(Motion.spatial())
+                        .clip(PanelShape)
+                        .border(1.dp, Palette.border, PanelShape),
+                ) {
+                    Glass()
+                    if (query.isBlank()) {
+                        Column(Modifier.fillMaxSize().padding(start = 4.dp, end = 2.dp)) {
+                            // Typing searches every profile, so the tabs show over the list alone.
+                            if (tabs.size > 1) ProfileTabs(tabs, tab, onPick = { state.tab = it })
+                            // A tab slides in from the side it was swiped or tapped towards.
+                            AnimatedContent(
+                                tab,
+                                // Clipped, so rows scrolled up or stretched by an overscroll stop short of the tabs.
+                                Modifier.weight(1f).clipToBounds().swipeTabs(runtime, state),
+                                transitionSpec = {
+                                    val sign = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                                    slideInHorizontally(Motion.spatial()) { it * sign } togetherWith slideOutHorizontally(Motion.spatial()) { -it * sign }
+                                },
+                                label = "drawer tab",
+                            ) { shown ->
+                                AppList(runtime, linuxState, state, handlers, pullToClose, icons = !LauncherStyle.textAppList, work = shown == DrawerTab.Work, Modifier.fillMaxSize())
                             }
                         }
-                        if (search.hits.isNotEmpty()) {
-                            if (LauncherStyle.textAppList) {
-                                // One card, the best match at its bottom by the bar (the list grows upward).
-                                search.hits.forEachIndexed { i, hit ->
-                                    // Results slide to their new places as typing reorders them, rather than jumping.
-                                    item(key = "t:${hit.key}") {
-                                        Box(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = Motion.spatial())) {
-                                            HitRow(runtime, hit, handlers, top = i == search.hits.lastIndex, bottom = i == 0, selected = i == highlighted)
+                    } else {
+                        Column(Modifier.padding(horizontal = 4.dp)) {
+                            BoxWithConstraints(Modifier.weight(1f, fill = false)) {
+                                val columns = gridColumns(maxWidth)
+                                val slash = query.trimStart().startsWith("/")
+                                // Rows bottom-up: the first item sits right above the bar.
+                                LazyColumn(
+                                    state = listState,
+                                    reverseLayout = true,
+                                    modifier = Modifier.fillMaxWidth().nestedScroll(pullToClose),
+                                    contentPadding = PaddingValues(top = 8.dp, bottom = 4.dp),
+                                ) {
+                                    // Bottom up, each group's label after it, as Pixel's search groups them: a sum's answer by the
+                                    // bar, then the apps (best first), or the offer to make one when none matches; Searcho's "/"
+                                    // toggles and make shortcuts; the apps that search it themselves; then settings and people.
+                                    answer?.let { value ->
+                                        item(key = "answer") {
+                                            // Enter copies it unless an app is picked, so it takes the highlight the enter row would.
+                                            AnswerCard(query, Calculator.format(value), selected = highlighted == -1) {
+                                                haptics.confirm()
+                                                copyToClipboard(context, Calculator.format(value))
+                                                done()
+                                            }
+                                        }
+                                    }
+                                    if (search.hits.isNotEmpty()) {
+                                        if (LauncherStyle.textAppList) {
+                                            // One card, the best match at its bottom by the bar (the list grows upward).
+                                            search.hits.forEachIndexed { i, hit ->
+                                                // Results slide to their new places as typing reorders them, rather than jumping.
+                                                item(key = "t:${hit.key}") {
+                                                    Box(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = Motion.spatial())) {
+                                                        HitRow(runtime, hit, handlers, top = i == search.hits.lastIndex, bottom = i == 0, selected = i == highlighted)
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            search.hits.chunked(columns).forEachIndexed { r, cells ->
+                                                item(key = "q:$r") {
+                                                    Row(Modifier.fillMaxWidth()) {
+                                                        cells.forEachIndexed { i, hit -> Box(Modifier.weight(1f)) { HitCell(runtime, hit, handlers, selected = r * columns + i == highlighted) } }
+                                                        repeat(columns - cells.size) { Spacer(Modifier.weight(1f)) }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        item(key = "h:apps") { Section(if (slash) "Mini apps" else "Results") }
+                                    }
+                                    if (slash && makeShortcut(query) == null) {
+                                        // "/" is command mode: the commands that what's typed could become, by the bar, then the
+                                        // quick settings above them, as Searcho's "/" shows them.
+                                        val commands = makeCommands(query)
+                                        if (commands.isNotEmpty()) {
+                                            item(key = "make") {
+                                                CommandsCard(commands) { making ->
+                                                    make(runtime, state, making, "")
+                                                    done()
+                                                }
+                                            }
+                                            item(key = "h:make") { Section("Commands") }
+                                        }
+                                        item(key = "toggles") { QuickToggles(onDone = ::done) }
+                                        item(key = "h:toggles") { Section("Quick settings") }
+                                    }
+                                    val settingsHits = searchSettings(query)
+                                    if (settingsHits.isNotEmpty()) {
+                                        item(key = "settings") { SettingsCard(settingsHits, onDone = ::done) }
+                                        item(key = "h:settings") { Section("Settings") }
+                                    }
+                                    if (contacts.isNotEmpty()) {
+                                        item(key = "contacts") { ContactsCard(runtime, contacts, whatsApp, onDone = ::done) }
+                                        item(key = "h:contacts") { Section("Contacts") }
+                                    } else if (!contactsAllowed && !contactsDeclined && answer == null && query.any(Char::isLetter) && !slash) {
+                                        item(key = "contacts-allow") {
+                                            AllowContactsRow(onAllow = { askContacts.launch(Manifest.permission.READ_CONTACTS) }, onNo = ::declineContacts)
                                         }
                                     }
                                 }
-                            } else {
-                                search.hits.chunked(columns).forEachIndexed { r, cells ->
-                                    item(key = "q:$r") {
-                                        Row(Modifier.fillMaxWidth()) {
-                                            cells.forEachIndexed { i, hit -> Box(Modifier.weight(1f)) { HitCell(runtime, hit, handlers, selected = r * columns + i == highlighted) } }
-                                            repeat(columns - cells.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                            // A row above the bar only when Enter does something the bar's icon doesn't say: make something,
+                            // open a web address. Searching or asking goes where the icon shows; a sum's answer is its own card.
+                            if ((enter is EnterAction.Make || enter is EnterAction.Open) && !commandMode && !miniAppCommand) {
+                                EnterRow(runtime, enter, query, selected = highlighted == -1) {
+                                    when (enter) {
+                                        // The bar sends it, to the chat or a terminal, and clears itself.
+                                        EnterAction.Ask -> onAsk()
+                                        is EnterAction.Make -> {
+                                            make(runtime, state, enter.making, enter.description)
+                                            done()
+                                        }
+                                        is EnterAction.Copy -> {
+                                            copyToClipboard(context, enter.answer)
+                                            done()
+                                        }
+                                        EnterAction.Web -> {
+                                            webSearch(context, query)
+                                            done()
+                                        }
+                                        is EnterAction.Open -> {
+                                            openWeb(context, enter.url)
+                                            done()
                                         }
                                     }
-                                }
-                            }
-                            item(key = "h:apps") { Section(if (slash) "Mini apps" else "Results") }
-                        }
-                        if (slash && makeShortcut(query) == null) {
-                            // "/" is command mode: the commands that what's typed could become, by the bar, then the
-                            // quick settings above them, as Searcho's "/" shows them.
-                            val commands = makeCommands(query)
-                            if (commands.isNotEmpty()) {
-                                item(key = "make") {
-                                    CommandsCard(commands) { making ->
-                                        make(runtime, state, making, "")
-                                        done()
-                                    }
-                                }
-                                item(key = "h:make") { Section("Commands") }
-                            }
-                            item(key = "toggles") { QuickToggles(onDone = ::done) }
-                            item(key = "h:toggles") { Section("Quick settings") }
-                        }
-                        val settingsHits = searchSettings(query)
-                        if (settingsHits.isNotEmpty()) {
-                            item(key = "settings") { SettingsCard(settingsHits, onDone = ::done) }
-                            item(key = "h:settings") { Section("Settings") }
-                        }
-                        if (contacts.isNotEmpty()) {
-                            item(key = "contacts") { ContactsCard(runtime, contacts, whatsApp, onDone = ::done) }
-                            item(key = "h:contacts") { Section("Contacts") }
-                        } else if (!contactsAllowed && !contactsDeclined && answer == null && query.any(Char::isLetter) && !slash) {
-                            item(key = "contacts-allow") {
-                                AllowContactsRow(onAllow = { askContacts.launch(Manifest.permission.READ_CONTACTS) }, onNo = ::declineContacts)
-                            }
-                        }
-                    }
-                }
-                // The shortcuts by the bar, as a browser's, there from the start so nothing pops in while typing: "/" for
-                // the commands, the agent and the search engine (tonal where Enter goes), then apps that search themselves.
-                // Before typing, the agent or the engine becomes where Enter goes, and an app opens; after, they search.
-                if (!query.trimStart().startsWith("/") && answer == null) {
-                    val typing = query.isNotBlank()
-                    val agent = runtime.agents.default.takeIf { linux }
-                    // The engine Enter would search with; Google's when the agent has Enter.
-                    val engine = LauncherStyle.searchEngine ?: SearchEngine.Google
-                    val askHere = linux && LauncherStyle.searchEngine == null
-                    val searchIn = inAppSearches(runtime)
-                    // The web first, then the agent and the commands, then the apps.
-                    ChipRow {
-                        Chip("Search ${engine.label}", icon = { MarkIcon(appMark(runtime, engine.app), Icons.Search) }, selected = !askHere) {
-                            if (typing) {
-                                webSearch(context, query)
-                                done()
-                            } else {
-                                runtime.themes.setSearchEngine(engine)
-                            }
-                        }
-                        if (agent != null) {
-                            Chip("Ask ${agent.name}", icon = { MarkIcon(appMark(runtime, agent.app), Icons.Agent) }, selected = askHere) {
-                                if (typing) onAsk() else runtime.themes.setSearchEngine(null)
-                            }
-                        }
-                        Chip("Commands", icon = { ChipGlyph(Icons.Slash) }) { state.query = "/" + query.trimStart() }
-                        if (searchIn.isNotEmpty()) ChipDivider()
-                        InAppSearchChips(runtime, searchIn, query, onDone = ::done)
-                    }
-                }
-                if (query.isNotBlank()) {
-                    // A row above the bar only when Enter does something the bar's icon doesn't say: make something,
-                    // open a web address. Searching or asking goes where the icon shows; a sum's answer is its own card.
-                    if ((enter is EnterAction.Make || enter is EnterAction.Open) && !commandMode && !miniAppCommand) {
-                        EnterRow(runtime, enter, query, selected = highlighted == -1) {
-                            when (enter) {
-                                // The bar sends it, to the chat or a terminal, and clears itself.
-                                EnterAction.Ask -> onAsk()
-                                is EnterAction.Make -> {
-                                    make(runtime, state, enter.making, enter.description)
-                                    done()
-                                }
-                                is EnterAction.Copy -> {
-                                    copyToClipboard(context, enter.answer)
-                                    done()
-                                }
-                                EnterAction.Web -> {
-                                    webSearch(context, query)
-                                    done()
-                                }
-                                is EnterAction.Open -> {
-                                    openWeb(context, enter.url)
-                                    done()
                                 }
                             }
                         }
@@ -1125,7 +1104,7 @@ internal fun SearchField(
 }
 
 /**
- * Every app, to browse: the tools in a row at the top, then the launcher's own apps, Linux's (or the offer to install
+ * Every app, to browse: the launcher's own apps, mini apps, web apps, Linux's (or the offer to install
  * it) and Android's A to Z, each under its section's label, as names ([icons] false) or an icon grid, with the letters
  * down the right edge to jump through Android's in both. The [work] tab lists the work profile's apps alone.
  */
@@ -1134,8 +1113,6 @@ private fun AppList(
     runtime: Runtime,
     linuxState: LinuxState,
     state: LauncherState,
-    /** The tools, in a row above the list. */
-    tools: List<AppHit>,
     handlers: AppHandlers,
     pullToClose: NestedScrollConnection,
     icons: Boolean,
@@ -1146,8 +1123,7 @@ private fun AppList(
     val android = runtime.androidApps.apps.filter { it.work == work }.map { AppHit.Android(it) }
     val entries = remember(android) { textEntries(android) }
     val launcher = if (work) emptyList() else ownApps(runtime)
-    // The widgets in the row above aren't listed again.
-    val widgets = if (work) emptyList() else widgetApps(runtime) - tools.toSet()
+    val widgets = if (work) emptyList() else widgetApps(runtime)
     val (webApps, linuxApps) = (if (!work && linuxState == LinuxState.Installed) linuxHits(runtime) else emptyList()).partition { (it as AppHit.Linux).app.isWebApp }
     // Above Android's letters, the strip reaches the top (the row and the launcher's apps), mini apps, web apps and Linux's apps.
     val letters = remember(entries, widgets.isEmpty(), webApps.isEmpty(), linuxApps.isEmpty()) {
@@ -1157,23 +1133,21 @@ private fun AppList(
     val scope = rememberCoroutineScope()
     val indexed = letters.size > 2
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        // The letters take their strip at the end; the grid gets the rest.
-        val columns = gridColumns(maxWidth - if (indexed) IndexWidth else 0.dp)
+        // The letters run along the bottom, under the apps; the grid has the whole width.
+        val columns = gridColumns(maxWidth)
         // Android's apps in the list's order, as the grid's rows.
         val sorted = remember(entries) { entries.map { it.hit } }
         // The list starts a fifth of the way down, under a large title, so its first rows are in a thumb's reach,
         // as One UI's lists start; scrolling takes the title away.
         val reach = maxHeight * 0.2f
-        val listHeight = maxHeight
         val androidRows = remember(sorted, columns) { sorted.chunked(columns) }
-        Row(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
             LazyColumn(
-                Modifier.weight(1f).fillMaxHeight().nestedScroll(pullToClose),
+                Modifier.weight(1f).fillMaxWidth().nestedScroll(pullToClose),
                 state = listState,
                 contentPadding = PaddingValues(bottom = 8.dp),
             ) {
                 item(key = "title") { ListTitle(if (work) "Work apps" else "Apps", reach) }
-                if (tools.isNotEmpty()) item(key = "tools") { ToolsRow(tools, handlers) }
 
                 fun iconRow(
                     key: String,
@@ -1185,15 +1159,19 @@ private fun AppList(
                     }
                 }
 
-                // The launcher's and Linux's few apps as icons under their label, a few rows rather than a long list, so
-                // Android's A to Z (by letter, as names) is a short scroll away.
+                // Each section under its label, as every row of the list is: icons, or icon and name; the strip's marks
+                // jump to them.
                 fun section(
                     title: String,
                     apps: List<AppHit>,
                 ) {
                     if (apps.isEmpty()) return
                     item(key = "s:$title") { Section(title) }
-                    apps.chunked(columns).forEachIndexed { r, cells -> iconRow("$title:$r", cells) }
+                    if (icons) {
+                        apps.chunked(columns).forEachIndexed { r, cells -> iconRow("$title:$r", cells) }
+                    } else {
+                        items(apps, key = { "a:" + it.key }) { hit -> TextAppRow(runtime, hit, handlers) }
+                    }
                 }
                 // Pilot OS's own apps: the chat, the store, Linux apps and settings.
                 section("Pilot OS", launcher)
@@ -1212,13 +1190,13 @@ private fun AppList(
                     items(entries, key = { "a:" + it.hit.key }) { entry -> TextAppRow(runtime, entry.hit, handlers, entry.letter) }
                 }
             }
-            // How many of the list's items a section takes: its label, then its rows of icons.
-            fun sectionItems(apps: List<AppHit>) = if (apps.isEmpty()) 0 else 1 + (apps.size + columns - 1) / columns
-            // The title, then the row of mini apps.
-            val head = 1 + if (tools.isNotEmpty()) 1 else 0
+            // How many of the list's items a section takes: its label, then its apps (rows of them as icons).
+            fun sectionItems(apps: List<AppHit>) = if (apps.isEmpty()) 0 else 1 + if (icons) (apps.size + columns - 1) / columns else apps.size
+            // The title.
+            val head = 1
             if (indexed) {
-                // Compact, at the bottom, where a thumb reaches it, as tall as its letters need (at most the list's height).
-                AlphabetIndex(letters, minOf(LetterRow * letters.size, listHeight - 16.dp), Modifier.align(Alignment.Bottom).padding(bottom = 8.dp)) { letter ->
+                // Under the apps, right above the bar, where a thumb already is.
+                AlphabetIndex(letters, Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp)) { letter ->
                     // The top, Linux's label after the tools and the launcher's apps, or Android's: their items end
                     // the list, so a letter's item counts back from the end (its label as names, its row as icons).
                     val item =
@@ -1245,11 +1223,8 @@ private const val MINI = '◆'
 private const val WEB = '◇'
 private const val LINUX = '›'
 
-/** The A–Z strip's width: wider than the letters, so a thumb finds it. */
-private val IndexWidth = 40.dp
-
-/** Each letter's share of the strip's height. */
-private val LetterRow = 22.dp
+/** The A–Z strip's height: taller than the letters, so a thumb finds it. */
+private val IndexHeight = 36.dp
 
 /** The work tab's label, and the switch stock drawers have there to pause work apps or turn them back on. */
 @Composable
@@ -1338,6 +1313,15 @@ private fun ListTitle(
     }
 }
 
+/** The icon pack's plate and the ink that reads on it, for the launcher's own glyph icons (AndroidAppCatalog.packPlate). */
+internal val LocalIconPlate = androidx.compose.runtime.staticCompositionLocalOf<Pair<ImageBitmap, Color>?> { null }
+
+/** The list's card: rounded on top, square where it meets the bar's card. */
+private val PanelShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+
+/** A list row's icon. */
+private val RowIconSize = 32.dp
+
 /** Room at a row's start for its letter, so every name lines up whether or not it starts a letter. */
 private val LetterGutter = 28.dp
 
@@ -1355,24 +1339,31 @@ private fun TextAppRow(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
-    // 40dp tall, the whole width a target: tighter than a settings row, still easy to hit.
+    val press = remember { MutableInteractionSource() }
+    val (icon, mask, glyph) = hit.icons(runtime)
+    // The whole width a target, its icon then its name, as every row of the list has them; it gives a little when pressed.
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 40.dp)
+            .heightIn(min = 44.dp)
+            .pressScale(press, to = 0.98f)
             .alpha(if (hit.paused(runtime)) PausedAlpha else 1f)
             .clip(CircleShape)
             .combinedClickable(
+                interactionSource = press,
+                indication = LocalIndication.current,
                 onClick = { handlers.launch(hit) },
                 onLongClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     menuOpen = true
                 },
-            ).padding(end = 8.dp, top = 6.dp, bottom = 6.dp),
+            ).padding(end = 8.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BasicText(letter?.toString().orEmpty(), Modifier.width(LetterGutter), style = Mono.copy(color = Palette.accent, fontSize = TextSize.Small, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center))
-        BasicText(hit.label, Modifier.weight(1f, fill = false), style = Mono.copy(fontSize = 20.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        AppIcon(hit.label, icon, mask, glyph, RowIconSize, hit.spoken)
+        Spacer(Modifier.width(14.dp))
+        BasicText(hit.label, Modifier.weight(1f, fill = false), style = Mono.copy(fontSize = 19.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (menuOpen) AppSheet(runtime, hit, handlers, onDismiss = { menuOpen = false })
     }
 }
@@ -1420,60 +1411,22 @@ private fun HitRow(
 }
 
 /**
- * The tools across the top of the app list, as MINIMAA lists its own: each a circle with its icon over its
- * name.
+ * The letters along the bottom of the list, as a row: a tap jumps to a letter, a drag along it scrubs through the list,
+ * the letters near the thumb rising out of the row and the one under it shown large above.
  */
-@Composable
-private fun ToolsRow(
-    tools: List<AppHit>,
-    handlers: AppHandlers,
-) {
-    // An equal share of the width each, so they sit centered across it, as MINIMAA's row does (settings › app list
-    // keeps it to four at most).
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        for (tool in tools) {
-            val glyph = (tool as? AppHit.Builtin)?.glyph ?: Icons.Tool
-            val press = remember { MutableInteractionSource() }
-            Column(
-                Modifier
-                    .weight(1f)
-                    .pressScale(press)
-                    .clip(LauncherStyle.shape(16.dp))
-                    .clickable(press, LocalIndication.current) { handlers.launch(tool) }
-                    .padding(vertical = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Box(Modifier.size(44.dp).clip(CircleShape).background(Palette.tonal), contentAlignment = Alignment.Center) {
-                    Image(glyph, null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(Palette.foreground))
-                }
-                BasicText(
-                    tool.label,
-                    Modifier.padding(top = 4.dp),
-                    style = Mono.copy(fontSize = TextSize.Small, textAlign = TextAlign.Center),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
-
-/** The letters down the list's right edge: touching or sliding along them jumps the list to that letter. */
 @Composable
 private fun AlphabetIndex(
     letters: List<Char>,
-    /** How tall the strip is: [LetterRow] a letter, or less if they don't fit. */
-    stripHeight: Dp,
     modifier: Modifier = Modifier,
     onPick: (Char) -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
     var current by remember { mutableStateOf<Char?>(null) }
     var finger by remember { mutableFloatStateOf(0f) }
-    var height by remember { mutableIntStateOf(1) }
-    val pick by rememberUpdatedState { y: Float ->
-        finger = y.coerceIn(0f, height.toFloat())
-        val letter = letters[(y / height * letters.size).toInt().coerceIn(0, letters.lastIndex)]
+    var width by remember { mutableIntStateOf(1) }
+    val pick by rememberUpdatedState { x: Float ->
+        finger = x.coerceIn(0f, width.toFloat())
+        val letter = letters[(x / width * letters.size).toInt().coerceIn(0, letters.lastIndex)]
         if (letter != current) {
             current = letter
             // A firm click per letter, so scrubbing can be felt.
@@ -1481,59 +1434,59 @@ private fun AlphabetIndex(
             onPick(letter)
         }
     }
-    // Wider than the letters, so a thumb finds it; a drag along it scrubs through the list.
     Box(
         modifier
-            .height(stripHeight)
-            .width(IndexWidth)
-            .onSizeChanged { height = it.height.coerceAtLeast(1) }
-            .pointerInput(letters) {
+            .height(IndexHeight)
+            .onSizeChanged { width = it.width.coerceAtLeast(1) }
+            // Not restarted by the list it scrolls (pick reads the latest letters), and the bubble goes whatever ends the touch.
+            .pointerInput(Unit) {
                 awaitEachGesture {
-                    val down = awaitFirstDown()
-                    down.consume()
-                    pick(down.position.y)
-                    while (true) {
-                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) break
-                        change.consume()
-                        pick(change.position.y)
+                    try {
+                        val down = awaitFirstDown()
+                        down.consume()
+                        pick(down.position.x)
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            change.consume()
+                            pick(change.position.x)
+                        }
+                    } finally {
+                        current = null
                     }
-                    current = null
                 }
             },
     ) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceEvenly, horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
             letters.forEachIndexed { i, letter ->
                 val active = letter == current
                 BasicText(
                     letter.toString(),
-                    Modifier
-                        .graphicsLayer {
-                            // The bar bends out around the finger: letters near it grow and lean into the list.
-                            val reach = height / letters.size * 4f
-                            val near = if (current == null) 0f else (1f - abs((i + 0.5f) * height / letters.size - finger) / reach).coerceAtLeast(0f)
-                            scaleX = 1f + near * 0.8f
-                            scaleY = scaleX
-                            translationX = -near * 28.dp.toPx()
-                        }.clip(CircleShape)
-                        .background(if (active) Palette.accent else Color.Transparent)
-                        .padding(horizontal = 6.dp),
-                    style = Mono.copy(fontSize = TextSize.Small, fontWeight = FontWeight.SemiBold, color = if (active) Palette.onAccent else Palette.foreground.copy(alpha = 0.7f)),
+                    Modifier.graphicsLayer {
+                        // Letters near the thumb grow and rise out of the row.
+                        val reach = width / letters.size * 3f
+                        val near = if (current == null) 0f else (1f - abs((i + 0.5f) * width / letters.size - finger) / reach).coerceAtLeast(0f)
+                        scaleX = 1f + near * 0.6f
+                        scaleY = scaleX
+                        translationY = -near * 10.dp.toPx()
+                    },
+                    // Faint until touched, so the list reads clean.
+                    style = Mono.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (active) Palette.accent else Palette.foreground.copy(alpha = if (current == null) 0.3f else 0.6f)),
                 )
             }
         }
-        // The letter under the finger, large beside it, as phones' contact lists show it.
+        // The letter under the thumb, large above it, as phones' contact lists show it.
         current?.let { letter ->
-            val bubble = 64.dp
+            val bubble = 56.dp
             BasicText(
                 letter.toString(),
                 Modifier
-                    .offset { IntOffset(-(bubble + 44.dp).roundToPx(), (finger - bubble.toPx() / 2).roundToInt()) }
+                    .offset { IntOffset((finger - bubble.toPx() / 2).roundToInt().coerceIn(0, (width - bubble.toPx()).roundToInt().coerceAtLeast(0)), -(bubble + 12.dp).roundToPx()) }
                     .size(bubble)
                     .clip(LauncherStyle.shape(18.dp))
                     .background(Palette.accent)
                     .wrapContentHeight(),
-                style = Mono.copy(fontSize = 32.sp, fontWeight = FontWeight.Bold, color = Palette.onAccent, textAlign = TextAlign.Center),
+                style = Mono.copy(fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Palette.onAccent, textAlign = TextAlign.Center),
             )
         }
     }
@@ -1566,8 +1519,15 @@ private fun AppIcon(
     spoken: String = label,
 ) {
     val mono = LauncherStyle.monochromeIcons
-    // In the adaptive icon shape the apps' own icons have, so the launcher's own apps sit among them as equals.
+    val plate = LocalIconPlate.current
+    // In the adaptive icon shape the apps' own icons have, or on the icon pack's plate, so the launcher's own apps sit
+    // among them as equals.
     when {
+        glyph != null && plate != null && !mono ->
+            Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+                Image(plate.first, spoken, Modifier.fillMaxSize())
+                Image(glyph, null, Modifier.size(size * 0.42f), colorFilter = ColorFilter.tint(plate.second))
+            }
         glyph != null ->
             Box(Modifier.size(size).clip(AdaptiveShape).background(if (mono) Palette.surface else Palette.tonal), contentAlignment = Alignment.Center) {
                 Image(glyph, spoken, Modifier.size(size / 2), colorFilter = ColorFilter.tint(if (mono) Palette.accent else Palette.foreground))

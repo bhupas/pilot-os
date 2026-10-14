@@ -52,8 +52,6 @@ internal fun WidgetTile(
     /** Where Linux stands, if the widget needs it and it isn't running: a placeholder keeps its cells. */
     waitsForLinux: LinuxState? = null,
     onInstallLinux: () -> Unit = {},
-    /** It opens a full view (a tool, or a widget's screen { }): its corner says so. */
-    opens: Boolean = false,
     /** A long press, where its home has no grid to take it (HomeHero). */
     onLongPress: (() -> Unit)? = null,
 ) {
@@ -106,8 +104,6 @@ internal fun WidgetTile(
             }
         } else {
             WidgetContent(instance, Modifier.fillMaxSize(), cells)
-            // Not every widget goes further: the ones that do carry a small mark, and appear in search.
-            if (opens) Image(Icons.Expand, "opens full screen", Modifier.align(Alignment.TopEnd).padding(9.dp).size(12.dp), colorFilter = ColorFilter.tint(Palette.muted))
         }
     }
 }

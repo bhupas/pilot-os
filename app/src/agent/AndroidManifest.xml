@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Builds that aren't for Play (debug, agent): full control of the phone for agents in Linux. Play's policy
      forbids the Accessibility API for agents, so the release build never has this. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <application>
-        <!-- Apart from home's gestures (GestureService, which reads nothing), so that service can stay on while
-             this one turns itself off when agents are done with it: banking apps won't open while it's on. -->
+        <!-- One "Pilot OS" switch in accessibility settings, not two: the agent service does home's gestures too here. -->
+        <service android:name="dev.omalauncher.GestureService" tools:node="remove" />
         <service
             android:name="dev.omalauncher.agent.AgentService"
             android:exported="true"

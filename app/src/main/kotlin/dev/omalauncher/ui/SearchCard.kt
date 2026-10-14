@@ -90,6 +90,8 @@ import java.util.Locale
 internal fun SearchCard(
     runtime: Runtime,
     modifier: Modifier = Modifier,
+    /** Its own glass card; false on the bar's card, which has the glass. */
+    framed: Boolean = true,
 ) {
     // The pages settings › home turned on, in its order; the agent's only while there's one to talk to.
     val pages = LauncherStyle.glancePages.filter { it != GlancePage.Agent || chatApp(runtime).isNotEmpty() }
@@ -121,7 +123,7 @@ internal fun SearchCard(
     Box(
         modifier
             .fillMaxWidth()
-            .frame(1.dp, Palette.border, radius = 28.dp)
+            .then(if (framed) Modifier.frame(1.dp, Palette.border, radius = 28.dp) else Modifier)
             .then(
                 if (showing == GlancePage.Date) {
                     Modifier.pointerInput(Unit) {
@@ -141,7 +143,7 @@ internal fun SearchCard(
                 },
             ),
     ) {
-        Glass()
+        if (framed) Glass()
         HorizontalPager(pager, Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 14.dp).height(64.dp)) { page ->
             Box(Modifier.fillMaxSize().padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
                 when (pages.getOrElse(page) { GlancePage.Toggles }) {

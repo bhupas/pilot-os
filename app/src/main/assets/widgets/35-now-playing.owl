@@ -76,7 +76,6 @@ widget "now playing" {
     if !short {
       Row {
         align: center
-        padding: [0, 0, 18, 0]   // the launcher's ↗ sits top right
         Text { text: "NOW PLAYING"; style: label; color: muted; weight: 1; maxLines: 1 }
       }
     }

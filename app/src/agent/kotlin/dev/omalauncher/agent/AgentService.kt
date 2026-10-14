@@ -59,11 +59,14 @@ class AgentService :
 
     override fun onServiceConnected() {
         AndroidBridge.screen = this
+        // This build has no separate gestures service: home's lock and notifications gestures go through this one.
+        dev.omalauncher.GestureService.instance = this
         stayOn()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
         if (AndroidBridge.screen === this) AndroidBridge.screen = null
+        if (dev.omalauncher.GestureService.instance === this) dev.omalauncher.GestureService.instance = null
         main.removeCallbacks(idleOff)
         main.post {
             overlay.show(null)
@@ -73,10 +76,15 @@ class AgentService :
     }
 
     /**
-     * Turns phone control off once agents have left it alone for [IDLE_OFF_MS]: banking apps refuse to open while a
-     * service that can read the screen is on. An agent that needs it again asks for it ([AndroidBridge]'s "off").
+     * Turns itself off once agents have left it alone for [IDLE_OFF_MS]: banking apps refuse to open while a service
+     * that can read the screen is on. An agent that needs it again asks for it ([AndroidBridge]'s "off"). A home
+     * gesture set to lock the screen needs it, so then it stays on.
      */
-    private val idleOff = Runnable { disableSelf() }
+    private val idleOff =
+        Runnable {
+            val lock = dev.omalauncher.ui.Gesture.Lock
+            if (lock !in listOf(dev.omalauncher.ui.LauncherStyle.doubleTap, dev.omalauncher.ui.LauncherStyle.swipeDown, dev.omalauncher.ui.LauncherStyle.longPress)) disableSelf()
+        }
 
     private fun stayOn() {
         main.removeCallbacks(idleOff)

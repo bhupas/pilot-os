@@ -1,5 +1,6 @@
 package dev.omalauncher.ui
 
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.graphicsLayer
@@ -132,6 +133,8 @@ internal fun PromptBar(
     highlighted: Int,
     onLaunch: (AppHit) -> Unit,
     modifier: Modifier = Modifier,
+    /** Over the field, on the bar's card, as Searcho's: the glance card's pages, or the shortcuts while searching. */
+    top: @Composable () -> Unit = {},
 ) {
     val context = LocalContext.current
     val speech = remember { Speech(context.applicationContext) }
@@ -308,6 +311,10 @@ internal fun PromptBar(
     val gap = with(LocalDensity.current) { HomeGap.roundToPx() }
     val edge = with(LocalDensity.current) { EdgeGap.roundToPx() }
     LaunchedEffect(frame, panelShown, gap, edge) { if (frame > 0 && !panelShown) state.barHeight = frame + gap + edge }
+    // While the list is up, the bar's card meets it: no gap above it, and its top corners square off to join it.
+    val barGap by animateDpAsState(if (panelShown) 0.dp else HomeGap, Motion.spatial(), label = "bar gap")
+    val topCorner by animateDpAsState(if (panelShown) 0.dp else 28.dp, Motion.spatial(), label = "bar corner")
+    val cardShape = RoundedCornerShape(topStart = topCorner, topEnd = topCorner, bottomStart = 28.dp, bottomEnd = 28.dp)
     // The whole bar and the gutter around it focus the field, not just the text: it's the main way in.
     Column(
         modifier
@@ -317,7 +324,7 @@ internal fun PromptBar(
                     focus.requestFocus()
                     keyboard?.show()
                 }
-            }.padding(start = EdgeGap, top = HomeGap, end = EdgeGap, bottom = EdgeGap),
+            }.padding(start = EdgeGap, top = barGap, end = EdgeGap, bottom = EdgeGap),
     ) {
         speech.error?.takeIf { !listening }?.let {
             BasicText(
@@ -333,28 +340,31 @@ internal fun PromptBar(
                 style = Mono.copy(color = Palette.red, fontSize = TextSize.Small),
             )
         }
-        if (listening && voice) {
-            VoiceBar(
-                speech.text,
-                { level.value },
-                onCancel = {
-                    speech.cancel()
-                    voice = false
-                },
-                // What's heard goes where Enter would send it, as hold-to-talk does.
-                onSend = {
-                    sendWhenDone = true
-                    speech.stop()
-                },
-                Modifier.onSizeChanged { frame = it.height },
-            )
-            return@Column
-        }
-        // GNOME's search entry: a pill of glass, as home's cards, the focus ring in the accent.
-        Box(Modifier.onSizeChanged { frame = it.height }.frame(2.dp, if (listening || focused) Palette.accent else Palette.border, radius = 34.dp)) {
+        // One card of glass, as home's other cards: [top] over the field. No ring when it's tapped: the cursor says so.
+        Box(Modifier.clip(cardShape).border(1.dp, Palette.border, cardShape)) {
             Glass()
-            Row(
+            Column {
+            top()
+            // Voice, on the same card: the field turns into what's heard over the waveform, then back.
+            if (listening && voice) {
+                VoiceRow(
+                    speech.text,
+                    { level.value },
+                    onCancel = {
+                        speech.cancel()
+                        voice = false
+                    },
+                    // What's heard goes where Enter would send it, as hold-to-talk does.
+                    onSend = {
+                        sendWhenDone = true
+                        speech.stop()
+                    },
+                    Modifier.onSizeChanged { frame = it.height },
+                )
+            } else Row(
                 Modifier
+                    // The field's row alone: what's on top says how much room it takes (LauncherState.cardHeight).
+                    .onSizeChanged { frame = it.height }
                     .fillMaxWidth()
                     .heightIn(min = PromptBarHeight)
                     .padding(start = 6.dp),
@@ -429,8 +439,9 @@ internal fun PromptBar(
                     level = { level.value },
                 )
             }
-            // Input level along the bottom edge while listening.
-            if (listening) {
+            }
+            // Input level along the bottom edge while listening with the field (hold-to-talk); the waveform shows it otherwise.
+            if (listening && !voice) {
                 val accent = Palette.accent
                 Box(
                     Modifier.matchParentSize().drawBehind {
@@ -517,7 +528,7 @@ internal fun MicButton(
                 }
             },
         contentAlignment = Alignment.Center,
-    ) { MicIcon(if (listening) Palette.background else Palette.foreground) }
+    ) { MicIcon(if (listening) Palette.background else Palette.muted) }
 }
 
 /** The microphone glyph, as AI apps' voice buttons show it. */
@@ -537,18 +548,28 @@ internal fun VoiceBar(
     onCancel: () -> Unit,
     onSend: () -> Unit,
     modifier: Modifier = Modifier,
-) = Box(modifier.frame(2.dp, Palette.accent, radius = 34.dp)) {
+) = Box(modifier.frame(2.dp, Palette.accent, radius = 28.dp)) {
     Glass()
-    Column {
-        if (heard.isNotBlank()) {
-            BasicText(heard, Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp), style = Mono.copy(fontSize = Mono.fontSize * 1.3f, color = Palette.foreground))
-        }
-        // As tall as the bar it replaces, so nothing around it moves.
-        Row(Modifier.fillMaxWidth().heightIn(min = PromptBarHeight).padding(horizontal = 4.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            RoundButton(Icons.Close, "cancel", Palette.foreground.copy(alpha = 0.08f), Palette.foreground, onCancel)
-            Waveform(level, Modifier.weight(1f).padding(horizontal = 10.dp))
-            RoundButton(Icons.Send, "send", Palette.accent, Palette.background, onSend)
-        }
+    VoiceRow(heard, level, onCancel, onSend)
+}
+
+/** [VoiceBar]'s inside, for a card that has its own glass: what's heard, over cancel, the waveform and send. */
+@Composable
+internal fun VoiceRow(
+    heard: String,
+    level: () -> Float,
+    onCancel: () -> Unit,
+    onSend: () -> Unit,
+    modifier: Modifier = Modifier,
+) = Column(modifier) {
+    if (heard.isNotBlank()) {
+        BasicText(heard, Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp), style = Mono.copy(fontSize = Mono.fontSize * 1.3f, color = Palette.foreground))
+    }
+    // As tall as the field it replaces, so nothing around it moves.
+    Row(Modifier.fillMaxWidth().heightIn(min = PromptBarHeight).padding(horizontal = 4.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+        RoundButton(Icons.Close, "cancel", Palette.foreground.copy(alpha = 0.08f), Palette.foreground, onCancel)
+        Waveform(level, Modifier.weight(1f).padding(horizontal = 10.dp))
+        RoundButton(Icons.Send, "send", Palette.accent, Palette.background, onSend)
     }
 }
 
@@ -628,8 +649,12 @@ private fun AgentPicker(
                 .padding(start = 12.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // The picked one's own mark, so the icon says which it is.
-            MarkIcon(appMark(runtime, engine?.app ?: agent?.app), if (engine == null && linux) Icons.Agent else Icons.Search)
+            // The picked one's own mark, so the icon says which it is; gray, as the bar's other icons.
+            when {
+                engine != null -> TargetIcon(runtime, engine.app, engine.label, tint = Palette.muted)
+                agent != null -> TargetIcon(runtime, agent.app, agent.name, agentIcon(agent), tint = Palette.muted)
+                else -> Image(if (linux) Icons.Agent else Icons.Search, null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(Palette.muted))
+            }
             // Down while closed, up while the menu is open above the bar.
             val turn by animateFloatAsState(if (open) 0f else 180f, Motion.fastSpatial(), label = "chevron")
             Image(Icons.Chevron, null, Modifier.padding(start = 2.dp).size(14.dp).graphicsLayer { rotationZ = turn }, colorFilter = ColorFilter.tint(Palette.muted))
@@ -668,7 +693,7 @@ private fun AgentPicker(
                     } else if (agents.isNotEmpty()) {
                         PickerLabel("Agents")
                         for (a in agents) {
-                            PickerRow(a.name, engine == null && a.bin == agent?.bin) {
+                            PickerRow(a.name, engine == null && a.bin == agent?.bin, lead = { TargetIcon(runtime, a.app, a.name, agentIcon(a), size = 20.dp) }) {
                                 pick {
                                     store.choose(a)
                                     runtime.themes.setSearchEngine(null)
@@ -678,7 +703,7 @@ private fun AgentPicker(
                     }
                     // Search engines: Enter opens the results in the default browser.
                     PickerLabel("Search engines")
-                    for (e in SearchEngine.entries) PickerRow(e.label, e == engine) { pick { runtime.themes.setSearchEngine(e) } }
+                    for (e in SearchEngine.entries) PickerRow(e.label, e == engine, lead = { TargetIcon(runtime, e.app, e.label, size = 20.dp) }) { pick { runtime.themes.setSearchEngine(e) } }
                     Box(Modifier.padding(vertical = 8.dp).fillMaxWidth().height(1.dp).background(Palette.border))
                     PickerRow("Search and agents", picked = false, icon = Icons.Gear) { pick(onManage) }
                 }
@@ -698,6 +723,8 @@ private fun PickerRow(
     label: String,
     picked: Boolean,
     icon: ImageVector? = null,
+    /** In place of [icon]: an agent's or an engine's mark. */
+    lead: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     Row(
@@ -711,7 +738,11 @@ private fun PickerRow(
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon != null) Image(icon, null, Modifier.padding(end = 12.dp).size(20.dp), colorFilter = ColorFilter.tint(Palette.foreground))
+        if (lead != null) {
+            Box(Modifier.padding(end = 12.dp).size(24.dp), contentAlignment = Alignment.Center) { lead() }
+        } else if (icon != null) {
+            Image(icon, null, Modifier.padding(end = 12.dp).size(20.dp), colorFilter = ColorFilter.tint(Palette.foreground))
+        }
         BasicText(
             label,
             Modifier.weight(1f),

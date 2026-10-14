@@ -253,7 +253,7 @@ private fun PermissionRow(
         Column(Modifier.weight(1f).padding(end = 8.dp)) {
             BasicText(permission.title, style = Mono.copy(fontSize = TextSize.Item))
             // Android's switch for it is in accessibility settings, under its own name: say so until it's on.
-            val why = if (permission == Permission.PhoneControl && !allowed) "${permission.why}. Turn on Pilot OS phone control" else permission.why
+            val why = if (permission == Permission.PhoneControl && !allowed) "${permission.why}. Turn on Pilot OS" else permission.why
             BasicText(why, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
         }
         if (allowed) {

@@ -23,7 +23,6 @@ widget "notes" {
     fill: true
     Row {
       align: center
-      padding: [0, 0, 18, 0]   // the launcher's ↗ sits top right
       Text { text: "NOTES"; style: label; color: muted; weight: 1; maxLines: 1 }
       Text { text: "${len(open)} TO DO"; style: label; color: accent; maxLines: 1; width: 80; align: end; visible: (cols ?? 3) >= 3 }
     }

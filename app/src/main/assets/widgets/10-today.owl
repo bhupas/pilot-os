@@ -80,7 +80,6 @@ widget "weather" {
     if !short {
       Row {
         align: center
-        padding: [0, 0, 18, 0]   // the launcher's ↗ sits top right
         Text { text: "WEATHER"; style: label; color: muted; weight: 1; maxLines: 1 }
         Text { text: cur == null ? "" : upper(area.areaName[0].value); style: label; color: muted; maxLines: 1; width: 96; align: end; visible: (cols ?? 3) >= 4 }
       }

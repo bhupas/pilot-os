@@ -51,7 +51,6 @@ widget "cal" {
     if !short && !narrow {
       Row {
         align: center
-        padding: [0, 0, 18, 0]   // the launcher's ↗ sits top right
         Text { text: "CALENDAR"; style: label; color: muted; weight: 1; maxLines: 1 }
       }
     }

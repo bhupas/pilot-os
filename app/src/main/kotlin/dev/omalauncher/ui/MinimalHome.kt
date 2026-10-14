@@ -227,7 +227,6 @@ private fun HeroWidget(
             onInstall = { engine.installDependencies(spec) },
             waitsForLinux = if (engine.waitsForLinux(spec)) linux else null,
             onInstallLinux = { state.linuxOpen = true },
-            opens = spec.program?.screen != null || engine.isTool(spec),
             onFix = { log -> editWidget(runtime, state, spec, dev.omalauncher.widgets.dependencyProblem(spec, log)) },
             onLongPress = {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)

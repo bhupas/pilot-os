@@ -12,7 +12,7 @@ import android.widget.Toast
 /**
  * Locks the screen and pulls down notifications for home's gestures: the only way an app may
  * lock the screen. It asks for no events and no window content, so it reads nothing. Builds with
- * the agent's service keep it apart from that one, which turns itself off when agents are done.
+ * the agent's service drop this one and let that service do it ([instance]), for one switch.
  */
 class GestureService : AccessibilityService() {
     override fun onServiceConnected() {
@@ -29,7 +29,7 @@ class GestureService : AccessibilityService() {
     override fun onInterrupt() {}
 
     companion object {
-        /** The service, while the user has it on. */
+        /** The service that performs the gestures: this one, or the agent's where the build has it. */
         @Volatile internal var instance: AccessibilityService? = null
 
         /** Locks the phone; without the service on, Android's accessibility settings, to turn it on. */
@@ -51,8 +51,9 @@ class GestureService : AccessibilityService() {
         }
 
         private fun askToEnable(context: Context) {
-            Toast.makeText(context, "Turn on Pilot OS gestures to lock the screen with a gesture", Toast.LENGTH_LONG).show()
-            dev.omalauncher.linux.openAccessibilitySettings(context, GestureService::class.java.name)
+            Toast.makeText(context, "Turn on Pilot OS to lock the screen with a gesture", Toast.LENGTH_LONG).show()
+            val service = if (BuildConfig.FULL_CONTROL) dev.omalauncher.linux.AndroidBridge.AGENT_SERVICE else GestureService::class.java.name
+            dev.omalauncher.linux.openAccessibilitySettings(context, service)
         }
     }
 }

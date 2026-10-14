@@ -176,6 +176,48 @@ fun SettingsScreen(
                             }.toTypedArray()
                         },
                     )
+                    // The bar's shortcuts while searching, as the glance card's pages: which, and in what order.
+                    val shortcutOrder = LauncherStyle.shortcutOrder
+                    val shortcutHidden = LauncherStyle.shortcutHidden
+                    Group(
+                        "search shortcuts",
+                        { SwitchRow(Icons.Search, "shortcuts while searching", LauncherStyle.shortcuts, store::setShortcuts) },
+                        *if (!LauncherStyle.shortcuts) {
+                            emptyArray()
+                        } else {
+                            shortcutOrder.mapIndexed { i, shortcut ->
+                                @Composable {
+                                    PickRow(
+                                        shortcut.icon,
+                                        shortcut.label,
+                                        on = shortcut !in shortcutHidden,
+                                        onToggle = { on -> store.setShortcutOrder(shortcutOrder, if (on) shortcutHidden - shortcut else shortcutHidden + shortcut) },
+                                        onMove = if (i > 0) ({ store.setShortcutOrder(shortcutOrder.toMutableList().apply { add(i - 1, removeAt(i)) }, shortcutHidden) }) else null,
+                                    )
+                                }
+                            }.toTypedArray()
+                        },
+                    )
+                    // Which apps "search in apps" holds: at most MAX_IN_APP_SEARCH, the others wait until one is off.
+                    val choices = inAppSearchChoices(runtime)
+                    if (LauncherStyle.shortcuts && BarShortcut.Apps !in shortcutHidden && choices.isNotEmpty()) {
+                        val picked = inAppSearches(runtime).map { it.first.pkg }
+                        Group(
+                            "search in apps",
+                            *choices.map { (search, app) ->
+                                @Composable {
+                                    PickRow(
+                                        Icons.Search,
+                                        app.label,
+                                        on = search.pkg in picked,
+                                        onToggle = { on -> runtime.themes.setInAppSearch(if (on) picked + search.pkg else picked - search.pkg) },
+                                        onMove = null,
+                                        enabled = search.pkg in picked || picked.size < MAX_IN_APP_SEARCH,
+                                    )
+                                }
+                            }.toTypedArray(),
+                        )
+                    }
                 }
                 SettingsPage.AppList -> {
                     Group(
@@ -189,45 +231,13 @@ fun SettingsScreen(
                             NavRow(Icons.Hidden, "hidden apps", (apps.hidden.size + runtime.hiddenApps.all.size).let { if (it == 0) "none · long-press an app to hide it" else "$it hidden from the app list" }, onHiddenApps)
                         },
                     )
-                    // Which widgets sit in the row atop the list, and in what order, as the glance card's pages.
-                    val row = toolRow(runtime).map { (it as AppHit.Builtin).file }
-                    // Every widget that opens as an app, the tools first.
-                    val tools = widgetApps(runtime).map { it as AppHit.Builtin }
-                    // The row's in its order, then the rest.
-                    val listed = row.mapNotNull { name -> tools.firstOrNull { it.file == name } } + tools.filter { it.file !in row }
-                    Group(
-                        "top row",
-                        { SwitchRow(Icons.Tool, "mini apps above the list", row.isNotEmpty()) { on -> store.setToolRow(if (on) null else emptyList()) } },
-                        // How full it is, so a dimmed one isn't a puzzle.
-                        *if (row.isEmpty()) emptyArray() else arrayOf<@Composable () -> Unit>({ BasicText(if (row.size < TOOL_ROW_MAX) "${row.size} of $TOOL_ROW_MAX picked" else "$TOOL_ROW_MAX of $TOOL_ROW_MAX picked: switch one off to pick another", Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 12.dp), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small)) }),
-                        *if (row.isEmpty()) {
-                            emptyArray()
-                        } else {
-                            listed.map { tool ->
-                                val name = tool.file
-                                val i = row.indexOf(name)
-                                val pick: @Composable () -> Unit = {
-                                    PickRow(
-                                        tool.glyph,
-                                        tool.label,
-                                        on = i >= 0,
-                                        // Four at most: with the row full, the others wait until one is switched off.
-                                        enabled = i >= 0 || row.size < TOOL_ROW_MAX,
-                                        onToggle = { on -> if (!on) store.setToolRow(row - name) else if (row.size < TOOL_ROW_MAX) store.setToolRow(row + name) },
-                                        onMove = if (i > 0) ({ store.setToolRow(row.toMutableList().apply { add(i - 1, removeAt(i)) }) }) else null,
-                                    )
-                                }
-                                pick
-                            }.toTypedArray()
-                        },
-                    )
                 }
                 SettingsPage.Style -> {
                     val packs = remember { listOf<Pair<String?, String>>(null to "none") + IconPack.installed(context) }
                     Group("theme", { NavRow(Icons.Appearance, "wallpaper and themes", "$theme · launcher, widgets, Linux and Android", onStyle) })
                     Group(
                         "icons",
-                        { ChoiceRow(Icons.Apps, "icon pack", packs.map { it.second }, packs.indexOfFirst { it.first == apps.iconPack }.coerceAtLeast(0)) { apps.useIconPack(packs[it].first) } },
+                        { ChoiceRow(Icons.Apps, "icon pack", packs.map { it.second }, packs.indexOfFirst { it.first == apps.iconPack }.coerceAtLeast(0)) { runtime.useIconPack(packs[it].first) } },
                         { SwitchRow(Icons.Image, "monochrome icons", LauncherStyle.monochromeIcons, store::setMonochromeIcons) },
                     )
                     Group(
@@ -246,7 +256,7 @@ fun SettingsScreen(
                         { ChoiceRow(Icons.Gear, "long press", LONG_PRESS.map { it.label }, LONG_PRESS.indexOf(LauncherStyle.longPress).coerceAtLeast(0)) { store.setLongPress(LONG_PRESS[it]) } },
                     )
                     BasicText(
-                        "Locking the screen needs Pilot OS gestures on in accessibility settings.",
+                        "Locking the screen needs Pilot OS on in accessibility settings.",
                         Modifier.padding(start = 4.dp, top = 8.dp, end = 4.dp),
                         style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
                     )

@@ -25,7 +25,6 @@ widget "notifications" {
       gap: 6
       fill: true
       Row {
-        padding: [0, 0, 18, 0]   // the launcher's ↗ sits top right
         Text { text: "NOTIFICATIONS"; style: label; color: muted; weight: 1 }
         Text { text: n.count; style: muted; width: 40; align: end }
       }

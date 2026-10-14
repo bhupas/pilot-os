@@ -149,7 +149,10 @@ private const val PRESSED_SCALE = 0.96f
 
 /** Shrinks a little while [interaction] is pressed and springs back on release: the press state of tiles, cards and buttons. */
 @Composable
-internal fun Modifier.pressScale(interaction: InteractionSource): Modifier = pressScale(interaction.collectIsPressedAsState().value)
+internal fun Modifier.pressScale(
+    interaction: InteractionSource,
+    to: Float = PRESSED_SCALE,
+): Modifier = pressScale(interaction.collectIsPressedAsState().value, to)
 
 /**
  * [pressScale] for taps handled by hand (detectTapGestures' onPress sets [pressed]). Big things, like a wide widget,

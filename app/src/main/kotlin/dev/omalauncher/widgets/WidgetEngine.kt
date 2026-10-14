@@ -101,7 +101,8 @@ class WidgetEngine(
     /** `persist` values, launcher-side like the grid layout, so widget files stay the agent's. */
     private val stateDir = File(context.filesDir, "widget-state")
     val specs = mutableStateListOf<WidgetSpec>()
-    private val instances = HashMap<String, WidgetInstance>()
+    // Observed, so a widget that starts after home is drawn (one that waited for Linux) shows without another change.
+    private val instances = mutableStateMapOf<String, WidgetInstance>()
     val layout = WidgetLayout(context)
     val shortcuts = Shortcuts(context, layout)
     val appWidgets = AppWidgets(context, layout)
@@ -182,7 +183,7 @@ class WidgetEngine(
     fun screenInstance(): Pair<WidgetSpec, WidgetInstance>? {
         val name = openScreen ?: return null
         val spec = specs.firstOrNull { it.file.name == name } ?: return null
-        return instance(spec)?.takeIf { it.program.screen != null || isTool(spec) }?.let { spec to it }
+        return instance(spec)?.takeIf { !it.program.terminal }?.let { spec to it }
     }
 
     /** The page on screen; widgets on it and its neighbours stay live, the rest pause. */
@@ -414,7 +415,10 @@ class WidgetEngine(
         // A tool's tile is its small view: a tap opens the whole tool.
         if (isTool(spec)) return openTool(spec)
         val inst = instance(spec) ?: return
-        spec.program?.onTap?.run(inst.root, emptyList())
+        // Its own action when it has one; otherwise every widget opens full screen: its screen { }, or its tile grown
+        // to the screen (WidgetScreen). A terminal tile takes its taps itself.
+        val onTap = inst.program.onTap
+        if (onTap != null) onTap.run(inst.root, emptyList()) else if (!inst.program.terminal) openScreen = spec.file.name
     }
 
     /** Signals a change in [dir]; conflated, so a burst of writes reloads once. */
@@ -600,8 +604,8 @@ class WidgetEngine(
             instances[spec.file.name] = inst
             inst.start(scope) { isLive(spec) }
         }
-        // A screen whose widget went away, stopped compiling or lost its screen { } closes.
-        if (openScreen?.let { name -> instances[name]?.takeIf { it.program.screen != null || specs.any { s -> s.file.name == name && isTool(s) } } } == null) openScreen = null
+        // A screen whose widget went away or stopped compiling closes; every other widget can show one (tap()).
+        if (openScreen?.let { name -> instances[name]?.takeIf { !it.program.terminal } } == null) openScreen = null
         // Stopped first: stopping saves persisted values, which forget() then deletes.
         previous.values.forEach { it.stop() }
         // A file deleted outside the launcher (an agent, rm) frees its spot, so it doesn't come back on top of

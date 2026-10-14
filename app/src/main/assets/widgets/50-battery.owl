@@ -31,7 +31,6 @@ widget "battery" {
     fill: true
     Row {
       align: center
-      padding: [0, 0, 18, 0]   // the launcher's ↗ sits top right
       Text { text: "BATTERY"; style: label; color: muted; weight: 1; maxLines: 1 }
       Text { text: bat.charging ? "CHARGING" : low ? "LOW" : ""; style: label; color: bat.charging ? green : red; maxLines: 1; width: 80; align: end }
     }

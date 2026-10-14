@@ -114,7 +114,6 @@ widget "fetch" {
       Row {
         gap: 8
         align: center
-        padding: [0, 0, 18, 0]   // the launcher's ↗ sits top right
         if !wide { Logo { arch: linux; size: 18 } }
         Text { text: "${user}@${host}"; font: mono; fontSize: 14; bold: true; color: accent; maxLines: 1; weight: 1 }
       }

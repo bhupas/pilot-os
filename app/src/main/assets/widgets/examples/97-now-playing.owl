@@ -93,7 +93,6 @@ widget "now playing" {
     Row {
       align: center
       gap: 6
-      padding: [0, 0, 18, 0]   // the launcher's ↗ sits top right
       if m.playing == true {
         Bars { }
       }

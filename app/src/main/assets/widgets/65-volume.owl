@@ -14,7 +14,6 @@ widget "volume" {
   Row {
     gap: 10
     fill: true
-    padding: [0, 0, 18, 0]   // the launcher's ↗ sits top right
     Text { text: "vol"; style: label; width: 28 }
     // One step per volume step of the phone; live sets the volume while dragging.
     Slider { value: v.muted ? 0 : v.level; step: 100 / v.steps; live: true; weight: 1; onChange: volume(value) }

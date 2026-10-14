@@ -65,8 +65,6 @@ internal class Previews(
                 install = null,
                 onInstall = {},
                 onFix = {},
-                // As on home, so an agent sees what the mark covers.
-                opens = spec.program?.screen != null,
             )
         }
 

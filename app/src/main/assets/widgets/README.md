@@ -360,8 +360,7 @@ background: home draws its glass (the wallpaper blurred, as the launcher's setti
 **Keep tiles from breaking.** In a `Row`, give the main text `weight: 1` so it gets the room
 and ends in "…" when it's too long; other texts take only what they need. Labels,
 big values and dates get `maxLines: 1`, and labels stay one short word, since a tile can be 3
-columns (about 100dp of text) wide. A tile that opens a full view gets the launcher's ↗ over its
-top-right corner: give its header row `padding: [0, 0, 18, 0]`. `align: center` centres a text
+columns (about 100dp of text) wide. `align: center` centres a text
 within its own width, so add `fill: width` to centre it in the tile.
 
 **Responsive.** The tile gets `cols` and `rows` (and `tileWidth`/`tileHeight` in dp). Show less
@@ -395,7 +394,6 @@ widget "water" {
     gap: 2
     fill: true
     Row {
-      padding: [0, 0, 18, 0]   // the launcher's ↗ sits top right
       Text { text: "WATER"; style: label; color: muted; weight: 1; maxLines: 1 }
     }
     Text { text: "${n} / 8"; fontSize: 40; maxLines: 1 }

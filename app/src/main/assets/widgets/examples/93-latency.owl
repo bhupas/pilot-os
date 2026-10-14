@@ -28,7 +28,6 @@ widget "latency" {
   Column {
     gap: 4
     Row {
-      padding: [0, 0, 18, 0]   // the launcher's ↗ sits top right
       Text { text: (cols ?? 6) >= 5 ? "LATENCY · 1.1.1.1" : "LATENCY"; style: label; color: muted; weight: 1; maxLines: 1 }
       Text {
         text: rtt == null ? "…" : ms == null ? "offline" : "${ms} ms"

@@ -1,5 +1,14 @@
 package dev.omalauncher.ui
 
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.AnimatedContent
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.drop
 import androidx.compose.runtime.snapshotFlow
@@ -115,7 +124,7 @@ fun LauncherRoot(
         val backdrop = remember(wallpaper) { wallpaper?.let { Backdrop(it) { state.wallpaperOffset } } }
         val system = LocalHapticFeedback.current
         val haptics = remember(system) { SettingHapticFeedback(system) }
-        CompositionLocalProvider(LocalBackdrop provides backdrop, LocalHapticFeedback provides haptics) {
+        CompositionLocalProvider(LocalBackdrop provides backdrop, LocalHapticFeedback provides haptics, LocalIconPlate provides runtime.androidApps.packPlate) {
             if (ready) DesktopScreen(runtime, state) else SetupScreen(runtime)
         }
     }
@@ -396,27 +405,11 @@ private fun DesktopScreen(
                 .imePadding()
                 .then(if (side != null) Modifier.wrapContentWidth().widthIn(max = ReadingWidth) else Modifier),
         ) {
-            // As Searcho's home: a card of glanceable pages right on the bar; the pages keep room for it, also while the
-            // panel covers it, so home's widgets stay put as the panel opens and closes.
+            // As Searcho's home: the glance card's pages on the bar's own card, over the field. The pages keep room for
+            // them (cardHeight, kept while searching), so home's widgets stay put as the panel opens and closes.
             val cardOn = LauncherStyle.glanceCard && LauncherStyle.glancePages.isNotEmpty() && side == null
-            val cardShown by remember(state) { derivedStateOf { state.drawer.value < 0.99f } }
             if (!cardOn) SideEffect { state.cardHeight = 0 }
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
-                // Under the panel: it fades and sinks as the panel rises, and comes back as the panel goes, rather than
-                // popping in at the end. Hidden while a terminal tile types: it would sit on the keyboard, over the tile.
-                if (cardOn && cardShown && runtime.terminals.active == null) {
-                    SearchCard(
-                        runtime,
-                        Modifier
-                            .onSizeChanged { state.cardHeight = it.height }
-                            .graphicsLayer {
-                                val progress = state.drawer.value.coerceIn(0f, 1f)
-                                alpha = 1f - progress
-                                translationY = progress * 24.dp.toPx()
-                            }.padding(horizontal = 12.dp)
-                            .padding(bottom = 8.dp),
-                    )
-                }
                 if (panelShown) {
                     AppPanel(
                         runtime = runtime,
@@ -425,19 +418,57 @@ private fun DesktopScreen(
                         highlighted = highlighted,
                         handlers = handlers,
                         onAsk = { state.promptRequest = PromptRequest.Send },
+                        // It unrolls out of the bar's card: shown from the card's edge up as it opens, rising a little.
                         modifier =
-                            Modifier.graphicsLayer {
-                                val progress = state.drawer.value
-                                alpha = progress.coerceAtMost(1f)
-                                translationY = (1f - progress) * size.height * 0.6f
-                            },
+                            Modifier
+                                .graphicsLayer {
+                                    val progress = state.drawer.value.coerceIn(0f, 1f)
+                                    alpha = progress
+                                    translationY = (1f - progress) * 48.dp.toPx()
+                                }.drawWithContent {
+                                    val progress = state.drawer.value.coerceIn(0f, 1f)
+                                    clipRect(top = size.height * (1f - progress)) { this@drawWithContent.drawContent() }
+                                },
                     )
                 }
             }
             // Hidden while a terminal tile types: it would sit on the keyboard, over the tile.
             if (runtime.terminals.active == null) {
                 // Insets itself by the grid gap, so it lines up with the tiles and the gap still takes taps.
-                PromptBar(runtime, state, search = search, highlighted = highlighted, onLaunch = handlers.launch)
+                PromptBar(
+                    runtime,
+                    state,
+                    search = search,
+                    highlighted = highlighted,
+                    onLaunch = handlers.launch,
+                    // On the bar's card: the glance card's pages while home shows, the shortcuts while searching, one
+                    // turning into the other as the panel opens.
+                    top = {
+                        AnimatedContent(
+                            panelShown,
+                            // The old one goes quickly first, so the two never show over each other.
+                            transitionSpec = {
+                                (fadeIn(tween(Motion.MEDIUM, delayMillis = BAR_SWAP_OUT)) + slideInVertically(Motion.spatial()) { it / 4 }) togetherWith
+                                    fadeOut(tween(BAR_SWAP_OUT)) using SizeTransform(clip = true) { _, _ -> Motion.spatial() }
+                            },
+                            label = "bar top",
+                        ) { searching ->
+                            when {
+                                searching && LauncherStyle.barShortcuts.isNotEmpty() ->
+                                    Column {
+                                        BarShortcuts(runtime, state, onAsk = { state.promptRequest = PromptRequest.Send })
+                                        BarDivider()
+                                    }
+                                !searching && cardOn ->
+                                    Column(Modifier.onSizeChanged { state.cardHeight = it.height }) {
+                                        SearchCard(runtime, framed = false)
+                                        BarDivider()
+                                    }
+                                else -> Spacer(Modifier.fillMaxWidth())
+                            }
+                        }
+                    },
+                )
             }
         }
     }
@@ -553,6 +584,13 @@ private fun StyleErrors(style: StyleStore) {
 }
 
 private const val MAX_ERRORS = 3
+
+/** How long the bar card's top takes to fade out before the other one comes in, in ms. */
+private const val BAR_SWAP_OUT = 90
+
+/** The hairline between the bar card's top and its field. */
+@Composable
+private fun BarDivider() = Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(1.dp).background(Palette.border))
 
 /** Back's name for the app list and search ([BackSwipe]). */
 private const val PANEL = "panel"

@@ -416,6 +416,14 @@ class Runtime(
         if (screens == 0) proot.procShim.setActive(false)
     }
 
+    /** Draws every icon from [name]'s pack from now on (Linux's too, in its look), or the apps' own for null. */
+    fun useIconPack(name: String?) {
+        androidApps.useIconPack(name)
+        linuxIcons.clear()
+        linuxMasks.clear()
+        scope.launch { refreshApps() }
+    }
+
     /** Rescans .desktop entries; the list only changes (and recomposes) when entries do. */
     suspend fun refreshApps() {
         if (!linux) return
@@ -434,7 +442,7 @@ class Runtime(
             withContext(Dispatchers.IO) {
                 missing.mapNotNull { app ->
                     val file = resolveLinuxIcon(proot.rootfs, app.icon!!) ?: return@mapNotNull null
-                    decodeIcon(file, size)?.let { Triple(app.id, adaptiveBitmap(it).asImageBitmap(), bitmapMask(it).asImageBitmap()) }
+                    decodeIcon(file, size)?.let { Triple(app.id, (androidApps.packWrap(it) ?: adaptiveBitmap(it)).asImageBitmap(), bitmapMask(it).asImageBitmap()) }
                 }
             }
         for ((id, icon, mask) in loaded) {

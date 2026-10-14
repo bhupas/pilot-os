@@ -59,7 +59,6 @@ Column {
   fill: true
   Row {
     align: center
-    padding: [0, 0, 18, 0]                                                 // room for the launcher's ↗
     Text { text: "WATER"; style: label; color: muted; weight: 1; maxLines: 1 }        // what it is, in capitals
     Text { text: "TODAY"; style: label; color: accent; maxLines: 1; width: 64; align: end } // optional
   }
@@ -124,8 +123,6 @@ Each of these has happened. Check for all of them before you're done.
 - **Text that wraps.** Labels, big values, names and dates get `maxLines: 1`. Keep labels to
   one short word. A 3-column tile has about 100dp for text, so write dates short
   (`fmtTime(t, "EEE d MMM")`).
-- **Text under the ↗.** Tiles that open a screen get the launcher's ↗ over their top-right
-  corner, so the header `Row` needs `padding: [0, 0, 18, 0]`.
 - **Colours that ignore the theme.** Hex colours and `rgb(...)` stay put when the user changes
   theme or switches light and dark. Use theme names only: `background`, `foreground`, `surface`,
   `border`, `muted`, `accent`, `red`, `green`...
@@ -145,7 +142,7 @@ Each of these has happened. Check for all of them before you're done.
 ## Check it
 
 After every save, run `owl-check <file>`. It prints errors, and the paths of PNGs of the tile
-(with the ↗) and of the screen. Look at both, fix what's off, and check again. The tile is drawn
+and of the screen. Look at both, fix what's off, and check again. The tile is drawn
 only at its size on home (owl-check has no size option), so check the 2x2 and 6x4 layouts against
 the numbers under The tile. Declare the
 packages that commands need in `requires { pacman: [...] }`. When it works, tell the user in two

@@ -1,5 +1,11 @@
 package dev.omalauncher.ui
 
+import androidx.compose.foundation.border
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloatAsState
+import dev.omalauncher.linux.LinuxState
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.semantics.semantics
@@ -151,37 +157,108 @@ internal fun inAppSearches(runtime: Runtime): List<Pair<InAppSearch, AndroidApp>
 internal const val MAX_IN_APP_SEARCH = 4
 
 /**
- * The shortcuts above the bar, as a browser's: one pill of round icon buttons, centered, that scrolls sideways when
- * there are more than fit.
+ * The bar's shortcuts while searching, on the bar's card above the field, as a browser's: search the web, ask the agent,
+ * "/" commands and apps that search themselves, as settings › home turns them on and orders them, tonal where Enter
+ * goes. Before typing, the web or the agent becomes where Enter goes and an app opens; after, they search what's typed.
  */
 @Composable
-internal fun ChipRow(content: @Composable RowScope.() -> Unit) =
-    Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
-        Row(
-            Modifier.clip(CircleShape).background(Palette.surface).horizontalScroll(rememberScrollState()).padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            content = content,
-        )
-    }
+internal fun BarShortcuts(
+    runtime: Runtime,
+    state: LauncherState,
+    onAsk: () -> Unit,
+) {
+    val context = LocalContext.current
+    val query = state.query
+    val typing = query.isNotBlank()
+    val slash = query.trimStart().startsWith("/")
+    val linux = runtime.bootstrap.state.collectAsState().value == LinuxState.Installed
+    val agent = runtime.agents.default.takeIf { linux }
+    // The engine Enter would search with; Google's when the agent has Enter.
+    val engine = LauncherStyle.searchEngine ?: SearchEngine.Google
+    val askHere = linux && LauncherStyle.searchEngine == null
 
-/** One round button in [ChipRow]: [icon] alone, [label] for screen readers; tonal while [selected] (where Enter goes). */
+    fun done() {
+        state.query = ""
+        state.closeNow()
+    }
+    // Centered while they fit, scrolling sideways once they don't.
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (shortcut in LauncherStyle.barShortcuts) {
+                when (shortcut) {
+                    // In "/" mode, either takes the bar back out of it to what was typed after "/", and becomes where Enter goes.
+                    BarShortcut.Search ->
+                        Chip("Search ${engine.label}", icon = { TargetIcon(runtime, engine.app, engine.label) }, selected = !askHere && !slash) {
+                            when {
+                                slash -> {
+                                    state.query = query.trimStart().removePrefix("/").trimStart()
+                                    runtime.themes.setSearchEngine(engine)
+                                }
+                                typing -> {
+                                    webSearch(context, query)
+                                    done()
+                                }
+                                else -> runtime.themes.setSearchEngine(engine)
+                            }
+                        }
+                    BarShortcut.Agent ->
+                        if (agent != null) {
+                            Chip("Ask ${agent.name}", icon = { TargetIcon(runtime, agent.app, agent.name, agentIcon(agent)) }, selected = askHere && !slash) {
+                                when {
+                                    slash -> {
+                                        state.query = query.trimStart().removePrefix("/").trimStart()
+                                        runtime.themes.setSearchEngine(null)
+                                    }
+                                    typing -> onAsk()
+                                    else -> runtime.themes.setSearchEngine(null)
+                                }
+                            }
+                        }
+                    // On while "/" is typed; tapped again, back to searching what was typed after it.
+                    BarShortcut.Commands ->
+                        Chip("Commands", icon = { ChipGlyph(Icons.Slash) }, selected = slash || !typing) {
+                            state.query = if (slash) query.trimStart().removePrefix("/") else "/" + query.trimStart()
+                        }
+                    BarShortcut.Apps -> {
+                        val apps = inAppSearches(runtime)
+                        if (apps.isNotEmpty()) {
+                            ChipDivider()
+                            InAppSearchChips(runtime, apps, if (slash) "" else query, onDone = ::done)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * One round button among the bar's shortcuts: [icon] alone, [label] for screen readers. Where Enter goes ([selected])
+ * shows in full; the others recede a little, with no fill behind either.
+ */
 @Composable
 internal fun Chip(
     label: String,
     icon: @Composable () -> Unit,
-    selected: Boolean = false,
+    selected: Boolean = true,
     onClick: () -> Unit,
 ) {
     val press = remember { MutableInteractionSource() }
+    val alpha by animateFloatAsState(if (selected) 1f else 0.5f, Motion.fade(), label = "shortcut")
     Box(
         Modifier
             .size(44.dp)
             .pressScale(press)
             .clip(CircleShape)
-            .then(if (selected) Modifier.background(Palette.tonal) else Modifier)
             .clickable(press, LocalIndication.current, onClickLabel = label, onClick = onClick)
-            .semantics { contentDescription = label },
+            .semantics {
+                contentDescription = label
+                this.selected = selected
+            }.graphicsLayer { this.alpha = alpha },
         contentAlignment = Alignment.Center,
     ) { icon() }
 }
@@ -191,29 +268,33 @@ internal fun Chip(
 internal fun ChipDivider() = Box(Modifier.padding(horizontal = 4.dp).size(width = 1.dp, height = 24.dp).background(Palette.border))
 
 /**
- * [pkg]'s icon as a one-color silhouette (its themed icon where it has one): the mark of a search engine or an agent,
- * from its app, so the bar shows which one is picked without its colors. Null when the app isn't on the phone.
+ * A search engine's or an agent's mark, in one color, so it's plain which one is picked without its colors: [app]'s
+ * icon as a silhouette (its themed icon where it has one), else the agent's icon in Linux ([linuxIcon]), else [label]'s
+ * first letter in a ring.
  */
-internal fun appMark(
+@Composable
+internal fun TargetIcon(
     runtime: Runtime,
-    pkg: String?,
-): androidx.compose.ui.graphics.ImageBitmap? {
-    pkg ?: return null
-    val app = runtime.androidApps.apps.firstOrNull { it.component.packageName == pkg && it.profile == null } ?: return null
-    return runtime.androidApps.masks[app.key]
+    app: String?,
+    label: String,
+    linuxIcon: String? = null,
+    size: androidx.compose.ui.unit.Dp = 22.dp,
+    tint: androidx.compose.ui.graphics.Color = Palette.foreground,
+) {
+    val mark =
+        app?.let { pkg -> runtime.androidApps.apps.firstOrNull { it.component.packageName == pkg && it.profile == null } }?.let { runtime.androidApps.masks[it.key] }
+            ?: linuxIcon?.let { name -> runtime.linuxApps.firstOrNull { it.icon == name } }?.let { runtime.linuxMasks[it.id] }
+    if (mark != null) {
+        Image(mark, null, Modifier.size(size + 4.dp), colorFilter = ColorFilter.tint(tint))
+    } else {
+        Box(Modifier.size(size).border(1.5.dp, tint, CircleShape), contentAlignment = Alignment.Center) {
+            BasicText(label.take(1).uppercase(), style = Mono.copy(fontSize = (size.value * 0.5f).sp, lineHeight = (size.value * 0.5f).sp, fontWeight = FontWeight.Bold, color = tint))
+        }
+    }
 }
 
-/** A one-color [mark] (see [appMark]), or [fallback] without one, at [size]. */
-@Composable
-internal fun MarkIcon(
-    mark: androidx.compose.ui.graphics.ImageBitmap?,
-    fallback: ImageVector,
-    size: androidx.compose.ui.unit.Dp = 22.dp,
-) = if (mark != null) {
-    Image(mark, null, Modifier.size(size + 4.dp), colorFilter = ColorFilter.tint(Palette.foreground))
-} else {
-    Image(fallback, null, Modifier.size(size), colorFilter = ColorFilter.tint(Palette.foreground))
-}
+/** [agent]'s icon in Linux's app list, for [TargetIcon]. */
+internal fun agentIcon(agent: dev.omalauncher.linux.Agent) = dev.omalauncher.linux.bundledIcon("agent-${agent.bin}")
 
 /** A glyph at a [Chip]'s icon size. */
 @Composable
