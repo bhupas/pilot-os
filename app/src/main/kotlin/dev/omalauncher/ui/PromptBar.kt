@@ -354,11 +354,11 @@ internal fun PromptBar(
         Box(
             Modifier
                 .graphicsLayer {
-                    shape = barShape(joined())
+                    shape = barShape(joined() > 0f)
                     clip = true
                 }.drawWithContent {
                     drawContent()
-                    drawOutline(barShape(joined()).createOutline(size, layoutDirection, this), border, style = Stroke(1.dp.toPx()))
+                    drawOutline(barShape(joined() > 0f).createOutline(size, layoutDirection, this), border, style = Stroke(1.dp.toPx()))
                 },
         ) {
             Glass()
@@ -478,10 +478,12 @@ internal fun PromptBar(
     }
 }
 
-/** The bar's card, its top corners squared off by [joined] (0 apart, 1 joined to the list above). */
-private fun barShape(joined: Float) = RoundedCornerShape(topStart = BarCorner * (1f - joined), topEnd = BarCorner * (1f - joined), bottomStart = BarCorner, bottomEnd = BarCorner)
+/** The bar's card, its top corners square while the list sits on it ([joined]), so the two read as one card. */
+private fun barShape(joined: Boolean) = if (joined) JoinedBar else LoneBar
 
 private val BarCorner = 28.dp
+private val LoneBar = RoundedCornerShape(BarCorner)
+private val JoinedBar = RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = BarCorner, bottomEnd = BarCorner)
 
 /** How long a press on the mic waits before it counts as hold-to-talk rather than a tap or a passing swipe. */
 private const val HOLD_MILLIS = 250L

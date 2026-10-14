@@ -1312,8 +1312,8 @@ private fun ListTitle(
     title: String,
     height: Dp,
 ) {
-    Box(Modifier.fillMaxWidth().height(height.coerceAtLeast(56.dp)).padding(start = 8.dp, bottom = 4.dp), contentAlignment = Alignment.BottomStart) {
-        BasicText(title, style = Mono.copy(fontSize = 32.sp, fontWeight = FontWeight.SemiBold))
+    Box(Modifier.fillMaxWidth().height(height.coerceAtLeast(48.dp)).padding(start = 12.dp, bottom = 4.dp), contentAlignment = Alignment.BottomStart) {
+        BasicText(title, style = Mono.copy(fontSize = 24.sp, fontWeight = FontWeight.SemiBold))
     }
 }
 

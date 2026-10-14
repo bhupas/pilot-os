@@ -424,8 +424,8 @@ private fun DesktopScreen(
                             Modifier
                                 .graphicsLayer {
                                     val progress = state.drawer.value.coerceIn(0f, 1f)
+                                    // Solid all the way, as the bar it comes out of: a fade would show home through it.
                                     translationY = (1f - progress) * size.height
-                                    alpha = (progress / PANEL_FADE).coerceAtMost(1f)
                                 }.drawWithContent {
                                     val left = (1f - state.drawer.value.coerceIn(0f, 1f)) * size.height
                                     clipRect(bottom = size.height - left + 1.dp.toPx()) { this@drawWithContent.drawContent() }
@@ -585,9 +585,6 @@ private fun StyleErrors(style: StyleStore) {
 }
 
 private const val MAX_ERRORS = 3
-
-/** How far the app list rises (as a share of opening) before it shows fully, fading in over the first stretch. */
-private const val PANEL_FADE = 0.25f
 
 /** How long the bar card's top takes to fade out before the other one comes in, in ms. */
 private const val BAR_SWAP_OUT = 90
