@@ -66,9 +66,15 @@ private fun brightnessToAlpha(bmp: Bitmap) {
         pixels[i] = v
         if (v > max) max = v
     }
-    for (i in pixels.indices) pixels[i] = ((pixels[i] * 255 / max) shl 24) or 0xffffff
+    // The dimmest share is a backdrop (a themed icon's dark tile), not the logo: dropped, so the logo stands alone.
+    val floor = max * MASK_FLOOR
+    val span = (max - floor).coerceAtLeast(1f)
+    for (i in pixels.indices) pixels[i] = (((pixels[i] - floor).coerceAtLeast(0f) * 255 / span).toInt().coerceIn(0, 255) shl 24) or 0xffffff
     bmp.setPixels(pixels, 0, w, 0, 0, w, h)
 }
+
+/** How much of a silhouette's brightest is backdrop, dropped from it. */
+private const val MASK_FLOOR = 0.3f
 
 /** Android's adaptive icon outline on this phone (One UI's squircle, Pixel's circle), in 100×100. */
 private val systemIconMask: android.graphics.Path by lazy { AdaptiveIconDrawable(ColorDrawable(), ColorDrawable()).iconMask }

@@ -334,7 +334,8 @@ internal fun PromptBar(
                     keyboard?.show()
                 }
             }.layout { measurable, constraints ->
-                val top = (HomeGap.roundToPx() * (1f - joined())).roundToInt()
+                // Closed at once as the list starts to come up, so no gap ever shows between the two.
+                val top = if (joined() > 0f) 0 else HomeGap.roundToPx()
                 val placeable = measurable.measure(constraints.offset(vertical = -top))
                 layout(placeable.width, placeable.height + top) { placeable.place(0, top) }
             }.padding(start = EdgeGap, end = EdgeGap, bottom = EdgeGap),
@@ -350,13 +351,13 @@ internal fun PromptBar(
         Box(
             Modifier
                 .graphicsLayer {
-                    shape = barShape(squared(joined()))
+                    shape = barShape(squared(joined() * state.heightPx, BarCorner.toPx()))
                     clip = true
                 }.drawWithContent {
                     drawContent()
                     // Joined, its outline goes on from the list's, open at the top, so the two have one outline and no seam.
                     val stroke = 1.dp.toPx()
-                    val square = squared(joined())
+                    val square = squared(joined() * state.heightPx, BarCorner.toPx())
                     if (square >= 1f) {
                         drawPath(openOutline(size, BarCorner.toPx(), stroke, openTop = true), border, style = Stroke(stroke))
                     } else {
@@ -514,9 +515,15 @@ internal fun openOutline(
     }
 }
 
-/** How square the bar's top corners are as the list opens ([opened], 0 to 1): eased over the first stretch, as the list comes out. */
-private fun squared(opened: Float): Float {
-    val t = (opened / SQUARE_BY).coerceIn(0f, 1f)
+/**
+ * How square the bar's top corners are as the list comes out of it, [risen] px (about): round while the list's own
+ * rounded top is still coming out, so the two curves meet, then square as its straight sides reach the bar.
+ */
+private fun squared(
+    risen: Float,
+    corner: Float,
+): Float {
+    val t = (risen * PANEL_SHARE / (corner * SQUARE_BY)).coerceIn(0f, 1f)
     return t * t * (3f - 2f * t)
 }
 
@@ -528,8 +535,11 @@ private fun barShape(square: Float) =
         else -> RoundedCornerShape(topStart = BarCorner * (1f - square), topEnd = BarCorner * (1f - square), bottomStart = BarCorner, bottomEnd = BarCorner)
     }
 
-/** How far the list opens (a share) by when the bar's top corners are square. */
-private const val SQUARE_BY = 0.2f
+/** How many corners' height the list rises by when the bar's top corners are square. */
+private const val SQUARE_BY = 1.3f
+
+/** About how much of the screen's height the list's card travels as it opens. */
+private const val PANEL_SHARE = 0.75f
 
 internal val BarCorner = 28.dp
 private val LoneBar = RoundedCornerShape(BarCorner)

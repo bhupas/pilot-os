@@ -672,12 +672,11 @@ private fun MiniHomeStyle(layout: HomeLayout) {
     Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         when (layout) {
             HomeLayout.Pages -> {
-                // The page dots, the clock, then page 1: the terminal over the calendar and the weather.
+                // The page dots, then page 1: the terminal over the calendar and the weather.
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally)) {
                     for (i in 0 until 3) Box(Modifier.size(width = if (i == 0) 8.dp else 3.dp, height = 3.dp).clip(CircleShape).background(ink.copy(alpha = if (i == 0) 0.8f else 0.4f)))
                 }
-                clock(13.sp)
-                terminal(Modifier.height(48.dp))
+                terminal(Modifier.height(56.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     tile(Modifier.weight(1f).height(46.dp))
                     tile(Modifier.weight(1f).height(46.dp), Palette.foreground)
@@ -702,9 +701,23 @@ private fun MiniHomeStyle(layout: HomeLayout) {
                 if (LauncherStyle.heroLow) hero(20.sp, 56.dp)
             }
         }
-        if (LauncherStyle.glanceCard) tile(Modifier.fillMaxWidth().height(22.dp))
-        // The search bar, on every style.
-        Box(Modifier.fillMaxWidth().height(16.dp).clip(CircleShape).background(glass))
+        // The bar's one card, on every style: the glance card's page over the field.
+        Column(Modifier.fillMaxWidth().clip(LauncherStyle.shape(10.dp)).background(glass).padding(horizontal = 6.dp, vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            if (LauncherStyle.glanceCard) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(Modifier.size(9.dp).clip(CircleShape).background(Palette.muted.copy(alpha = 0.5f)))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Box(Modifier.fillMaxWidth(0.6f).height(3.dp).clip(CircleShape).background(Palette.foreground.copy(alpha = 0.8f)))
+                        Box(Modifier.fillMaxWidth(0.8f).height(2.dp).clip(CircleShape).background(Palette.muted))
+                    }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(Modifier.size(6.dp).border(1.dp, Palette.muted, CircleShape))
+                Box(Modifier.weight(1f).height(3.dp).clip(CircleShape).background(Palette.muted.copy(alpha = 0.6f)))
+                Box(Modifier.size(width = 3.dp, height = 6.dp).clip(CircleShape).background(Palette.muted))
+            }
+        }
     }
 }
 

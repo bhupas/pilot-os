@@ -202,19 +202,23 @@ fun SettingsScreen(
                     val choices = inAppSearchChoices(runtime)
                     if (LauncherStyle.shortcuts && BarShortcut.Apps !in shortcutHidden && choices.isNotEmpty()) {
                         val picked = inAppSearches(runtime).map { it.first.pkg }
+                        // The picked ones in their order, which the arrows change, then the rest.
+                        val listed = picked.mapNotNull { pkg -> choices.firstOrNull { it.first.pkg == pkg } } + choices.filter { it.first.pkg !in picked }
                         Group(
                             "search in apps",
-                            *choices.map { (search, app) ->
-                                @Composable {
+                            *listed.map { (search, app) ->
+                                val i = picked.indexOf(search.pkg)
+                                val row: @Composable () -> Unit = {
                                     PickRow(
                                         Icons.Search,
                                         app.label,
-                                        on = search.pkg in picked,
+                                        on = i >= 0,
                                         onToggle = { on -> runtime.themes.setInAppSearch(if (on) picked + search.pkg else picked - search.pkg) },
-                                        onMove = null,
-                                        enabled = search.pkg in picked || picked.size < MAX_IN_APP_SEARCH,
+                                        onMove = if (i > 0) ({ runtime.themes.setInAppSearch(picked.toMutableList().apply { add(i - 1, removeAt(i)) }) }) else null,
+                                        enabled = i >= 0 || picked.size < MAX_IN_APP_SEARCH,
                                     )
                                 }
+                                row
                             }.toTypedArray(),
                         )
                     }

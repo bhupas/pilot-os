@@ -147,11 +147,11 @@ private val IN_APP_SEARCH =
 internal fun inAppSearchChoices(runtime: Runtime): List<Pair<InAppSearch, AndroidApp>> =
     IN_APP_SEARCH.mapNotNull { s -> runtime.androidApps.apps.firstOrNull { it.component.packageName == s.pkg && it.profile == null }?.let { s to it } }
 
-/** The ones by the bar: those picked in settings, or the first installed, at most [MAX_IN_APP_SEARCH]. */
+/** The ones by the bar: those picked in settings, in their order, or the first installed, at most [MAX_IN_APP_SEARCH]. */
 internal fun inAppSearches(runtime: Runtime): List<Pair<InAppSearch, AndroidApp>> {
     val all = inAppSearchChoices(runtime)
     val picked = LauncherStyle.inAppSearch
-    return (if (picked == null) all else all.filter { it.first.pkg in picked }).take(MAX_IN_APP_SEARCH)
+    return (if (picked == null) all else picked.mapNotNull { pkg -> all.firstOrNull { it.first.pkg == pkg } }).take(MAX_IN_APP_SEARCH)
 }
 
 /** How many apps sit by the bar, so the pill stays short. */
@@ -289,8 +289,15 @@ internal fun InAppSearchChips(
 ) {
     val context = LocalContext.current
     for ((search, app) in apps) {
-        // Its initial in a ring, as the web's and the agent's are, so the row reads as one.
-        Chip(app.label, icon = { TargetIcon(app.label, tint = shortcutInk(false)) }) {
+        // Its icon as a silhouette in the row's one color, so the row reads as one; its initial while it has none.
+        val mask = runtime.androidApps.masks[app.key]
+        Chip(app.label, icon = {
+            if (mask != null) {
+                Image(mask, null, Modifier.size(24.dp), colorFilter = ColorFilter.tint(shortcutInk(false)))
+            } else {
+                TargetIcon(app.label, tint = shortcutInk(false))
+            }
+        }) {
             if (query.isBlank()) runtime.androidApps.open(app) else open(context, search.intent(query.trim()).setPackage(search.pkg))
             onDone()
         }
