@@ -72,43 +72,67 @@ internal enum class VoiceReplies(
 internal object Voice {
     private var tts: android.speech.tts.TextToSpeech? = null
     private var ready = false
-    private var waiting: Pair<String, String?>? = null
+    private var waiting: Triple<String, String?, String>? = null
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
-    /** Reads [text] in [language] (a tag; null for the phone's), instead of anything being read. */
+    /** What's being read now, by the id it was read under (a reply's), so its button can stop it; null when quiet. */
+    var speaking by mutableStateOf<String?>(null)
+        private set
+
+    /** Reads [text] in [language] (a tag; null for the phone's) as [id], instead of anything being read. */
     fun say(
         context: Context,
         text: String,
         language: String?,
+        id: String = "reply",
     ) {
         if (text.isBlank()) return
         if (tts == null) {
             tts =
                 android.speech.tts.TextToSpeech(context.applicationContext) { status ->
                     ready = status == android.speech.tts.TextToSpeech.SUCCESS
-                    waiting?.let { (t, l) ->
+                    waiting?.let { (t, l, i) ->
                         waiting = null
-                        if (ready) speak(t, l)
+                        if (ready) speak(t, l, i)
                     }
+                }.apply {
+                    setOnUtteranceProgressListener(
+                        object : android.speech.tts.UtteranceProgressListener() {
+                            override fun onStart(utterance: String?) = main.post { speaking = utterance }.let {}
+
+                            override fun onDone(utterance: String?) = main.post { if (speaking == utterance) speaking = null }.let {}
+
+                            @Deprecated("Deprecated in Java")
+                            override fun onError(utterance: String?) = main.post { if (speaking == utterance) speaking = null }.let {}
+
+                            override fun onStop(
+                                utterance: String?,
+                                interrupted: Boolean,
+                            ) = main.post { if (speaking == utterance) speaking = null }.let {}
+                        },
+                    )
                 }
         }
-        if (ready) speak(text, language) else waiting = text to language
+        if (ready) speak(text, language, id) else waiting = Triple(text, language, id)
     }
 
     private fun speak(
         text: String,
         language: String?,
+        id: String,
     ) {
         val t = tts ?: return
         val locale = language?.takeIf { it.isNotBlank() }?.let(Locale::forLanguageTag) ?: Locale.getDefault()
         if (t.isLanguageAvailable(locale) >= android.speech.tts.TextToSpeech.LANG_AVAILABLE) t.language = locale
         // A long answer is read in part, as assistants do; the rest is on the screen.
-        t.speak(text.take(MAX_SPOKEN), android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "reply")
+        t.speak(text.take(MAX_SPOKEN), android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, id)
     }
 
-    /** Stops reading: the user speaks or sends again. */
+    /** Stops reading: the user speaks or sends again, or taps stop. */
     fun stop() {
         waiting = null
         tts?.stop()
+        speaking = null
     }
 
     private const val MAX_SPOKEN = 1500
@@ -171,11 +195,13 @@ class Speech(
         // The user speaks: whatever was being read aloud stops.
         Voice.stop()
         heardLanguage = null
-        // The language picked in the chat's settings, or every one the user speaks; a new pick is looked up again.
-        val picked = VoiceLanguage.get(context)
-        if (picked != forced) language = null
-        forced = picked
+        // The language picked in the chat's settings, or every one the user speaks; which recognizer knows them is
+        // looked up again each time (a quick check), as a pick or the phone's languages may have changed.
+        forced = VoiceLanguage.get(context)
         spoken = spokenLanguages(context)
+        language = null
+        onDevice = true
+        offline = false
         listen()
     }
 
@@ -210,10 +236,14 @@ class Speech(
     private var forced: String? = null
     private var spoken: List<String> = emptyList()
 
+    /** The connection failed: on the phone's own recognizer from then on, with what it has. */
+    private var offline = false
+
     private fun listen() {
         recognizer?.destroy()
+        val local = onDevice && onDeviceAvailable
         val r =
-            if (onDevice && onDeviceAvailable) {
+            if (local) {
                 SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
             } else {
                 SpeechRecognizer.createSpeechRecognizer(context)
@@ -227,6 +257,13 @@ class Speech(
             object : RecognitionSupportCallback {
                 override fun onSupportResult(support: RecognitionSupport) {
                     if (r !== recognizer) return
+                    // The phone's own recognizer hears only the languages it has installed: one it lacks (Danish, with
+                    // only English there) comes out as another. Then the regular one listens, which knows them all.
+                    if (local && !offline && lacksAny(support.installedOnDeviceLanguages)) {
+                        Log.i(TAG, "not every language is on the phone, using the regular recognizer")
+                        onDevice = false
+                        return listen()
+                    }
                     language = closestLanguage(support)
                     Log.i(TAG, "recognizing ${language ?: "the default language"}")
                     r.startListening(intent())
@@ -256,6 +293,10 @@ class Speech(
                     putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES, ArrayList(spoken))
                 }
             }
+
+    /** Whether a language listened for (the one picked, or all the user's) isn't in [installed]. */
+    private fun lacksAny(installed: List<String>) =
+        (forced?.let(::listOf) ?: spoken).any { wanted -> installed.none { it.substringBefore('-').equals(wanted.substringBefore('-'), ignoreCase = true) } }
 
     /**
      * The phone's language-region if supported, else the same language in another
@@ -342,7 +383,16 @@ class Speech(
                         fail("Speech isn't available in this language")
                     }
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> fail("Needs the microphone")
-                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> fail("Needs a connection")
+                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                    // Offline, the phone's own recognizer still hears the languages it has.
+                    if (!onDevice && onDeviceAvailable && !offline) {
+                        offline = true
+                        onDevice = true
+                        language = null
+                        listen()
+                    } else {
+                        fail("Needs a connection")
+                    }
                 else -> fail("Didn't catch that").also { Log.w(TAG, "speech recognition failed ($code)") }
             }
         }

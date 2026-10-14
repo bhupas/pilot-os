@@ -38,7 +38,9 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -94,6 +96,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -359,7 +362,7 @@ fun AgentChatScreen(
                                 session.ask?.let { ask -> item(key = "ask") { AskView(ask) { session.answer(it) } } }
                                 // A new message fades and slides into place rather than appearing.
                                 items(session.entries.asReversed(), key = { it.id }) {
-                                    Box(Modifier.animateItem(placementSpec = Motion.spatial())) { if (it is ChatEntry.Made) MadeCard(runtime, it, onDismiss) else Entry(it) }
+                                    Box(Modifier.animateItem(placementSpec = Motion.spatial())) { if (it is ChatEntry.Made) MadeCard(runtime, it, onDismiss) else Entry(it, actions = !(working && it === session.entries.lastOrNull())) }
                                 }
                             }
                         }
@@ -918,7 +921,11 @@ private fun ScheduledStrip(
 }
 
 @Composable
-private fun Entry(entry: ChatEntry) {
+private fun Entry(
+    entry: ChatEntry,
+    /** A reply's copy and read-aloud buttons: not while it's still being written. */
+    actions: Boolean = true,
+) {
     val context = LocalContext.current
     // A long press copies a message, as in chat apps.
     fun copies(text: String) = Modifier.combinedClickable(onLongClick = { copyToClipboard(context, text) }, onClick = {})
@@ -931,7 +938,12 @@ private fun Entry(entry: ChatEntry) {
                     style = Mono.copy(fontSize = TextSize.Item),
                 )
             }
-        is ChatEntry.Assistant -> Markdown(entry.text, Modifier.fillMaxWidth().then(copies(entry.text)).padding(horizontal = 2.dp))
+        is ChatEntry.Assistant ->
+            Column(Modifier.fillMaxWidth()) {
+                Markdown(entry.text, Modifier.fillMaxWidth().then(copies(entry.text)).padding(horizontal = 2.dp))
+                // Under a finished reply, as ChatGPT has them: copy it, and read it aloud (or stop it).
+                if (actions) ReplyActions(entry)
+            }
         // A quiet muted line per tool, its icon red when it failed.
         is ChatEntry.Work ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -968,6 +980,45 @@ private fun Entry(entry: ChatEntry) {
                 for (file in entry.files) PreviewImage(file, Modifier.weight(1f))
             }
     }
+}
+
+/** A reply's copy and read-aloud buttons: small and quiet, left under it; copied shows a check a moment, reading a stop. */
+@Composable
+private fun ReplyActions(entry: ChatEntry.Assistant) {
+    val context = LocalContext.current
+    val haptics = rememberHaptics()
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1500)
+            copied = false
+        }
+    }
+    val id = replyVoiceId(entry)
+    val reading = Voice.speaking == id
+    Row(Modifier.padding(top = 2.dp)) {
+        ReplyAction(if (copied) Icons.Check else Icons.Copy, if (copied) "copied" else "copy") {
+            copyToClipboard(context, entry.text)
+            haptics.confirm()
+            copied = true
+        }
+        ReplyAction(if (reading) Icons.Stop else Icons.Volume, if (reading) "stop reading" else "read aloud") {
+            if (reading) Voice.stop() else Voice.say(context, plainText(entry.text), VoiceLanguage.get(context), id)
+        }
+    }
+}
+
+@Composable
+private fun ReplyAction(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    val press = remember { MutableInteractionSource() }
+    Box(
+        Modifier.size(36.dp).pressScale(press).clip(CircleShape).clickable(press, LocalIndication.current, onClickLabel = label, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Image(icon, label, Modifier.size(18.dp), colorFilter = ColorFilter.tint(Palette.muted)) }
 }
 
 /** A picture the agent looked at, small enough for the chat; read off the main thread. */

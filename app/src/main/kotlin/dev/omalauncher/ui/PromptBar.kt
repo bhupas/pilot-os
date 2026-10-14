@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.offset
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.LocalIndication
@@ -89,6 +90,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
@@ -690,11 +692,13 @@ internal fun VoiceRow(
     modifier: Modifier = Modifier,
 ) = Row(modifier.fillMaxWidth().height(PromptBarHeight + 16.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
     RoundButton(Icons.Close, "cancel", Palette.foreground.copy(alpha = 0.08f), Palette.foreground, onCancel)
-    Box(Modifier.weight(1f).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
-        Waveform(level, Modifier.fillMaxWidth().graphicsLayer { alpha = if (heard.isBlank()) 1f else 0.3f })
+    // What's heard on its own line, the wave shrinking under it to make room, rather than the one over the other.
+    val wave by animateDpAsState(if (heard.isBlank()) 32.dp else 14.dp, label = "wave")
+    Column(Modifier.weight(1f).padding(horizontal = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (heard.isNotBlank()) {
-            BasicText(heard, Modifier.fillMaxWidth(), style = Mono.copy(fontSize = Mono.fontSize * 1.2f, color = Palette.foreground), maxLines = 1, overflow = TextOverflow.StartEllipsis)
+            BasicText(heard, Modifier.fillMaxWidth().padding(bottom = 6.dp), style = Mono.copy(fontSize = Mono.fontSize * 1.1f, color = Palette.foreground, textAlign = TextAlign.Center), maxLines = 1, overflow = TextOverflow.StartEllipsis)
         }
+        Waveform(level, Modifier.fillMaxWidth().height(wave))
     }
     RoundButton(Icons.Send, "send", Palette.accent, Palette.background, onSend)
 }

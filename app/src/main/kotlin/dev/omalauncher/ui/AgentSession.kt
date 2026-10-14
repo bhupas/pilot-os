@@ -56,6 +56,9 @@ internal fun signInCommand(bin: String) =
         else -> "$bin login"
     }
 
+/** What a reply is read aloud as, so its button knows it's the one being read. */
+internal fun replyVoiceId(entry: ChatEntry.Assistant) = "reply-${entry.id}"
+
 /** A model an agent offers, as the agent lists it: its id for the CLI, its name, what it's for, and the thinking levels it takes. */
 data class ChatModel(
     val id: String,
@@ -847,7 +850,9 @@ class AgentSession(
         val said = (entries.lastOrNull { it is ChatEntry.Assistant } as ChatEntry.Assistant?)?.text
         val reply = said?.lineSequence()?.firstOrNull { it.isNotBlank() }
         // Spoken to, it answers aloud too, in the language it was spoken to in.
-        readAloud?.let { language -> said?.let { Voice.say(runtime.context, plainText(it), language.ifBlank { null }) } }
+        readAloud?.let { language ->
+            (entries.lastOrNull { it is ChatEntry.Assistant } as ChatEntry.Assistant?)?.let { Voice.say(runtime.context, plainText(it.text), language.ifBlank { null }, replyVoiceId(it)) }
+        }
         readAloud = null
         when {
             watched -> {}
