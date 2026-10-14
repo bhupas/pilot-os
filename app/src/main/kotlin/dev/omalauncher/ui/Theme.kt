@@ -334,21 +334,22 @@ enum class Transparency(
     }
 }
 
-/** How blurred the wallpaper is behind the open app list. */
+/**
+ * Whether glass blurs the wallpaper behind it: on or off, never weaker, since a light blur behind a clear card looks
+ * smudged. How clear the cards are is [Transparency]'s.
+ */
 enum class Blur(
     /** Saved in preferences: never rename. */
     val id: String,
-    val label: String,
     val radius: Dp,
 ) {
-    Off("off", "off", 0.dp),
-    Light("light", "light", 20.dp),
-    Medium("medium", "medium", 40.dp),
-    Strong("strong", "strong", 72.dp),
+    Off("off", 0.dp),
+    Strong("strong", 72.dp),
     ;
 
     companion object {
-        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: Strong
+        // The old "light" and "medium" are on.
+        fun of(id: String?) = if (id == Off.id) Off else Strong
     }
 }
 

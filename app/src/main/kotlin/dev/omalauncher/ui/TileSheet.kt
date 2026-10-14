@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -170,7 +171,9 @@ internal fun TileSheet(
                                 layout(p.width, h) { p.place(0, 0) }
                             }.clipToBounds()
                     } else {
-                        Modifier.fillMaxSize()
+                        // Over a screen, it rides up on the keyboard whole (a mini app's Sheet with a field in it),
+                        // rather than growing under it frame by frame.
+                        Modifier.fillMaxSize().imePadding()
                     },
                 ),
         ) {
@@ -183,42 +186,46 @@ internal fun TileSheet(
                     .background(if (dock != null) Palette.background.copy(alpha = 0.7f) else Color.Black.copy(alpha = 0.4f))
                     .clickable(interactionSource = null, indication = null, onClick = ::dismiss),
             )
-            Column(
+            Box(
                 Modifier
                     .align(Alignment.BottomCenter)
-                    // Docked, it comes out from behind the bar as the list does (riseFromBar); else it rises a little.
+                    // Docked, it comes out from behind the bar as the list does (riseFromBar); else up from the bottom
+                    // edge, as Google's sheets do. Placed, not just drawn, lower, so its glass follows it.
                     .then(
                         if (dock != null) {
                             Modifier.riseFromBar { shown.value - pull / sheetHeight }
                         } else {
-                            Modifier.graphicsLayer { translationY = (1f - shown.value) * 64.dp.toPx() + pull }
+                            Modifier.layout { measurable, constraints ->
+                                val p = measurable.measure(constraints)
+                                layout(p.width, p.height) { p.place(0, ((1f - shown.value.coerceAtMost(1f)) * p.height + pull).roundToInt()) }
+                            }
                         },
                     ).onSizeChanged { sheetHeight = it.height.coerceAtLeast(1) }
                     .then(if (dock != null) Modifier.padding(horizontal = EdgeGap) else Modifier)
                     .widthIn(max = 640.dp)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                    .then(
-                        if (dock != null) {
-                            // The bar's card's own color and outline, open where it meets the bar.
-                            Modifier.background(Palette.surface.copy(alpha = cardAlpha)).drawWithContent {
-                                drawContent()
-                                drawPath(openOutline(size, BarCorner.toPx(), 1.dp.toPx(), openTop = false), border, style = Stroke(1.dp.toPx()))
-                            }
-                        } else {
-                            Modifier.background(Palette.popover)
-                        },
-                    )
+                    // The bar's card's own glass and outline, open at the bottom: where it meets the bar, or the screen's edge.
+                    .drawWithContent {
+                        drawContent()
+                        drawPath(openOutline(size, BarCorner.toPx(), 1.dp.toPx(), openTop = false), border, style = Stroke(1.dp.toPx()))
+                    }
                     // Taps on the sheet stay on it.
                     .clickable(interactionSource = null, indication = null) {}
-                    .then(if (dock == null) Modifier.navigationBarsPadding() else Modifier)
+                    // Over a screen, above the keyboard too, for a form in it (a mini app's Sheet).
+                    .then(if (dock == null) Modifier.navigationBarsPadding() else Modifier),
+            ) {
+                // Blurred and as clear as settings › appearance says, as the list and the bar are.
+                Glass()
+            Column(
+                Modifier
                     .heightIn(max = 560.dp)
                     .nestedScroll(pullDown)
                     .verticalScroll(rememberScrollState())
                     .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 16.dp),
             ) {
                 Box(Modifier.align(Alignment.CenterHorizontally).size(width = 36.dp, height = 4.dp).clip(CircleShape).background(Palette.muted))
-                Row(Modifier.padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (title.isNotEmpty() || icon != null) Row(Modifier.padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (icon != null) Box(Modifier.padding(end = 14.dp)) { icon() }
                     Column {
                         // As given: callers write it in sentence case, and names keep their owners' case ("eBay").
@@ -227,6 +234,7 @@ internal fun TileSheet(
                     }
                 }
                 Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp), content = content)
+            }
             }
         }
     }

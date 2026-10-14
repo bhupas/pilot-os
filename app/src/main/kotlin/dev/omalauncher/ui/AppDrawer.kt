@@ -96,6 +96,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -385,25 +388,31 @@ internal fun searchApps(
     query: String,
 ): BarSearch {
     if (query.isBlank()) return BarSearch(emptyList(), false)
-    // "/" is for commands, mini apps among them: "/notes", "/pomo", each by the start of its name.
-    val command = query.trimStart().removePrefix("/")
-    if (command.length < query.trimStart().length) {
-        val name = command.trim()
-        val minis = launcherApps(runtime).filter { it.itemKind == ItemKind.MiniApp && it.label.startsWith(name, ignoreCase = true) }
-        return BarSearch(minis, opensApp = name.isNotEmpty() && minis.isNotEmpty())
-    }
+    // After "/", only a search command finds apps, and only its kind: every one of them until something's typed after it.
+    val pool =
+        when (searchScope(query)?.first) {
+            SearchScope.Linux -> linuxHits(runtime).filterNot { (it as AppHit.Linux).app.isWebApp }
+            SearchScope.Mini -> launcherApps(runtime).filter { it.itemKind == ItemKind.MiniApp }
+            SearchScope.Contacts -> return BarSearch(emptyList(), false)
+            null -> if (slashCommand(query) != null) return BarSearch(emptyList(), false) else allApps(runtime) + homeWidgets(runtime)
+        }
+    val name = searchScope(query)?.second ?: query
+    if (name.isEmpty()) return BarSearch(pool.sortedBy { it.label.lowercase() }, false)
     val now = System.currentTimeMillis()
     val ranked =
         rankMatches(
-            allApps(runtime) + homeWidgets(runtime),
-            query,
+            pool,
+            name,
             { it.label },
             boost = { (runtime.usage.score(it.key, now) * 10).toInt() },
             alias = { it.alias },
             keywords = { it.keywords() },
         )
-    return BarSearch(ranked.map { it.first }, ranked.firstOrNull()?.let { isStrongMatch(it.second, query) } == true)
+    return BarSearch(ranked.map { it.first }, ranked.firstOrNull()?.let { isStrongMatch(it.second, name) } == true)
 }
+
+/** What's typed after a leading "/", trimmed ("" for "/" alone); null when the query isn't a command. */
+internal fun slashCommand(query: String): String? = query.trimStart().takeIf { it.startsWith("/") }?.drop(1)?.trim()
 
 /** What the app cells do: open, pin to home, and the Android app's shortcuts, name, info and uninstall. */
 internal class AppHandlers(
@@ -658,25 +667,28 @@ internal fun AppPanel(
         }
     val answer = remember(query) { Calculator.evaluate(query) }
     // Kept until the next results arrive, so the card doesn't blink with every letter typed.
-    val contacts by produceState(emptyList<Contact>(), query, contactsAllowed) {
-        if (!contactsAllowed || query.isBlank() || Calculator.isSum(query) || query.trimStart().startsWith("/")) {
+    // Typed as such, or after /contacts; no other command finds people.
+    val scoped = searchScope(query)
+    val person = if (scoped != null) scoped.second.takeIf { scoped.first == SearchScope.Contacts }.orEmpty() else if (slashCommand(query) != null) "" else query
+    val contacts by produceState(emptyList<Contact>(), person, contactsAllowed) {
+        if (!contactsAllowed || person.isBlank() || Calculator.isSum(person)) {
             value = emptyList()
             return@produceState
         }
         delay(120)
-        value = withContext(Dispatchers.IO) { Contacts.search(context, query, CONTACT_RESULTS) }
+        value = withContext(Dispatchers.IO) { Contacts.search(context, person, CONTACT_RESULTS) }
     }
     val whatsApp = runtime.androidApps.apps.firstOrNull { it.component.packageName == WHATSAPP && it.profile == null }
     // What Enter does with no app picked; the bar's picker decides between the agent and a search engine.
     val enter = enterAction(query, linux)
     // "/" and the start of a command: the commands card says what Enter does.
-    val commandMode = makeShortcut(query) == null && makeCommands(query).isNotEmpty()
-    // A mini app picked by "/": Enter opens it, so there's no row saying it would do something else.
-    val miniAppCommand = query.trimStart().startsWith("/") && search.hits.isNotEmpty()
+    val commandMode = makeShortcut(query) == null && (makeCommands(query).isNotEmpty() || scopeCommands(query).isNotEmpty())
+    // An app found by "/": Enter opens it, so there's no row saying it would do something else.
+    val miniAppCommand = slashCommand(query) != null && search.hits.isNotEmpty()
     // Anything to show while typing; else the card says so, calmly, rather than going blank.
     val found =
-        query.trimStart().startsWith("/") || search.hits.isNotEmpty() || answer != null || contacts.isNotEmpty() || searchSettings(query).isNotEmpty() ||
-            enter is EnterAction.Make || enter is EnterAction.Open || (!contactsAllowed && !contactsDeclined && query.any(Char::isLetter))
+        slashCommand(query) == "" || commandMode || search.hits.isNotEmpty() || answer != null || contacts.isNotEmpty() || searchSettings(query).isNotEmpty() ||
+            enter is EnterAction.Make || enter is EnterAction.Open || (!contactsAllowed && !contactsDeclined && (person.any(Char::isLetter) || scoped?.first == SearchScope.Contacts))
 
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         // Full width: a wide screen fits more icons in each row rather than leaving the sides empty.
@@ -691,7 +703,8 @@ internal fun AppPanel(
                         // As tall as it can be, typing or not, so it never jumps as results come and go.
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(top = 8.dp)
+                        // Room under the status bar, so the card's top reads as a card's and not the screen's edge.
+                        .padding(top = 20.dp)
                         .clip(PanelShape)
                         // Its outline open at the bottom, where the bar's card goes on with it: no line between them.
                         .drawWithContent {
@@ -715,7 +728,8 @@ internal fun AppPanel(
                         contentAlignment = Alignment.Center,
                     ) { Box(Modifier.size(width = 36.dp, height = 4.dp).clip(CircleShape).background(Palette.muted)) }
                     // The list and what's found fade into each other as typing starts or the bar is cleared.
-                    Crossfade(query.isBlank(), animationSpec = tween(Motion.SHORT), label = "panel") { browsing ->
+                    // Below the handle, fading in under it, so rows scroll away softly rather than under the handle.
+                    Crossfade(query.isBlank(), Modifier.padding(top = PanelTop).fadeTop(16.dp), animationSpec = tween(Motion.SHORT), label = "panel") { browsing ->
                     if (browsing) {
                         Column(Modifier.fillMaxSize().padding(start = 4.dp, end = 2.dp)) {
                             // Typing searches every profile, so the tabs show over the list alone.
@@ -735,7 +749,12 @@ internal fun AppPanel(
                             }
                         }
                     } else if (!found) {
-                        NothingFound(query, runtime.agents.default?.name)
+                        val agent = runtime.agents.default?.name
+                        when {
+                            scoped == null -> NothingFound("Nothing called “${query.trim()}”", if (agent != null) "Search the web or ask $agent, below" else "Search the web, below")
+                            scoped.second.isEmpty() -> NothingFound(scoped.first.title, "Type what to find")
+                            else -> NothingFound("Nothing called “${scoped.second}”", "Among ${scoped.first.title.lowercase()}")
+                        }
                     } else {
                         // What's found sits at the bottom, by the bar, the best right over it.
                         Column(Modifier.fillMaxSize().padding(horizontal = 4.dp), verticalArrangement = Arrangement.Bottom) {
@@ -747,8 +766,8 @@ internal fun AppPanel(
                                     state = listState,
                                     reverseLayout = true,
                                     modifier = Modifier.fillMaxWidth().nestedScroll(pullToClose),
-                                    // Clear of the card's handle at the top, so a label never sits under it.
-                                    contentPadding = PaddingValues(top = 28.dp, bottom = 4.dp),
+                                    // Clear of the fade at the top, so the last label reads whole.
+                                    contentPadding = PaddingValues(top = 16.dp, bottom = 4.dp),
                                 ) {
                                     // Bottom up, each group's label after it, as Pixel's search groups them: a sum's answer by the
                                     // bar, then the apps (best first), or the offer to make one when none matches; Searcho's "/"
@@ -763,8 +782,8 @@ internal fun AppPanel(
                                             }
                                         }
                                     }
-                                    // The best few apps, so people, settings and the rest fit too; "/" lists every mini app.
-                                    val hits = if (slash) search.hits else search.hits.take(SEARCH_APPS)
+                                    // The best few apps, so people, settings and the rest fit too; all of a search command's.
+                                    val hits = if (scoped != null) search.hits else search.hits.take(SEARCH_APPS)
                                     if (hits.isNotEmpty()) {
                                         if (LauncherStyle.textAppList) {
                                             // One card, the best match at its bottom by the bar (the list grows upward).
@@ -786,23 +805,26 @@ internal fun AppPanel(
                                                 }
                                             }
                                         }
-                                        item(key = "h:apps") { Section(if (slash) "Mini apps" else "Results") }
+                                        item(key = "h:apps") { Section(scoped?.first?.title ?: "Results") }
                                     }
-                                    if (slash && makeShortcut(query) == null) {
-                                        // "/" is command mode: the commands that what's typed could become, by the bar, then the
-                                        // quick settings above them, as Searcho's "/" shows them.
+                                    if (slash && makeShortcut(query) == null && scoped == null) {
+                                        // "/" is command mode: the commands that what's typed could become, by the bar, then (before
+                                        // anything's typed after it) the quick settings above them, as Searcho's "/" shows them.
+                                        val scopes = scopeCommands(query)
                                         val commands = makeCommands(query)
-                                        if (commands.isNotEmpty()) {
+                                        if (scopes.isNotEmpty() || commands.isNotEmpty()) {
                                             item(key = "make") {
-                                                CommandsCard(commands) { making ->
+                                                CommandsCard(scopes, commands, onScope = { state.query = "/${it.word} " }) { making ->
                                                     make(runtime, state, making, "")
                                                     done()
                                                 }
                                             }
                                             item(key = "h:make") { Section("Commands") }
                                         }
-                                        item(key = "toggles") { QuickToggles(onDone = ::done) }
-                                        item(key = "h:toggles") { Section("Quick settings") }
+                                        if (slashCommand(query) == "") {
+                                            item(key = "toggles") { QuickToggles(onDone = ::done) }
+                                            item(key = "h:toggles") { Section("Quick settings") }
+                                        }
                                     }
                                     val settingsHits = searchSettings(query)
                                     if (settingsHits.isNotEmpty()) {
@@ -812,7 +834,7 @@ internal fun AppPanel(
                                     if (contacts.isNotEmpty()) {
                                         item(key = "contacts") { ContactsCard(runtime, contacts, whatsApp, onDone = ::done) }
                                         item(key = "h:contacts") { Section("Contacts") }
-                                    } else if (!contactsAllowed && !contactsDeclined && answer == null && query.any(Char::isLetter) && !slash) {
+                                    } else if (!contactsAllowed && !contactsDeclined && answer == null && (person.any(Char::isLetter) || scoped?.first == SearchScope.Contacts)) {
                                         item(key = "contacts-allow") {
                                             AllowContactsRow(onAllow = { askContacts.launch(Manifest.permission.READ_CONTACTS) }, onNo = ::declineContacts)
                                         }
@@ -824,6 +846,8 @@ internal fun AppPanel(
                             if ((enter is EnterAction.Make || enter is EnterAction.Open) && !commandMode && !miniAppCommand) {
                                 EnterRow(runtime, enter, query, selected = highlighted == -1) {
                                     when (enter) {
+                                        is EnterAction.Scope -> state.query = "/${enter.scope.word} "
+                                        EnterAction.Stay -> {}
                                         // The bar sends it, to the chat or a terminal, and clears itself.
                                         EnterAction.Ask -> onAsk()
                                         is EnterAction.Make -> {
@@ -903,6 +927,16 @@ internal fun ResultRow(
 internal fun ResultCard(vararg rows: @Composable () -> Unit) = Box(Modifier.padding(vertical = 6.dp)) { GroupCard(*rows) }
 
 private const val CONTACTS_DECLINED = "contacts_declined"
+
+/** Where the list and what's found start in the card: under its handle. */
+private val PanelTop = 20.dp
+
+/** Fades what's drawn in from transparent over its top [height], as rows scroll away under the card's edge. */
+private fun Modifier.fadeTop(height: Dp) =
+    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+        drawContent()
+        drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black), endY = height.toPx()), blendMode = BlendMode.DstIn)
+    }
 private const val CONTACT_RESULTS = 3
 private const val WHATSAPP = "com.whatsapp"
 
@@ -924,6 +958,7 @@ private fun EnterRow(
     val icon =
         when (action) {
             is EnterAction.Make -> if (action.making == Making.App) Icons.Apps else Icons.Toolbox
+            is EnterAction.Scope, EnterAction.Stay -> Icons.Search
             is EnterAction.Copy -> Icons.Copy
             EnterAction.Web -> Icons.Search
             EnterAction.Ask -> Icons.Agent
@@ -938,6 +973,8 @@ private fun EnterRow(
                 } else {
                     Pair("Make ${action.making.what} with ${agent?.name ?: "an agent"}: ", action.description)
                 }
+            is EnterAction.Scope -> Pair(action.scope.finds, "")
+            EnterAction.Stay -> Pair("", "")
             is EnterAction.Copy -> Pair("Copy ", action.answer)
             EnterAction.Web -> Pair("Search ${LauncherStyle.searchEngine?.label ?: "the web"} for ", q)
             EnterAction.Ask -> if (agent == null) Pair("Ask an agent: install one first", "") else Pair("Ask ${agent.name}: ", q)
@@ -952,15 +989,39 @@ private fun EnterRow(
 }
 
 /**
- * The "/" commands that make something: each asks what it should do, then an agent makes it. Only "/" lists them,
- * so search itself stays to what's there.
+ * The "/" commands: those that search one kind of thing (contacts, Linux apps, mini apps), then those that make
+ * something, each asking what it should do before an agent makes it. Only "/" lists them, so search itself stays to
+ * what's there.
  */
 @Composable
 private fun CommandsCard(
+    scopes: List<SearchScope>,
     commands: List<Making>,
+    onScope: (SearchScope) -> Unit,
     onMake: (Making) -> Unit,
 ) {
+    val scopeRows =
+        scopes.map { scope ->
+            @Composable {
+                ResultRow(
+                    "/${scope.word}",
+                    scope.finds,
+                    icon = {
+                        RowIcon(
+                            when (scope) {
+                                SearchScope.Contacts -> Icons.Phone
+                                SearchScope.Linux -> Icons.Terminal
+                                SearchScope.Mini -> Icons.Tool
+                            },
+                            Palette.tonal,
+                        )
+                    },
+                    onClick = { onScope(scope) },
+                ) { KindTag(ItemKind.Tool) }
+            }
+        }
     ResultCard(
+        *scopeRows.toTypedArray(),
         *commands
             .map { making ->
                 @Composable {
@@ -1358,20 +1419,20 @@ internal val LocalIconPlate = androidx.compose.runtime.staticCompositionLocalOf<
 /** Typing found nothing: said in the middle of the card, with where to look instead (the shortcuts below it). */
 @Composable
 private fun NothingFound(
-    query: String,
-    agent: String?,
+    title: String,
+    line: String,
 ) = Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.entrance(from = 0.96f)) {
         Image(Icons.Search, null, Modifier.size(28.dp), colorFilter = ColorFilter.tint(Palette.muted))
         BasicText(
-            "Nothing called “${query.trim()}”",
+            title,
             Modifier.padding(top = 12.dp),
             style = Mono.copy(fontSize = TextSize.Item, textAlign = TextAlign.Center),
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
         BasicText(
-            if (agent != null) "Search the web or ask $agent, below" else "Search the web, below",
+            line,
             Modifier.padding(top = 4.dp),
             style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small, textAlign = TextAlign.Center),
         )

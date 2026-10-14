@@ -60,8 +60,49 @@ internal fun makeCommands(query: String): List<Making> {
     }
 }
 
+/** What a search command looks through: `/contacts`, `/linux` or `/mini`, then what to find among them. */
+internal enum class SearchScope(
+    val word: String,
+    /** What the command's row says it does. */
+    val finds: String,
+    /** The results' label. */
+    val title: String,
+) {
+    Contacts("contacts", "Search only your contacts", "Contacts"),
+    Linux("linux", "Search only Linux apps", "Linux apps"),
+    Mini("mini", "Search only mini apps", "Mini apps"),
+}
+
+/**
+ * A search command typed in full (`/linux`, `/linux cl`): what it looks through, and what to find there ("" for
+ * everything). A make shortcut wins, so `/mini app …` still makes one.
+ */
+internal fun searchScope(query: String): Pair<SearchScope, String>? {
+    if (makeShortcut(query) != null) return null
+    val q = query.trimStart()
+    if (!q.startsWith("/")) return null
+    val word = q.drop(1).takeWhile { !it.isWhitespace() }
+    val scope = SearchScope.entries.firstOrNull { it.word.equals(word, ignoreCase = true) } ?: return null
+    return scope to q.drop(1 + word.length).trim()
+}
+
+/** The search commands what's typed after "/" could still become, to tap instead of typing the rest. */
+internal fun scopeCommands(query: String): List<SearchScope> {
+    val typed = query.trimStart().lowercase()
+    if (!typed.startsWith("/") || typed.any(Char::isWhitespace) || searchScope(query) != null) return emptyList()
+    return SearchScope.entries.filter { "/${it.word}".startsWith(typed) }
+}
+
 /** What Enter does when no app is highlighted: make something, copy a sum's answer, ask the agent, or search the web. */
 internal sealed interface EnterAction {
+    /** Completes a search command (`/li` to `/linux `), for what to find to be typed after it. */
+    data class Scope(
+        val scope: SearchScope,
+    ) : EnterAction
+
+    /** In a search command: only what it finds, picked or tapped. */
+    data object Stay : EnterAction
+
     data class Make(
         val making: Making,
         val description: String,
@@ -82,7 +123,7 @@ internal sealed interface EnterAction {
 }
 
 /**
- * A make shortcut makes it (or, while one is still being typed, the first command it could become); a sum is
+ * A make shortcut makes it (or, while a command is still being typed, the first it could become); a sum is
  * answered wherever you are; otherwise the search engine picked in the bar, or the agent with Linux, the web without it.
  */
 internal fun enterAction(
@@ -90,6 +131,8 @@ internal fun enterAction(
     linux: Boolean,
 ): EnterAction =
     makeShortcut(query)?.let { (making, description) -> EnterAction.Make(making, description) }
+        ?: searchScope(query)?.let { EnterAction.Stay }
+        ?: scopeCommands(query).firstOrNull()?.let { EnterAction.Scope(it) }
         ?: makeCommands(query).firstOrNull()?.let { EnterAction.Make(it, "") }
         ?: Calculator.evaluate(query)?.let { EnterAction.Copy(Calculator.format(it)) }
         ?: webAddress(query)?.let { EnterAction.Open(it) }

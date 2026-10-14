@@ -301,19 +301,33 @@ class WidgetServices(
 
     /** Android hides the battery from the guest (/sys/class/power_supply), so expose it here. */
     /**
-     * The next week of events from the phone's calendars, soonest first: `{allowed, events: [{title, start, end,
-     * allDay, location, calendar}]}`, times in Unix seconds. Without calendar access, `allowed` is false.
+     * The next two months of events from the phone's calendars, soonest first, and the calendars an event can be added
+     * to: `{allowed, canWrite, events: [{id, title, start, end, allDay, location, calendar, calendarId, recurring}], calendars:
+     * [{id, name, account, kind}]}`, times in Unix seconds, `kind` google, local (on the phone only) or other. Without
+     * calendar access, `allowed` is false; without leave to add to it, `canWrite`.
      */
     private fun calendar(): Value {
         val allowed = context.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
-        if (!allowed) return Obj(mapOf("allowed" to bool(false), "events" to Lst(emptyList())))
+        val canWrite = context.checkSelfPermission(Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED
+        if (!allowed) return Obj(mapOf("allowed" to bool(false), "canWrite" to bool(canWrite), "events" to Lst(emptyList()), "calendars" to Lst(emptyList())))
         val now = System.currentTimeMillis()
-        val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().also { ContentUris.appendId(it, now - 12 * 3_600_000L); ContentUris.appendId(it, now + 7 * 86_400_000L) }.build()
-        val columns = arrayOf(CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN, CalendarContract.Instances.END, CalendarContract.Instances.ALL_DAY, CalendarContract.Instances.EVENT_LOCATION, CalendarContract.Instances.CALENDAR_DISPLAY_NAME)
+        val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().also { ContentUris.appendId(it, now - 12 * 3_600_000L); ContentUris.appendId(it, now + 62 * 86_400_000L) }.build()
+        val columns =
+            arrayOf(
+                CalendarContract.Instances.TITLE,
+                CalendarContract.Instances.BEGIN,
+                CalendarContract.Instances.END,
+                CalendarContract.Instances.ALL_DAY,
+                CalendarContract.Instances.EVENT_LOCATION,
+                CalendarContract.Instances.CALENDAR_DISPLAY_NAME,
+                CalendarContract.Instances.EVENT_ID,
+                CalendarContract.Instances.CALENDAR_ID,
+                CalendarContract.Instances.RRULE,
+            )
         val events = ArrayList<Value>()
         runCatching {
             context.contentResolver.query(uri, columns, null, null, "${CalendarContract.Instances.BEGIN} ASC")?.use { c ->
-                while (c.moveToNext() && events.size < 50) {
+                while (c.moveToNext() && events.size < 200) {
                     val end = c.getLong(2)
                     // Over already: only today's past events are any use, and not those.
                     if (end < now) continue
@@ -326,12 +340,98 @@ class WidgetServices(
                                 "allDay" to bool(c.getInt(3) != 0),
                                 "location" to (c.getString(4)?.takeIf { it.isNotBlank() }?.let(::Str) ?: Null),
                                 "calendar" to (c.getString(5)?.let(::Str) ?: Null),
+                                "id" to Num(c.getLong(6).toDouble()),
+                                "calendarId" to Num(c.getLong(7).toDouble()),
+                                // One of a series: changing it here would change them all.
+                                "recurring" to bool(!c.getString(8).isNullOrEmpty()),
                             ),
                         )
                 }
             }
         }.onFailure { Log.w("widgets", "cannot read the calendar", it) }
-        return Obj(mapOf("allowed" to bool(true), "events" to Lst(events)))
+        val calendars = ArrayList<Value>()
+        runCatching {
+            val writable = "${CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL} >= ${CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR} AND ${CalendarContract.Calendars.VISIBLE} = 1"
+            val cols = arrayOf(CalendarContract.Calendars._ID, CalendarContract.Calendars.CALENDAR_DISPLAY_NAME, CalendarContract.Calendars.ACCOUNT_NAME, CalendarContract.Calendars.ACCOUNT_TYPE)
+            context.contentResolver.query(CalendarContract.Calendars.CONTENT_URI, cols, writable, null, "${CalendarContract.Calendars.ACCOUNT_NAME} ASC")?.use { c ->
+                while (c.moveToNext()) {
+                    val kind =
+                        when (c.getString(3)) {
+                            "com.google" -> "google"
+                            CalendarContract.ACCOUNT_TYPE_LOCAL -> "local"
+                            else -> "other"
+                        }
+                    calendars +=
+                        Obj(mapOf("id" to Num(c.getLong(0).toDouble()), "name" to Str(c.getString(1) ?: ""), "account" to Str(c.getString(2) ?: ""), "kind" to Str(kind)))
+                }
+            }
+        }.onFailure { Log.w("widgets", "cannot list the calendars", it) }
+        return Obj(mapOf("allowed" to bool(true), "canWrite" to bool(canWrite), "events" to Lst(events), "calendars" to Lst(calendars)))
+    }
+
+    /**
+     * Adds an event to the phone's calendar [calendarId] (from the calendar source's `calendars`; the primary one when
+     * left out): [start] and [end] in Unix seconds (an hour, or the day, when [end] is left out).
+     */
+    private fun addEvent(
+        title: String,
+        start: Value?,
+        end: Value?,
+        allDay: Value?,
+        calendarId: Value?,
+    ) {
+        val event = eventValues(title, start, end, allDay) ?: return
+        (calendarId as? Num)?.v?.toLong()?.takeIf { it > 0 }?.let { event.put(CalendarContract.Events.CALENDAR_ID, it) }
+        writeCalendar { insertEvent(it, event) }
+    }
+
+    /** Changes the phone's event [id] (an event's `id` from the calendar source) to [title] at [start]. */
+    private fun editEvent(args: List<Value>) {
+        val id = (args[0] as? Num)?.v?.toLong() ?: return
+        val event = eventValues(args.getOrNull(1)?.toString() ?: return, args.getOrNull(2), args.getOrNull(3), args.getOrNull(4)) ?: return
+        writeCalendar { it.contentResolver.update(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id), event, null, null) }
+    }
+
+    /** Deletes the phone's event [id]. */
+    private fun deleteEvent(id: Value) {
+        val event = (id as? Num)?.v?.toLong() ?: return
+        writeCalendar { it.contentResolver.delete(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, event), null, null) }
+    }
+
+    /** An event's title and times as the calendar stores them: all-day ones from midnight UTC of their day. */
+    private fun eventValues(
+        title: String,
+        start: Value?,
+        end: Value?,
+        allDay: Value?,
+    ): android.content.ContentValues? {
+        val begin = ((start as? Num)?.v ?: return null).times(1000).toLong()
+        return android.content.ContentValues().apply {
+            put(CalendarContract.Events.TITLE, title)
+            if (allDay?.truthy == true) {
+                val day = java.time.Instant.ofEpochMilli(begin).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+                val midnight = day.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+                put(CalendarContract.Events.DTSTART, midnight)
+                put(CalendarContract.Events.DTEND, midnight + 86_400_000L)
+                put(CalendarContract.Events.ALL_DAY, 1)
+                put(CalendarContract.Events.EVENT_TIMEZONE, "UTC")
+            } else {
+                put(CalendarContract.Events.DTSTART, begin)
+                put(CalendarContract.Events.DTEND, (end as? Num)?.v?.times(1000)?.toLong() ?: (begin + 3_600_000L))
+                put(CalendarContract.Events.ALL_DAY, 0)
+                put(CalendarContract.Events.EVENT_TIMEZONE, java.util.TimeZone.getDefault().id)
+            }
+        }
+    }
+
+    /** Writes to the calendar now, or, without leave yet, asks and writes once it's given. */
+    private fun writeCalendar(write: (Context) -> Unit) {
+        if (context.checkSelfPermission(Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED) {
+            runCatching { write(context) }.onFailure { Log.w("widgets", "cannot change the calendar", it) }
+        } else {
+            pendingWrite = write
+            launcherAction?.invoke(CALENDAR_WRITE)
+        }
     }
 
     private fun battery(): Value {
@@ -406,6 +506,9 @@ class WidgetServices(
             "notify" -> notify(arg, args.getOrNull(1)?.takeIf { it != Null }?.toString())
             "torch" -> modes.torch(args[0])
             "share" -> share(arg)
+            "addEvent" -> addEvent(arg, args.getOrNull(1), args.getOrNull(2), args.getOrNull(3), args.getOrNull(4))
+            "editEvent" -> editEvent(args)
+            "deleteEvent" -> deleteEvent(args[0])
             // A widget's own taps are small steps (settings › gestures › haptics).
             "haptic" -> if (dev.omalauncher.ui.Haptics.allowed(small = true)) view?.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         }
@@ -492,6 +595,44 @@ class WidgetServices(
     companion object {
         /** Bumped when calendar access is granted, so calendar widgets read the events right away. */
         val calendarAccess = MutableStateFlow(0)
+
+        /** The launcher action that asks to write to the calendar, then adds the event waiting for it. */
+        const val CALENDAR_WRITE = "calendar:write"
+
+        /** A change a widget made before the calendar could be written to; made once it can. */
+        private var pendingWrite: ((Context) -> Unit)? = null
+
+        /** Leave to write to the calendar given (or not): makes the waiting change, if any. */
+        fun calendarWritable(context: Context, granted: Boolean) {
+            if (granted) calendarAccess.value++
+            val write = pendingWrite ?: return
+            pendingWrite = null
+            if (granted) runCatching { write(context) }.onFailure { Log.w("widgets", "cannot change the calendar", it) }
+        }
+
+        /** Into the calendar it names, else the phone's primary one or the first visible one it may add to; says so when there's none. */
+        private fun insertEvent(
+            context: Context,
+            event: android.content.ContentValues,
+        ) {
+            runCatching {
+                if (event.containsKey(CalendarContract.Events.CALENDAR_ID)) {
+                    context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, event)
+                    return
+                }
+                val calendars = CalendarContract.Calendars.CONTENT_URI
+                val writable = "${CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL} >= ${CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR} AND ${CalendarContract.Calendars.VISIBLE} = 1"
+                val id =
+                    context.contentResolver.query(calendars, arrayOf(CalendarContract.Calendars._ID), writable, null, "${CalendarContract.Calendars.IS_PRIMARY} DESC")?.use { c ->
+                        if (c.moveToFirst()) c.getLong(0) else null
+                    }
+                if (id == null) {
+                    Toast.makeText(context, "No calendar on the phone to add it to", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, android.content.ContentValues(event).apply { put(CalendarContract.Events.CALENDAR_ID, id) })
+            }.onFailure { Log.w("widgets", "cannot add to the calendar", it) }
+        }
     }
 }
 

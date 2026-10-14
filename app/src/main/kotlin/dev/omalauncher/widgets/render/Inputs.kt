@@ -185,7 +185,11 @@ internal fun InputNode(
         singleLine = true,
         textStyle = style.copy(color = color()),
         cursorBrush = SolidColor(Palette.accent),
-        keyboardOptions = KeyboardOptions(imeAction = if (onSubmit != null) ImeAction.Send else ImeAction.Done),
+        keyboardOptions =
+            KeyboardOptions(
+                keyboardType = if (p.observe("keyboard")?.toString() == "number") androidx.compose.ui.text.input.KeyboardType.Number else androidx.compose.ui.text.input.KeyboardType.Unspecified,
+                imeAction = if (onSubmit != null) ImeAction.Send else ImeAction.Done,
+            ),
         keyboardActions =
             KeyboardActions(onAny = {
                 onSubmit?.run(p.env, listOf(Str(field.text)))

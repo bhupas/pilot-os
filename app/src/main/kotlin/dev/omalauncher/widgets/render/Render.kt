@@ -297,6 +297,14 @@ private fun Element(
             }
         }
         "Box" -> Box(mod, contentAlignment = boxAlign(p.observe("align")?.toString())) { Nodes(el.children, env, inst, this) }
+        // The launcher's own sheet: Back, a swipe down or a tap beside it runs onDismiss. Only on a screen the user opened.
+        "Sheet" ->
+            if (LocalInputFocus.current) {
+                val dismiss = el.handlers["onDismiss"]
+                dev.omalauncher.ui.TileSheet(p.observe("title")?.toString().orEmpty(), null, onDismiss = { dismiss?.run(p.env, emptyList()) }) {
+                    Nodes(el.children, env, inst, this)
+                }
+            }
         "Grid" -> Grid(mod, (p.observe("columns")?.num() ?: 2.0).toInt().coerceIn(1, 12), (p.observe("gap")?.num() ?: 6.0).dp) { Nodes(el.children, env, inst, null) }
         "Text" -> TextNode(p, mod, parent)
         "Button" -> {

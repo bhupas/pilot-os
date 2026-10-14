@@ -89,6 +89,14 @@ sealed interface Stmt {
         val call: Expr,
         override val pos: Int,
     ) : Stmt
+
+    /** `if cond { ... } else { ... }` in a handler (owl 9). */
+    data class If(
+        val cond: Expr,
+        val then: List<Stmt>,
+        val orElse: List<Stmt>,
+        override val pos: Int,
+    ) : Stmt
 }
 
 /** Everything between a node's braces. */

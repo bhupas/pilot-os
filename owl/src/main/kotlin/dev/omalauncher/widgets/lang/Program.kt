@@ -285,6 +285,8 @@ class Program(
     /** The screen { } block: a full-screen view over the same globals, opened with screen(). */
     val screen: List<WNode>? = null,
     val screenTitle: Ev? = null,
+    /** The screen's onBack, run by Back instead of closing it; it calls close() itself (owl 9). */
+    val screenBack: Action? = null,
     val onTap: Action?,
     val triggers: List<Trigger>,
     /** Shell commands this widget can run, known without running it; for reviewing shared widgets. */

@@ -68,7 +68,7 @@ that read it redraw. Properties are separated by newlines or `;`.
 | `source sys = android.system every 5s` | the phone's state, polled: `{kernel, uptime, memory, storage, cpu, display, build, codename, patch, locale, timezone, launcher, theme, apps}`. `uptime` is in seconds; `memory` is `{total, used, available}` and `storage` `{total, used, free}`, in bytes; `cpu` is `{soc, maker, hardware, cores, abi, maxMhz}`; `display` is `{width, height, hz, dpi}`; `patch` is the security patch date, `launcher` this launcher's version, `theme` the Omarchy theme's name and `apps` how many Android apps are installed. See `20-fetch.owl` (owl 5) |
 | `source m = android.media` | what's playing in any app on the phone: `{available, playing, title, artist, album, app, package, position, duration, art}`, updated as it changes (`position` and `duration` in seconds; `art` goes in `Image { src: m.art }`). `available` is false until the user grants notification access; `media(...)` opens that setting then. See `examples/97-now-playing.owl` |
 | `source n = android.notifications` | the phone's notifications, newest first, updated as they come and go: `{available, count, items}`, each item `{key, app, package, profile, icon, title, text, time, clearable}` (`time` in Unix seconds; `profile` is `work` or `clone` for a notification from a work profile or a cloned app, else null; `icon` is the app's icon for `Image { src: i.icon }`, from that profile, owl 7). Ongoing ones (music, downloads) are left out. Needs the same notification access as media. See `examples/98-notifications.owl` (owl 4) |
-| `source c = android.calendar` | the phone's calendar: `{allowed, events}`, the next week's events soonest first, each `{title, start, end, allDay, location, calendar}` (times in Unix seconds), updated as they change. `allowed` is false until the user lets the launcher read the calendar: `launcher("calendar")` asks, and once allowed opens the Cal tool (owl 8) |
+| `source c = android.calendar` | the phone's calendars (Google's and those only on the phone): `{allowed, canWrite, events, calendars}`. `events` are the next two months' events soonest first, each `{id, title, start, end, allDay, location, calendar, calendarId, recurring}` (times in Unix seconds), updated as they change; `url("content://com.android.calendar/events/${e.id}")` opens one in the calendar app, to edit or delete it. `recurring` is true for one of a repeating series: open those in the calendar app, which asks whether to change one or all. `calendars` are those events can be added to, each `{id, name, account, kind}` with `kind` `google`, `local` or `other`. `allowed` is false until the user lets the launcher read the calendar: `launcher("calendar")` asks, and once allowed opens the Cal tool (owl 8). `canWrite` is false until it may add events: `launcher("calendar:write")` asks (owl 9) |
 | `source v = android.volume` | the media volume: `{level, muted, steps}` (`level` in percent, `steps` how many the phone has), updated as it changes. Set it with `volume(...)` (owl 4) |
 | `source a = android.alarm` | the next alarm set in any clock app: `{set, time, app}`, updated as it changes. `time` is in Unix seconds (`fmtTime(a.time, "EEE HH:mm")`, or `at a.time`), `app` the clock app's package (`androidApp(a.app)`); both null when no alarm is set (owl 7) |
 | `source m = android.modes` | the phone's modes: `{dnd, saver, ringer, torch}`, updated as they change. `dnd` is Do Not Disturb in any form, `saver` battery saver, `ringer` is `normal`, `vibrate` or `silent`, and `torch` is null on a phone without a flash. Switch the torch with `torch(...)` (owl 7) |
@@ -80,7 +80,7 @@ that read it redraw. Properties are separated by newlines or `;`.
 | `asset logo = base64"iVBOR..."` | an embedded image (under 2 MB) for `Image { src: logo }`, so the widget is one self-contained file |
 | `requires { pacman: ["jq", "curl"] }` | packages the widget's commands need; see Dependencies |
 | `meta { description: "..."; version: "1.0"; license: "MIT"; category: "news" }` | needed to publish to the widget store (see Sharing) |
-| `meta { owl: 8 }` | the language version the widget needs (this launcher has 8; the default is 1). Older launchers say "update the launcher" instead of failing on what they don't know. `Terminal` needs 2, `sprite` 3, triggers, `file`, `Slider`, `Input`, `android.notifications`, `android.volume`, `volume` and `notification` need 4, and `screen { }`, `screen()`, `close()`, `screenWidth` and `screenHeight` need 5, `Input`'s `focus`, `sh()` and `corners` 6, `android.alarm`, `android.modes`, `torch`, `share` and `haptic` 7, and `android.calendar` and `parseTime` 8 (from 8, text is Google Sans Flex unless `font: mono`); using them without declaring it is an error |
+| `meta { owl: 9 }` | the language version the widget needs (this launcher has 9; the default is 1). Older launchers say "update the launcher" instead of failing on what they don't know. `Terminal` needs 2, `sprite` 3, triggers, `file`, `Slider`, `Input`, `android.notifications`, `android.volume`, `volume` and `notification` need 4, and `screen { }`, `screen()`, `close()`, `screenWidth` and `screenHeight` need 5, `Input`'s `focus`, `sh()` and `corners` 6, `android.alarm`, `android.modes`, `torch`, `share` and `haptic` 7, `android.calendar` and `parseTime` 8 (from 8, text is Google Sans Flex unless `font: mono`), and `addEvent`, `editEvent`, `deleteEvent`, `Sheet`, `if` in handlers and a screen's `onBack` 9; using them without declaring it is an error |
 | `onTap: ...` | runs when the tile (not a button inside it) is tapped |
 | `screen { ... }` | a full-screen view of the widget, opened with `screen()`; see Screens (owl 5) |
 | `every 10s { ... }`, `at t { ... }`, `when c { ... }`, `on x { ... }` | statements that run without a tap; see Triggers |
@@ -219,7 +219,8 @@ when lists reorder), and `let x = ...` inside any node.
 | `Shader` | an AGSL shader, below. Fills the space unless sized |
 | `Spacer` | empty space: `size`, `width`, `height` or `weight` |
 | `Slider` | a horizontal slider: `value`, `min` (0), `max` (100), `step`, `color`, `track`, `live`. `onChange` gets the chosen `value` when the finger lifts, or at every step while dragging with `live: true`. Full width and 28 dp tall unless sized (owl 4) |
-| `Input` | a one-line text field: `text` (what it shows; replaces what's typed when it changes), `placeholder`, `color`, `fontSize`, `clear: true` (empty it after submitting), `focus: true` (focus it and raise the keyboard when the screen opens, or when `focus` turns true; only in a `screen { }`, owl 6). `onChange` gets the text as `value` as it's typed, `onSubmit` when the keyboard's send key is pressed (owl 4) |
+| `Sheet` | a bottom sheet over the screen, as Google's apps open a form or a choice: shown while it's in the tree (`if adding { Sheet { ... } }`), with a `title`, its nodes under it. `onDismiss` (needed) runs when Back, a swipe down or a tap beside it closes it: set the state that shows it back. Only in a `screen { }` (owl 9) |
+| `Input` | a one-line text field: `text` (what it shows; replaces what's typed when it changes), `placeholder`, `color`, `fontSize`, `clear: true` (empty it after submitting), `focus: true` (focus it and raise the keyboard when the screen opens, or when `focus` turns true; only in a `screen { }`, owl 6), `keyboard: "number"` (the number keys, for amounts and times like 1430; owl 9). `onChange` gets the text as `value` as it's typed, `onSubmit` when the keyboard's send key is pressed (owl 4) |
 | `Terminal` | a live terminal (foot) in the tile: `command` (default: the login shell), `fontSize` (points; foot.ini has 8). Fills the space unless sized. See below |
 
 Every node also takes:
@@ -243,7 +244,8 @@ Shader apply at draw time. Changing them, even every frame, costs no layout.
 Handlers assign state and run actions, separated by `;` or newlines. An action whose first
 value hasn't loaded yet (`…`) does nothing. After an action,
 the widget that ran it refreshes its sources; other widgets keep their own intervals:
-`onTap: { count = count + 1; run("notify-send hi") }`
+`onTap: { count = count + 1; run("notify-send hi") }`. From owl 9 they branch too:
+`onTap: { if done { count = 0 } else if count < 8 { count = count + 1; haptic() } else { notify("Done!") } }`.
 
 | action | does |
 |---|---|
@@ -258,7 +260,9 @@ the widget that ran it refreshes its sources; other widgets keep their own inter
 | `share(text)` | opens Android's share sheet with the text (owl 7) |
 | `haptic()` | a short tap of haptic feedback, if the user has touch feedback on (owl 7) |
 | `torch(true)` | turns the torch on or off; also `torch("toggle")`. Does nothing on a phone without a flash, or while the camera app holds it (owl 7) |
-| `launcher("style")` | opens a launcher screen: `style` (theme, background, home screen, terminal; `themes` too), `agents`, `store`, `drawer`, `chat` (the chat with the assistant), `linux` (the sheet that installs Linux), `calendar` (asks to read the calendar, then opens the Cal mini app) or `tool:name`, a mini app by its file name (`tool:pomo`) |
+| `editEvent(id, title, start, end, allDay)` / `deleteEvent(id)` | change or delete the phone's event `id` (an event's `id` from `android.calendar`), as `addEvent` takes its values; asks for leave first, as it does (owl 9) |
+| `addEvent(title, start, end, allDay, calendarId)` | adds an event to one of the phone's calendars (an `id` from `android.calendar`'s `calendars`; the primary one when left out): `start` and `end` in Unix seconds, `end` (or `null`) an hour later when left out, `allDay` `true` for the whole day of `start`. Without leave to write to the calendar, Android asks first and the event is added once allowed. A `null` title does nothing, so `addEvent(synced ? title : null, …)` adds only when the user wants it (owl 9) |
+| `launcher("style")` | opens a launcher screen: `style` (theme, background, home screen, terminal; `themes` too), `agents`, `store`, `drawer`, `chat` (the chat with the assistant), `linux` (the sheet that installs Linux), `calendar` (asks to read the calendar, then opens the Cal mini app), `calendar:write` (asks to add events to it; owl 9) or `tool:name`, a mini app by its file name (`tool:pomo`) |
 | `refresh()` | re-runs this widget's sources now |
 | `screen()` / `close()` | opens the widget's `screen { }` full screen, or closes it (owl 5) |
 | `media("toggle")` | controls what's playing: `toggle`, `play`, `pause`, `next`, `previous`, or `open` (brings up the player app) |
@@ -294,6 +298,10 @@ widget "weather" {
 
 - It opens in the launcher's window frame, titled with `title` (default: the widget's name),
   with a ✕. Back, Home and the ✕ close it; so does `close()`.
+- **Pages:** a screen shows one of several views with `if page == "list" { ... } else { ... }`
+  on a `state page`. Give it `onBack` so Back goes back a page first, closing on the first one:
+  `screen { title: "notes"; onBack: { if page == "list" { close() } else { page = "list" } } ... }`
+  (owl 9). Forms and choices open in a `Sheet` instead, over the page.
 - It's the same widget: it reads the same sources, state, lets and components as the tile,
   and a tap that changes state there changes the tile too. While it's open its sources keep
   running, whichever page the tile is on.
@@ -324,7 +332,7 @@ across its top) and found by search. A tap on the tile on home opens the mini ap
 - **`screen { title: "..." ... }`: the app.** This is what opens from the app list or the tile.
   It fills a phone screen, with the controls, lists and settings.
 
-Leave out `size`, `minSize` and `page`, and declare `meta { owl: 8 }`.
+Leave out `size`, `minSize` and `page`, and declare `meta { owl: 9 }`.
 
 **Look like Google's apps** (Material 3 Expressive, in the launcher's theme; the same rules as
 the launcher's own screens and agents' web apps, see DESIGN_SYSTEM.md in the Pilot OS docs).
@@ -343,6 +351,9 @@ aligned numbers. The launcher draws the screen's title, large at the top left: d
   `Text { text: "Start"; bold: true; align: center; background: accent; color: background; radius: 24; padding: [20, 12] }`
   with an `onTap`; a secondary one uses `background: mix(surface, accent, 0.22)` (tonal). Plain
   `Button` is fine in tiles.
+- **Work like Google's apps too, not only look like them:** adding, editing and deleting go the way
+  they do there, never inline in a list (no bare text field under it, no × on its rows): a form or
+  a choice opens in a `Sheet`.
 - **Tabs or a toggle group** are a `Row` of `Text`s with `weight: 1; align: center; radius: 20`,
   the picked one tonal. Switches are a 52x32 `Box` track (`radius: 16`) with a knob moved by
   `offset`: on, an `accent` track and a 24 dp `background` knob; off, a `muted` outline and a

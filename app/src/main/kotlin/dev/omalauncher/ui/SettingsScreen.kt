@@ -281,7 +281,7 @@ fun SettingsScreen(
                         "effects",
                         { ChoiceRow(Icons.Appearance, "dim wallpaper", DIM_LEVELS.map { if (it == 0) "off" else "$it%" }, DIM_LEVELS.indexOf(LauncherStyle.wallpaperDim).coerceAtLeast(0)) { store.setWallpaperDim(DIM_LEVELS[it]) } },
                         { ChoiceRow(Icons.Image, "transparency", Transparency.entries.map { it.label }, LauncherStyle.drawerTransparency.ordinal) { store.setDrawerTransparency(Transparency.entries[it]) } },
-                        { ChoiceRow(Icons.Appearance, "blur", Blur.entries.map { it.label }, LauncherStyle.drawerBlur.ordinal) { store.setDrawerBlur(Blur.entries[it]) } },
+                        { SwitchRow(Icons.Appearance, "blur", LauncherStyle.drawerBlur != Blur.Off) { store.setDrawerBlur(if (it) Blur.Strong else Blur.Off) } },
                     )
                 }
                 SettingsPage.Gestures -> {

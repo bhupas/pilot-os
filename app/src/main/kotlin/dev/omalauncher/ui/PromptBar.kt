@@ -112,6 +112,9 @@ import dev.omalauncher.linux.agentInvocation
 import dev.omalauncher.linux.inAgentHome
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -208,6 +211,8 @@ internal fun PromptBar(
         val hit = search.hits.getOrNull(highlighted)
         if (hit != null) return onLaunch(hit)
         when (val action = enterAction(text, linux)) {
+            is EnterAction.Scope -> state.query = "/${action.scope.word} "
+            EnterAction.Stay -> {}
             is EnterAction.Make -> {
                 make(runtime, state, action.making, action.description)
                 finish()
@@ -231,8 +236,8 @@ internal fun PromptBar(
     /** Moves the highlight up the panel (away from the bar) or back down; the ask row sits lowest. */
     fun pick(step: Int) {
         if (text.isBlank()) return
-        // Only among the apps shown: the best few, or every mini app after "/".
-        val shown = if (text.trimStart().startsWith("/")) search.hits.size else minOf(search.hits.size, SEARCH_APPS)
+        // Only among the apps shown: the best few, or all a search command finds.
+        val shown = if (searchScope(text) != null) search.hits.size else minOf(search.hits.size, SEARCH_APPS)
         state.picked = (highlighted + step).coerceIn(-1, shown - 1)
     }
 
@@ -339,7 +344,13 @@ internal fun PromptBar(
                     focus.requestFocus()
                     keyboard?.show()
                 }
-            }.layout { measurable, constraints ->
+            }
+            // A swipe up on it, the glance too, brings the app list as a swipe on home does (and not a tap's search).
+            .draggable(
+                orientation = Orientation.Vertical,
+                state = rememberDraggableState { dy -> state.dragBy(-dy / state.heightPx) },
+                onDragStopped = { velocity -> state.settle(velocity) },
+            ).layout { measurable, constraints ->
                 // Closed at once as the list starts to come up, so no gap ever shows between the two.
                 val top = if (joined() > 0f) 0 else HomeGap.roundToPx()
                 val placeable = measurable.measure(constraints.offset(vertical = -top))
@@ -403,7 +414,14 @@ internal fun PromptBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // The agent (with Linux) or a search engine, where Enter sends what's typed, as its icon at the bar's start.
-                AgentPicker(runtime, linux, onManage = { state.agentsOpen = true }, onSetUp = ::offerLinux)
+                AgentPicker(
+                    runtime,
+                    linux,
+                    onManage = { state.agentsOpen = true },
+                    onSetUp = ::offerLinux,
+                    // Out of "/" to what was typed after it, as the shortcuts did before typing hid them.
+                    onPicked = { state.query.trimStart().takeIf { it.startsWith("/") }?.let { state.query = it.removePrefix("/").trimStart() } },
+                )
                 // The keyboard's action key says the same: search for an engine, send to an agent.
                 val toWeb = LauncherStyle.searchEngine != null || !linux
                 val shown = if (listening) speech.text else text
@@ -747,6 +765,8 @@ private fun AgentPicker(
     onManage: () -> Unit,
     /** Without Linux: its install sheet, which brings the agents. */
     onSetUp: () -> Unit,
+    /** An agent or engine picked: where Enter goes now. */
+    onPicked: () -> Unit,
 ) {
     val store = runtime.agents
     val agent = store.default.takeIf { linux }
@@ -819,13 +839,19 @@ private fun AgentPicker(
                                 pick {
                                     store.choose(a)
                                     runtime.themes.setSearchEngine(null)
+                                    onPicked()
                                 }
                             }
                         }
                     }
                     // Search engines: Enter opens the results in the default browser.
                     PickerLabel("Search engines")
-                    for (e in SearchEngine.entries) PickerRow(e.label, e == engine, lead = { TargetIcon(e.label, size = 20.dp) }) { pick { runtime.themes.setSearchEngine(e) } }
+                    for (e in SearchEngine.entries) PickerRow(e.label, e == engine, lead = { TargetIcon(e.label, size = 20.dp) }) {
+                        pick {
+                            runtime.themes.setSearchEngine(e)
+                            onPicked()
+                        }
+                    }
                     Box(Modifier.padding(vertical = 8.dp).fillMaxWidth().height(1.dp).background(Palette.border))
                     PickerRow("Search and agents", picked = false, icon = Icons.Gear) { pick(onManage) }
                 }

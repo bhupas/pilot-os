@@ -28,6 +28,8 @@ top left; don't repeat it):
   a hairline `Spacer { height: 1; fill: width; background: border }` between rows.
 - **Pill buttons** (`radius: 24`): the main one `background: accent; color: background`, others on
   `surface`.
+- **Work like Google's apps, not only look like them:** add, edit and delete the way they do, never
+  inline in a list (see "The screen").
 - **Roomy and touchable:** 16 dp sides, 12 dp between cards, taps 48 dp or more.
 - **Colour only from the theme's names** (accent, surface, border, foreground, muted, red, green…),
   never hex, so a theme change changes the widget too.
@@ -41,7 +43,7 @@ row of chips.
   home, and a `screen { title: "..." }` that opens full screen. Tell the user it's a widget that
   opens as a mini app (in the app list and search). When they ask for an app, it's a web app: see the `pilot-os-apps` skill. The launcher pins a new one to the home page and lists it in the app list and
   search.
-- Start with `meta { owl: 8; icon: "..."; description: "..." }`. Icons: `notes`, `math`, `calendar`, `timer`, `counter`, `music`, `weather`, `web`, `battery`, `terminal`, `agent`, `volume`, `notifications`, `focus` or `updates`.
+- Start with `meta { owl: 9; icon: "..."; description: "..." }`. Icons: `notes`, `math`, `calendar`, `timer`, `counter`, `music`, `weather`, `web`, `battery`, `terminal`, `agent`, `volume`, `notifications`, `focus` or `updates`.
   Leave out `size`, `minSize` and `page`.
 - **A new one gets a new name:** no `.owl` file in `~/.config/pilot-os/widgets/` (the widgets
   on home) or its `mini-apps/` folder (the ones with a full screen) may have it yet; `examples/` there
@@ -106,11 +108,19 @@ Follow "Look and feel" above; in the widget language that is:
 - **Selected or highlighted** (a picked tab or chip, a summary card): the tonal colour,
   `background: mix(surface, accent, 0.22)`, the same tint apps use for `secondary`.
 - **Buttons:**
-  - Primary pills: `Text { bold: true; align: center; background: accent; color: background;
-    radius: 24; padding: [0, 14]; onTap: ... }`.
+  - Primary pills: `Text { bold: true; maxLines: 1; background: accent; color: background;
+    radius: 24; padding: [24, 12]; onTap: ... }`; the padding centres the label.
   - Secondary: `background: mix(surface, accent, 0.22)` (tonal) or `surface`.
   - Tabs: a `Row` of `Text { weight: 1; align: center; radius: 20; padding: [0, 10] }`, the picked
     one tonal.
+- **Forms and choices** open in a sheet over the screen, as Google's apps do:
+  `if editing { Sheet { title: "New event"; onDismiss: editing = false; ... } }`, its `Input`
+  with `focus: true` and its buttons at the bottom (Cancel tonal, Save primary; Delete in red when it
+  changes something that exists). Tapping an item opens it there to change or delete.
+  Numbers and times are typed on `keyboard: "number"`.
+- **More than one view:** pages on a `state page` (`if page == "list" { ... } else { ... }`), and
+  the screen's `onBack: { if page == "list" { close() } else { page = "list" } }`, so Back steps
+  back a page before it closes. Handlers branch with `if ... { } else { }`. All owl 9.
 - **Text:** sentence case everywhere. Use `font: mono` only for code or columns of figures.
 - **Data:** keep it with `persist`, and store times as Unix seconds.
 
@@ -128,7 +138,8 @@ Each of these has happened. Check for all of them before you're done.
   `border`, `muted`, `accent`, `red`, `green`...
 - **A tile background.** Don't set one on the tile's root: it hides the launcher's glass.
 - **Text that isn't centred.** `align: center` centres within the text's own width, so add
-  `fill: width`.
+  `fill: width`. But not on pills in a `Row`: there `align: center` gives a text a share of the
+  free room, which squeezes it ("Cance" over "l"); a pill's padding centres its label.
 - **Rings and numbers too big for the tile.** Size rings (`size: 56`) and keep tile numbers at
   `fontSize: 40` or less.
 - **Date maths by hand.** Use `parseTime("2026-12-25", "yyyy-MM-dd")` to get Unix seconds, and

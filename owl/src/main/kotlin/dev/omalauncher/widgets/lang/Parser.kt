@@ -266,9 +266,11 @@ class Parser private constructor(
         }
     }
 
-    private fun handler(): List<Stmt> {
-        if (!t.isP("{")) return listOf(stmt())
-        next()
+    private fun handler(): List<Stmt> = if (t.isP("{")) block() else listOf(stmt())
+
+    /** `{ a; b }`: statements, separated by `;` or new lines. */
+    private fun block(): List<Stmt> {
+        punct("{")
         val out = ArrayList<Stmt>()
         while (!t.isP("}")) {
             if (accept(";")) continue
@@ -280,6 +282,7 @@ class Parser private constructor(
 
     private fun stmt(): Stmt {
         val start = t
+        if (start.isId("if")) return ifStmt()
         if (start.type == T.Ident && peek().isP("=")) {
             next()
             next()
@@ -288,6 +291,20 @@ class Parser private constructor(
         val e = expr()
         if (e !is Expr.Call) fail("expected an assignment (x = ...) or an action like run(\"...\")", start)
         return Stmt.Do(e, start.pos)
+    }
+
+    private fun ifStmt(): Stmt.If {
+        val pos = next().pos
+        val cond = expr()
+        val then = block()
+        val orElse =
+            if (t.isId("else")) {
+                next()
+                if (t.isId("if")) listOf(ifStmt()) else block()
+            } else {
+                emptyList()
+            }
+        return Stmt.If(cond, then, orElse, pos)
     }
 
     // Expressions, lowest precedence first.

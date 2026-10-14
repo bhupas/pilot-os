@@ -17,10 +17,13 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.rememberInfiniteTransition
-import kotlin.math.abs
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.verticalDrag
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.core.animateFloatAsState
@@ -132,8 +135,8 @@ internal fun SearchCard(
     val haptics = rememberHaptics()
     val dragged by pager.interactionSource.collectIsDraggedAsState()
     LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.drop(1).collect { if (dragged) haptics.tick() } }
-    // Swiped up or down, a page with two sides shows its other one, as Searcho's date does: the date what's coming up,
-    // the weather the next hours, the battery its saver and health. The others leave vertical swipes to home.
+    // Swiped down, a page with two sides shows its other one, as Searcho's date does on a swipe up: the date what's coming up,
+    // the weather the next hours, the battery its saver and health. Up is the app list's, from anywhere on the card.
     var flipped by remember { mutableStateOf(false) }
     val showing = pages.getOrNull(pager.currentPage)
     LaunchedEffect(pager.currentPage) { flipped = false }
@@ -146,15 +149,19 @@ internal fun SearchCard(
             .then(
                 if (showing in TwoSided) {
                     Modifier.pointerInput(Unit) {
-                        var moved = 0f
-                        detectVerticalDragGestures(onDragStart = { moved = 0f }, onDragEnd = {
-                            if (abs(moved) > flip) {
+                        // Down only: a swipe up is left to the bar, which brings the app list.
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val start = awaitVerticalTouchSlopOrCancellation(down.id) { change, over -> if (over > 0f) change.consume() } ?: return@awaitEachGesture
+                            var moved = 0f
+                            verticalDrag(start.id) {
+                                moved += it.positionChange().y
+                                it.consume()
+                            }
+                            if (moved > flip) {
                                 flipped = !flipped
                                 haptics.tick()
                             }
-                        }) { change, dy ->
-                            change.consume()
-                            moved += dy
                         }
                     }
                 } else {
@@ -193,10 +200,10 @@ internal fun SearchCard(
     }
 }
 
-/** The pages with a second side, a swipe up or down away. */
+/** The pages with a second side, a swipe down away. */
 private val TwoSided = setOf(GlancePage.Date, GlancePage.Weather, GlancePage.Battery)
 
-/** A page's two sides, the other sliding in from below as it's swiped up, and back. */
+/** A page's two sides, the other sliding in from above as it's swiped down, and back. */
 @Composable
 private fun Sides(
     back: Boolean,
@@ -206,7 +213,7 @@ private fun Sides(
     back,
     transitionSpec = {
         val up = if (targetState) 1 else -1
-        (slideInVertically(Motion.spatial()) { it * up } + fadeIn(Motion.fade())) togetherWith (slideOutVertically(Motion.spatial()) { -it * up } + fadeOut(Motion.fade()))
+        (slideInVertically(Motion.spatial()) { -it * up } + fadeIn(Motion.fade())) togetherWith (slideOutVertically(Motion.spatial()) { it * up } + fadeOut(Motion.fade()))
     },
     label = "sides",
 ) { if (it) other() else front() }
@@ -301,7 +308,7 @@ private fun Glance(
 
 /**
  * The date as Searcho has it: the day in a circle, the weekday over the month and how far the year has come, and the
- * time and the next alarm at the end, each opening its app. Swiped up ([upcoming]), what's coming up in the week.
+ * time and the next alarm at the end, each opening its app. Swiped down ([upcoming]), what's coming up in the week.
  */
 @Composable
 private fun DatePage(
@@ -347,7 +354,7 @@ private fun DatePage(
         upcoming,
         transitionSpec = {
             val up = if (targetState) 1 else -1
-            (slideInVertically(Motion.spatial()) { it * up } + fadeIn(Motion.fade())) togetherWith (slideOutVertically(Motion.spatial()) { -it * up } + fadeOut(Motion.fade()))
+            (slideInVertically(Motion.spatial()) { -it * up } + fadeIn(Motion.fade())) togetherWith (slideOutVertically(Motion.spatial()) { it * up } + fadeOut(Motion.fade()))
         },
         label = "date",
     ) { coming ->
@@ -793,7 +800,7 @@ private fun WeatherGlyph(
 
 /**
  * The battery as Searcho has it: the level in the circle and as a bar under its line (green, with a light running
- * along it, while charging), what it charges from and how long until it's full, or how the phone is online. Swiped up,
+ * along it, while charging), what it charges from and how long until it's full, or how the phone is online. Swiped down,
  * the battery saver, its temperature and health. A tap opens the battery's settings (or the saver's, on that side).
  */
 @Composable

@@ -74,6 +74,14 @@ class LangTest {
             Source(src).format(e)
         }
 
+    @Test fun sheetsOpenOnScreensAndCanBeClosed() {
+        val ok = "widget {\n meta { owl: 9 }\n state open = false\n Text { text: 1 }\n screen { if open { Sheet { title: \"New\"; onDismiss: open = false; Text { text: 2 } } } }\n}"
+        Compiler.compile(ok)
+        assertTrue(compileError(ok.replace("owl: 9", "owl: 8")).contains("Sheet needs owl 9"))
+        assertTrue(compileError(ok.replace("onDismiss: open = false; ", "")).contains("needs onDismiss"))
+        assertTrue(compileError("widget {\n meta { owl: 9 }\n Sheet { onDismiss: refresh() }\n}").contains("only opens in a screen"))
+    }
+
     @Test fun arithmeticAndPrecedence() {
         assertEquals("7", text("1 + 2 * 3"))
         assertEquals("9", text("(1 + 2) * 3"))
@@ -183,6 +191,32 @@ class LangTest {
         assertEquals(Num(2.0), host.slots[0])
         assertEquals(listOf("run echo hi"), host.actions)
         assertEquals(listOf("echo hi"), p.commands)
+    }
+
+    @Test fun handlersBranch() {
+        val src = "widget {\nmeta { owl: 9 }\nstate n = 1\nonTap: { if n > 2 { n = 0; haptic() } else if n == 2 { n = 10 } else { n = n + 1 } }\nText { text: n }\n}"
+        val p = Compiler.compile(src)
+        val host = TestHost(p.globals.size)
+        host.slots[0] = Num(1.0)
+        p.onTap!!.run(Env.root(host), emptyList())
+        assertEquals(Num(2.0), host.slots[0])
+        p.onTap!!.run(Env.root(host), emptyList())
+        assertEquals(Num(10.0), host.slots[0])
+        p.onTap!!.run(Env.root(host), emptyList())
+        assertEquals(Num(0.0), host.slots[0])
+        assertEquals(listOf("haptic "), host.actions)
+        assertTrue(compileError(src.replace("owl: 9", "owl: 8")).contains("if in a handler needs owl 9"))
+    }
+
+    @Test fun screensCanTakeBack() {
+        val p = Compiler.compile("widget {\nmeta { owl: 9 }\nstate page = 1\nText { text: 1 }\nscreen { onBack: { if page == 0 { close() } else { page = 0 } }; Text { text: page } }\n}")
+        val host = TestHost(p.globals.size)
+        host.slots[0] = Num(1.0)
+        p.screenBack!!.run(Env.root(host), emptyList())
+        assertEquals(Num(0.0), host.slots[0])
+        p.screenBack!!.run(Env.root(host), emptyList())
+        assertEquals(listOf("close "), host.actions)
+        assertTrue(compileError("widget {\nmeta { owl: 9 }\nText { text: 1 }\nscreen { onTap: refresh(); Text { text: 2 } }\n}").contains("only takes onBack"))
     }
 
     @Test fun runIntoStateAndNewActions() {

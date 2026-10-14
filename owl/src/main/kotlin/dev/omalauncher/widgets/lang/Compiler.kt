@@ -22,7 +22,7 @@ class Compiler private constructor(
          * instead of failing on what they don't know. Bump it with every
          * addition a widget could depend on: nodes, properties, builtins.
          */
-        const val LEVEL = 8
+        const val LEVEL = 9
         private const val MAX_ASSET_BYTES = 2 shl 20
 
         fun compile(src: String): Program =
@@ -54,7 +54,9 @@ class Compiler private constructor(
                 "Terminal" to Kind(setOf("command", "fontSize"), Children.NONE),
                 // owl 4: input.
                 "Slider" to Kind(setOf("value", "min", "max", "step", "color", "track", "live"), Children.NONE),
-                "Input" to Kind(setOf("text", "placeholder", "color", "fontSize", "clear", "focus"), Children.NONE),
+                "Input" to Kind(setOf("text", "placeholder", "color", "fontSize", "clear", "focus", "keyboard"), Children.NONE),
+                // owl 9: a bottom sheet over a screen, for a form or choices; shown while it's in the tree.
+                "Sheet" to Kind(setOf("title"), Children.UI),
             )
 
         val COMMON =
@@ -75,6 +77,8 @@ class Compiler private constructor(
                 "font" to setOf("mono", "sans", "serif", "icon"),
                 "fill" to setOf("width", "height"),
                 "cap" to setOf("round", "butt", "square"),
+                // Input's: digits for numbers and times typed (owl 9).
+                "keyboard" to setOf("text", "number"),
             )
 
         /** Canvas calls: positional arity, and whether they take a { } body of further calls. */
@@ -108,7 +112,9 @@ class Compiler private constructor(
                 // owl 7: more of the phone, without new permissions.
                 listOf("android.alarm", "android.modes", "torch", "share", "haptic").associateWith { 7 } +
                 // owl 8: the phone's calendar, and dates the user types or picks, as times.
-                listOf("android.calendar", "parseTime").associateWith { 8 }
+                listOf("android.calendar", "parseTime").associateWith { 8 } +
+                // owl 9: adding to the phone's calendar.
+                listOf("addEvent", "editEvent", "deleteEvent", "Sheet", "if in a handler", "onBack", "Input.keyboard").associateWith { 9 }
 
         // No onLongPress: long-press belongs to the home screen, which lifts the tile to move it.
         /**
@@ -119,10 +125,10 @@ class Compiler private constructor(
         val MANAGERS = mapOf("pacman" to Regex("[a-z0-9@_+][a-z0-9@._+-]*"))
 
         private val HANDLER_PARAMS =
-            mapOf("onTap" to listOf("x", "y"), "onDrag" to listOf("dx", "dy", "x", "y"), "onChange" to listOf("value"), "onSubmit" to listOf("value"))
+            mapOf("onTap" to listOf("x", "y"), "onDrag" to listOf("dx", "dy", "x", "y"), "onChange" to listOf("value"), "onSubmit" to listOf("value"), "onDismiss" to emptyList())
 
         /** Handlers only some nodes have. */
-        private val HANDLER_KINDS = mapOf("onChange" to setOf("Slider", "Input"), "onSubmit" to setOf("Input"))
+        private val HANDLER_KINDS = mapOf("onChange" to setOf("Slider", "Input"), "onSubmit" to setOf("Input"), "onDismiss" to setOf("Sheet"))
 
         /** What triggers bind in their statements. */
         private val TRIGGER_PARAMS = mapOf("on" to listOf("value", "old"))
@@ -337,6 +343,7 @@ class Compiler private constructor(
             root = rootNodes,
             screen = screen?.first,
             screenTitle = screen?.second,
+            screenBack = screen?.third,
             onTap = onTap,
             triggers = triggers,
             commands = commands.toList(),
@@ -349,19 +356,25 @@ class Compiler private constructor(
         )
     }
 
-    /** The screen { } block: its nodes, and its title if it sets one. */
-    private fun screen(n: Item.Node): Pair<List<WNode>, Ev?> {
+    /** The screen { } block: its nodes, its title if it sets one, and what Back does if it says. */
+    private fun screen(n: Item.Node): Triple<List<WNode>, Ev?, Action?> {
         since("screen", n.pos)
         val body = n.body
         for (p in body.props) if (p.name != "title") fail("a screen only takes title (its nodes go inside it)", p.pos)
-        body.handlers.firstOrNull()?.let { fail("handlers go on the nodes inside a screen", it.pos) }
+        for (h in body.handlers) if (h.name != "onBack") fail("a screen only takes onBack; other handlers go on the nodes inside it", h.pos)
+        // Back on a screen with pages of its own: back a page, or close() on the first.
+        val back =
+            body.handlers.firstOrNull()?.let { h ->
+                since("onBack", h.pos)
+                handler(h, root, emptyList())
+            }
         body.animations.firstOrNull()?.let { fail("animate belongs inside a node", it.pos) }
         nodes = 0
         maxNodes = MAX_SCREEN_NODES
         inScreen = true
         val tree = items(body.items, root, Children.UI)
         if (tree.isEmpty()) fail("a screen needs at least one node", n.pos)
-        return tree to body.props.firstOrNull()?.let { ex(it.value, root) }
+        return Triple(tree, body.props.firstOrNull()?.let { ex(it.value, root) }, back)
     }
 
     private fun reserve(
@@ -664,6 +677,11 @@ class Compiler private constructor(
                 a.name to ex(a.value, scope)
             }
         since(n.type, n.pos)
+        if (n.type == "Sheet") {
+            // On a tile it would cover home; and Back, a swipe down or a tap beside it must be able to close it.
+            if (inScreen == false) fail("a Sheet only opens in a screen { }", n.pos)
+            if ("onDismiss" !in handlers) fail("a Sheet needs onDismiss, to close it when it's swiped away or Back is pressed", n.pos)
+        }
         if (n.type == "Terminal") {
             terminal = true
             val command = props["command"]
@@ -725,9 +743,33 @@ class Compiler private constructor(
         params: List<String> = HANDLER_PARAMS[h.name].orEmpty(),
     ): Action {
         val inner = Scope(scope, params)
-        val stmts =
-            h.stmts.map { s ->
+        val stmts = statements(h.stmts, inner)
+        return Action(params) { env, values ->
+            val e = if (params.isEmpty()) env else env.child(*Array(params.size) { values.getOrElse(it) { Null } })
+            // Handlers run from touch events: a failure is reported, never thrown into the UI.
+            try {
+                env.host.budget.run { stmts.forEach { it(e) } }
+            } catch (x: RuntimeException) {
+                env.host.report("${h.name}: ${x.message ?: x}")
+            }
+        }
+    }
+
+    /** A handler's statements, each run in turn against the handler's frame. */
+    private fun statements(
+        list: List<Stmt>,
+        inner: Scope,
+    ): List<(Env) -> Unit> =
+            list.map { s ->
                 when (s) {
+                    is Stmt.If -> {
+                        since("if in a handler", s.pos)
+                        val cond = ex(s.cond, inner)
+                        val then = statements(s.then, inner)
+                        val orElse = statements(s.orElse, inner)
+                        val run: (Env) -> Unit = { env -> (if (cond(env).truthy) then else orElse).forEach { it(env) } }
+                        run
+                    }
                     is Stmt.Assign -> {
                         val slot = slots[s.name]
                         if (slot == null || s.name !in states) {
@@ -776,16 +818,6 @@ class Compiler private constructor(
                     }
                 }
             }
-        return Action(params) { env, values ->
-            val e = if (params.isEmpty()) env else env.child(*Array(params.size) { values.getOrElse(it) { Null } })
-            // Handlers run from touch events: a failure is reported, never thrown into the UI.
-            try {
-                env.host.budget.run { stmts.forEach { it(e) } }
-            } catch (x: RuntimeException) {
-                env.host.report("${h.name}: ${x.message ?: x}")
-            }
-        }
-    }
 
     // Expressions
 

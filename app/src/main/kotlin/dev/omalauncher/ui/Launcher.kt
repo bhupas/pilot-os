@@ -88,6 +88,7 @@ import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -121,7 +122,9 @@ fun LauncherRoot(
         // Glass anywhere on home (cards, the bar, tools' screens) blurs the wallpaper we draw; Android's own
         // (a live one, the device's) it can't.
         val wallpaper = runtime.themes.wallpaper.takeIf { !runtime.themes.liveWallpaperActive && !runtime.themes.usesDevice }
-        val backdrop = remember(wallpaper) { wallpaper?.let { Backdrop(it) { state.wallpaperOffset } } }
+        // shortcut: home's window is taken to start at the screen's top left, as a launcher's full-screen one does.
+        val window = LocalWindowInfo.current.containerSize
+        val backdrop = remember(wallpaper, window) { wallpaper?.let { Backdrop(it, window) { state.wallpaperOffset } } }
         val system = LocalHapticFeedback.current
         val haptics = remember(system) { SettingHapticFeedback(system) }
         CompositionLocalProvider(LocalBackdrop provides backdrop, LocalHapticFeedback provides haptics, LocalIconPlate provides runtime.androidApps.packPlate, LocalSheetDock provides state) {
@@ -440,22 +443,26 @@ private fun DesktopScreen(
                     // On the bar's card: the glance card's pages while home shows, the shortcuts while searching, one
                     // turning into the other as the panel opens.
                     top = {
+                        // The glance on home; with the list open, the shortcuts until typing starts, then nothing, so
+                        // what's found has their room too.
+                        val top = if (!searching) BarTop.Glance else if (state.query.isBlank()) BarTop.Shortcuts else BarTop.None
                         AnimatedContent(
-                            searching,
-                            // The old one goes quickly first, so the two never show over each other; both take the same room,
-                            // so the field under them stays where it is.
+                            top,
+                            // The old one goes quickly first, so the two never show over each other; the card's height follows,
+                            // the field under them staying where it is.
                             transitionSpec = {
                                 (fadeIn(tween(Motion.MEDIUM, delayMillis = BAR_SWAP_OUT)) + slideInVertically(Motion.spatial()) { it / 4 }) togetherWith
                                     fadeOut(tween(BAR_SWAP_OUT)) using SizeTransform(clip = true) { _, _ -> Motion.spatial() }
                             },
                             label = "bar top",
-                        ) { searching ->
+                        ) { shown ->
                             when {
-                                searching && LauncherStyle.barShortcuts.isNotEmpty() ->
-                                    Box(if (cardOn) Modifier.height(GlanceHeight) else Modifier, contentAlignment = Alignment.Center) {
+                                // Only as tall as the row, so the list and what's found sit right on it, with no gap left over.
+                                shown == BarTop.Shortcuts && LauncherStyle.barShortcuts.isNotEmpty() ->
+                                    Box(Modifier.height(ShortcutsHeight), contentAlignment = Alignment.Center) {
                                         BarShortcuts(runtime, state, onAsk = { state.promptRequest = PromptRequest.Send })
                                     }
-                                !searching && cardOn ->
+                                shown == BarTop.Glance && cardOn ->
                                     Box(Modifier.onSizeChanged { state.cardHeight = it.height }) { SearchCard(runtime, framed = false) }
                                 else -> Spacer(Modifier.fillMaxWidth())
                             }
@@ -580,6 +587,12 @@ private const val MAX_ERRORS = 3
 
 /** How long the bar card's top takes to fade out before the other one comes in, in ms. */
 private const val BAR_SWAP_OUT = 90
+
+/** What's on the bar's card over the field. */
+private enum class BarTop { Glance, Shortcuts, None }
+
+/** The bar's shortcuts' row while the list is open: their 44dp circles and a little room. */
+private val ShortcutsHeight = 56.dp
 
 /** Back's name for the app list and search ([BackSwipe]). */
 private const val PANEL = "panel"

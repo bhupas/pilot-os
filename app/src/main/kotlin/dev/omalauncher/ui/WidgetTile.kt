@@ -156,6 +156,8 @@ internal fun WidgetScreenPanel(
     onDismiss: () -> Unit,
 ) {
     val title = instance.program.screenTitle?.let { instance.eval(it, instance.root, "title").text() } ?: spec.name
+    // A screen with pages of its own takes Back itself (onBack), closing with close() on its first.
+    instance.program.screenBack?.let { back -> androidx.activity.compose.BackHandler { back.run(instance.root, emptyList()) } }
     OverlayPanel(title, onDismiss, glass = true, largeTitle = true) {
         WidgetScreen(instance, Modifier.weight(1f).fillMaxWidth())
     }

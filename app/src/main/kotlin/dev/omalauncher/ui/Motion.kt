@@ -37,6 +37,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import kotlin.math.roundToInt
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalView
@@ -167,11 +169,14 @@ internal object BarRise {
  * own bottom (where the bar's top is), so it comes from behind the bar with its rounded top whole.
  */
 internal fun Modifier.riseFromBar(progress: () -> Float): Modifier =
-    graphicsLayer { translationY = (1f - progress().coerceIn(0f, 1f)) * size.height }
-        .drawWithContent {
-            val left = (1f - progress().coerceIn(0f, 1f)) * size.height
-            clipRect(bottom = size.height - left + 1.dp.toPx()) { this@drawWithContent.drawContent() }
-        }
+    // Placed, not just drawn, lower: glass inside samples the wallpaper where it really is, as it moves.
+    layout { measurable, constraints ->
+        val p = measurable.measure(constraints)
+        layout(p.width, p.height) { p.place(0, ((1f - progress().coerceIn(0f, 1f)) * p.height).roundToInt()) }
+    }.drawWithContent {
+        val left = (1f - progress().coerceIn(0f, 1f)) * size.height
+        clipRect(bottom = size.height - left + 1.dp.toPx()) { this@drawWithContent.drawContent() }
+    }
 
 /** How small a pressed tile or button gets: enough to feel it go down, not to look like it moved. */
 private const val PRESSED_SCALE = 0.96f

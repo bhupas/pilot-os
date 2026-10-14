@@ -26,6 +26,26 @@ class MakeShortcutTest {
         assertNull(makeShortcut("/create mini"))
     }
 
+    @Test fun searchCommandsScopeWhatsFound() {
+        assertEquals(SearchScope.Linux to "", searchScope("/linux"))
+        assertEquals(SearchScope.Contacts to "anna b", searchScope(" /Contacts  anna b "))
+        assertEquals(SearchScope.Mini to "po", searchScope("/mini po"))
+        assertNull(searchScope("/lin"))
+        assertNull(searchScope("linux"))
+        // Making one wins: "/mini app" is a mini app to make.
+        assertNull(searchScope("/mini app water"))
+    }
+
+    @Test fun searchCommandsNarrowAsYouType() {
+        assertEquals(SearchScope.entries, scopeCommands("/"))
+        assertEquals(listOf(SearchScope.Contacts), scopeCommands("/co"))
+        assertEquals(listOf(SearchScope.Linux), scopeCommands("/LI"))
+        assertEquals(emptyList<SearchScope>(), scopeCommands("/linux"))
+        assertEquals(emptyList<SearchScope>(), scopeCommands("/x"))
+        assertEquals(EnterAction.Scope(SearchScope.Mini), enterAction("/mi", linux = true))
+        assertEquals(EnterAction.Stay, enterAction("/mini po", linux = true))
+    }
+
     @Test fun commandsNarrowAsYouType() {
         assertEquals(Making.entries, makeCommands("/"))
         assertEquals(Making.entries, makeCommands("/cre"))

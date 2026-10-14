@@ -122,6 +122,7 @@ fun HomeScreen(
     // launcher("calendar"): the phone's calendar app once events may be read; before that, Android's question.
     val askCalendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) WidgetServices.calendarAccess.value++ }
     val activity = LocalContext.current
+    val askCalendarWrite = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> WidgetServices.calendarWritable(activity, granted) }
     LaunchedEffect(engine) {
         engine.launcherAction = { action ->
             when (action) {
@@ -139,6 +140,8 @@ fun HomeScreen(
                     } else {
                         askCalendar.launch(Manifest.permission.READ_CALENDAR)
                     }
+                // Leave to add events to the phone's calendar: asked by a widget picking one to sync with, or by addEvent.
+                WidgetServices.CALENDAR_WRITE -> askCalendarWrite.launch(Manifest.permission.WRITE_CALENDAR)
                 // A tool by its file name: launcher("tool:pomo").
                 else ->
                     if (action.startsWith("tool:")) {
