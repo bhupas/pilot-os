@@ -181,11 +181,11 @@ internal fun BarShortcuts(
         state.query = ""
         state.closeNow()
     }
-    // Centered while they fit, scrolling sideways once they don't.
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+    // Across the card, as wide as the field under it: the first over its agent's mark, the last over the mic.
+    Box(Modifier.fillMaxWidth()) {
         Row(
-            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            Modifier.fillMaxWidth().padding(start = 7.dp, end = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             for (shortcut in LauncherStyle.barShortcuts) {

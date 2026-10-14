@@ -1,5 +1,7 @@
 package dev.omalauncher.ui
 
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.border
@@ -672,6 +674,7 @@ internal fun AppPanel(
         Column(Modifier.fillMaxSize()) {
             // Only as tall as its rows, so taps above a short list reach the scrim behind and close the panel.
             Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = EdgeGap), verticalArrangement = Arrangement.Bottom) {
+                val panelBorder = Palette.border
                 // The bar's card grown upward: the list, or what's found, on its top, one card with it (the bar squares its
                 // top corners to meet it). It shrinks to the results as typing starts, and grows back to the list.
                 Box(
@@ -679,11 +682,13 @@ internal fun AppPanel(
                         .weight(1f, fill = query.isBlank())
                         .fillMaxWidth()
                         .padding(top = 8.dp)
-                        // Over the bar's top edge by its hairline, so the seam is one line.
-                        .offset(y = 1.dp)
                         .animateContentSize(Motion.spatial())
                         .clip(PanelShape)
-                        .border(1.dp, Palette.border, PanelShape),
+                        // Its outline open at the bottom, where the bar's card goes on with it: no line between them.
+                        .drawWithContent {
+                            drawContent()
+                            drawPath(openOutline(size, BarCorner.toPx(), 1.dp.toPx(), openTop = false), panelBorder, style = Stroke(1.dp.toPx()))
+                        },
                 ) {
                     Glass()
                     // The list and what's found fade into each other as typing starts or the bar is cleared.
@@ -1200,7 +1205,8 @@ private fun AppList(
             val head = 1
             if (indexed) {
                 // Under the apps, right above the bar, where a thumb already is.
-                AlphabetIndex(letters, Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp)) { letter ->
+                // As wide as the bar's shortcuts and field below it, so the three line up.
+                AlphabetIndex(letters, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) { letter ->
                     // The top, Linux's label after the tools and the launcher's apps, or Android's: their items end
                     // the list, so a letter's item counts back from the end (its label as names, its row as icons).
                     val item =

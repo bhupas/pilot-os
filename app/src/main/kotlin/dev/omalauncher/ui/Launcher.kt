@@ -447,7 +447,8 @@ private fun DesktopScreen(
                     top = {
                         AnimatedContent(
                             panelShown,
-                            // The old one goes quickly first, so the two never show over each other.
+                            // The old one goes quickly first, so the two never show over each other; both take the same room,
+                            // so the field under them stays where it is.
                             transitionSpec = {
                                 (fadeIn(tween(Motion.MEDIUM, delayMillis = BAR_SWAP_OUT)) + slideInVertically(Motion.spatial()) { it / 4 }) togetherWith
                                     fadeOut(tween(BAR_SWAP_OUT)) using SizeTransform(clip = true) { _, _ -> Motion.spatial() }
@@ -456,15 +457,11 @@ private fun DesktopScreen(
                         ) { searching ->
                             when {
                                 searching && LauncherStyle.barShortcuts.isNotEmpty() ->
-                                    Column {
+                                    Box(if (cardOn) Modifier.height(GlanceHeight) else Modifier, contentAlignment = Alignment.Center) {
                                         BarShortcuts(runtime, state, onAsk = { state.promptRequest = PromptRequest.Send })
-                                        BarDivider()
                                     }
                                 !searching && cardOn ->
-                                    Column(Modifier.onSizeChanged { state.cardHeight = it.height }) {
-                                        SearchCard(runtime, framed = false)
-                                        BarDivider()
-                                    }
+                                    Box(Modifier.onSizeChanged { state.cardHeight = it.height }) { SearchCard(runtime, framed = false) }
                                 else -> Spacer(Modifier.fillMaxWidth())
                             }
                         }
@@ -588,10 +585,6 @@ private const val MAX_ERRORS = 3
 
 /** How long the bar card's top takes to fade out before the other one comes in, in ms. */
 private const val BAR_SWAP_OUT = 90
-
-/** The hairline between the bar card's top and its field. */
-@Composable
-private fun BarDivider() = Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(1.dp).background(Palette.border))
 
 /** Back's name for the app list and search ([BackSwipe]). */
 private const val PANEL = "panel"

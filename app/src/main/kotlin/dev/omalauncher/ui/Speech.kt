@@ -62,7 +62,7 @@ class Speech(
         cancel()
         error = null
         if (!available) {
-            error = "no speech recognizer on this phone"
+            error = "No speech recognition on this phone"
             return
         }
         held = hold
@@ -216,11 +216,11 @@ class Speech(
                         language = null
                         listen()
                     } else {
-                        fail("speech isn't available in this language")
+                        fail("Speech isn't available in this language")
                     }
-                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> fail("microphone permission needed")
-                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> fail("speech recognition needs a network connection")
-                else -> fail("speech recognition failed ($code)")
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> fail("Needs the microphone")
+                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> fail("Needs a connection")
+                else -> fail("Didn't catch that").also { Log.w(TAG, "speech recognition failed ($code)") }
             }
         }
 

@@ -144,7 +144,7 @@ internal fun SearchCard(
             ),
     ) {
         if (framed) Glass()
-        HorizontalPager(pager, Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 14.dp).height(64.dp)) { page ->
+        HorizontalPager(pager, Modifier.fillMaxWidth().height(GlanceHeight).padding(top = 10.dp, bottom = 14.dp)) { page ->
             Box(Modifier.fillMaxSize().padding(horizontal = 16.dp), contentAlignment = Alignment.CenterStart) {
                 when (pages.getOrElse(page) { GlancePage.Toggles }) {
                     GlancePage.Date -> DatePage(runtime, upcoming = flipped)
@@ -329,6 +329,9 @@ private fun whenLabel(
         else -> if (days < 7) sentenceCase(at.format(DateTimeFormatter.ofPattern("EEEE", locale))) + " $time" else at.format(DateTimeFormatter.ofPattern("d MMM", locale)) + " $time"
     }
 }
+
+/** The glance card's height on the bar, which the bar's shortcuts take too, so the field stays put between them. */
+internal val GlanceHeight = 88.dp
 
 /** How far a vertical swipe on the card goes to flip the date page. */
 private val FLIP_DISTANCE = 24.dp

@@ -1123,7 +1123,14 @@ private fun ChatBar(
     val level = remember { Animatable(0f) }
     LaunchedEffect(speech) { snapshotFlow { if (speech.listening) speech.level else 0f }.collectLatest { level.animateTo(it) } }
     // Why voice input stopped (no recognizer, no network); a tap dismisses it.
-    speech.error?.let { BasicText(it, Modifier.clickable { speech.error = null }.padding(horizontal = 18.dp, vertical = 4.dp), style = Mono.copy(color = Palette.red, fontSize = TextSize.Small)) }
+    // Why voice didn't work, for a moment, muted.
+    LaunchedEffect(speech.error) {
+        if (speech.error != null) {
+            kotlinx.coroutines.delay(3000)
+            speech.error = null
+        }
+    }
+    speech.error?.let { BasicText(it, Modifier.clickable { speech.error = null }.padding(horizontal = 18.dp, vertical = 4.dp), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small)) }
     // Dictating: the bar turns into the voice view, as home's does.
     if (listening && voice) {
         VoiceBar(

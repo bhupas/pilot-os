@@ -1,5 +1,8 @@
 package dev.omalauncher.ui
 
+import kotlin.math.abs
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import kotlin.math.roundToInt
@@ -336,19 +339,12 @@ internal fun PromptBar(
                 layout(placeable.width, placeable.height + top) { placeable.place(0, top) }
             }.padding(start = EdgeGap, end = EdgeGap, bottom = EdgeGap),
     ) {
-        speech.error?.takeIf { !listening }?.let {
-            BasicText(
-                it,
-                Modifier
-                    // Takes no room: it shows over what's above the bar rather than pushing it into the grid.
-                    .layout { measurable, constraints ->
-                        val p = measurable.measure(constraints)
-                        layout(p.width, 0) { p.place(0, -p.height) }
-                    }.background(Palette.background)
-                    .clickable { speech.error = null }
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                style = Mono.copy(color = Palette.red, fontSize = TextSize.Small),
-            )
+        // Why voice didn't work shows in the field, as its hint, for a moment.
+        LaunchedEffect(speech.error) {
+            if (speech.error != null) {
+                delay(SPEECH_ERROR_MS)
+                speech.error = null
+            }
         }
         // One card of glass, as home's other cards: [top] over the field. No ring when it's tapped: the cursor says so.
         Box(
@@ -358,7 +354,13 @@ internal fun PromptBar(
                     clip = true
                 }.drawWithContent {
                     drawContent()
-                    drawOutline(barShape(joined() > 0f).createOutline(size, layoutDirection, this), border, style = Stroke(1.dp.toPx()))
+                    // Joined, its outline goes on from the list's, open at the top, so the two have one outline and no seam.
+                    val stroke = 1.dp.toPx()
+                    if (joined() > 0f) {
+                        drawPath(openOutline(size, BarCorner.toPx(), stroke, openTop = true), border, style = Stroke(stroke))
+                    } else {
+                        drawOutline(LoneBar.createOutline(size, layoutDirection, this), border, style = Stroke(stroke))
+                    }
                 },
         ) {
             Glass()
@@ -378,7 +380,8 @@ internal fun PromptBar(
                         sendWhenDone = true
                         speech.stop()
                     },
-                    Modifier.onSizeChanged { frame = it.height },
+                    // The field's own height, as it was measured, so the card doesn't move as voice starts and ends.
+                    if (frame > 0) Modifier.height(with(LocalDensity.current) { frame.toDp() }) else Modifier,
                 )
             } else Row(
                 Modifier
@@ -441,6 +444,7 @@ internal fun PromptBar(
                             val hint =
                                 when {
                                     listening -> "Listening…"
+                                    speech.error != null -> speech.error.orEmpty()
                                     toWeb || agent == null -> "Search"
                                     else -> "Ask ${agent.name}"
                                 }
@@ -478,12 +482,46 @@ internal fun PromptBar(
     }
 }
 
+/**
+ * A card's outline with its rounded corners on one side and the other side left open, where it meets another card:
+ * the list's (open at its bottom) and the bar's while joined to it (open at its top) make one outline between them.
+ */
+internal fun openOutline(
+    size: androidx.compose.ui.geometry.Size,
+    radius: Float,
+    stroke: Float,
+    openTop: Boolean,
+) = androidx.compose.ui.graphics.Path().apply {
+    val s = stroke / 2
+    val w = size.width - s
+    val h = size.height - s
+    val r = radius - s
+    if (openTop) {
+        moveTo(s, 0f)
+        lineTo(s, h - r)
+        arcTo(androidx.compose.ui.geometry.Rect(s, h - 2 * r, s + 2 * r, h), 180f, -90f, false)
+        lineTo(w - r, h)
+        arcTo(androidx.compose.ui.geometry.Rect(w - 2 * r, h - 2 * r, w, h), 90f, -90f, false)
+        lineTo(w, 0f)
+    } else {
+        moveTo(s, size.height)
+        lineTo(s, s + r)
+        arcTo(androidx.compose.ui.geometry.Rect(s, s, s + 2 * r, s + 2 * r), 180f, 90f, false)
+        lineTo(w - r, s)
+        arcTo(androidx.compose.ui.geometry.Rect(w - 2 * r, s, w, s + 2 * r), 270f, 90f, false)
+        lineTo(w, size.height)
+    }
+}
+
 /** The bar's card, its top corners square while the list sits on it ([joined]), so the two read as one card. */
 private fun barShape(joined: Boolean) = if (joined) JoinedBar else LoneBar
 
-private val BarCorner = 28.dp
+internal val BarCorner = 28.dp
 private val LoneBar = RoundedCornerShape(BarCorner)
 private val JoinedBar = RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = BarCorner, bottomEnd = BarCorner)
+
+/** How long why voice didn't work stays in the field, in ms. */
+private const val SPEECH_ERROR_MS = 3000L
 
 /** How long a press on the mic waits before it counts as hold-to-talk rather than a tap or a passing swipe. */
 private const val HOLD_MILLIS = 250L
@@ -584,7 +622,10 @@ internal fun VoiceBar(
     VoiceRow(heard, level, onCancel, onSend)
 }
 
-/** [VoiceBar]'s inside, for a card that has its own glass: what's heard, over cancel, the waveform and send. */
+/**
+ * [VoiceBar]'s inside, for a card that has its own glass: cancel, the waveform with what's heard over it (its latest
+ * words, on one line), and send. Exactly the field's height, so the card around it doesn't move as voice starts.
+ */
 @Composable
 internal fun VoiceRow(
     heard: String,
@@ -592,42 +633,59 @@ internal fun VoiceRow(
     onCancel: () -> Unit,
     onSend: () -> Unit,
     modifier: Modifier = Modifier,
-) = Column(modifier) {
-    if (heard.isNotBlank()) {
-        BasicText(heard, Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp), style = Mono.copy(fontSize = Mono.fontSize * 1.3f, color = Palette.foreground))
+) = Row(modifier.fillMaxWidth().height(PromptBarHeight + 16.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    RoundButton(Icons.Close, "cancel", Palette.foreground.copy(alpha = 0.08f), Palette.foreground, onCancel)
+    Box(Modifier.weight(1f).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+        Waveform(level, Modifier.fillMaxWidth().graphicsLayer { alpha = if (heard.isBlank()) 1f else 0.3f })
+        if (heard.isNotBlank()) {
+            BasicText(heard, Modifier.fillMaxWidth(), style = Mono.copy(fontSize = Mono.fontSize * 1.2f, color = Palette.foreground), maxLines = 1, overflow = TextOverflow.StartEllipsis)
+        }
     }
-    // As tall as the field it replaces, so nothing around it moves.
-    Row(Modifier.fillMaxWidth().heightIn(min = PromptBarHeight).padding(horizontal = 4.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-        RoundButton(Icons.Close, "cancel", Palette.foreground.copy(alpha = 0.08f), Palette.foreground, onCancel)
-        Waveform(level, Modifier.weight(1f).padding(horizontal = 10.dp))
-        RoundButton(Icons.Send, "send", Palette.accent, Palette.background, onSend)
-    }
+    RoundButton(Icons.Send, "send", Palette.accent, Palette.background, onSend)
 }
 
-/** Bars that scroll along with the voice's loudness, in the overlay's glow colors. */
+/**
+ * The voice as a row of bars in one color, highest in the middle, swelling and settling smoothly with its loudness
+ * and moving a little on their own, so it's plain the phone listens even in a pause.
+ */
 @Composable
 internal fun Waveform(
     level: () -> Float,
     modifier: Modifier,
 ) {
-    val bars = remember { mutableStateListOf<Float>().apply { repeat(36) { add(0f) } } }
+    val color = Palette.accent
+    // Smoothed loudness and time, kept in plain holders and moved each frame; the canvas reads them as it draws.
+    var smooth by remember { mutableFloatStateOf(0f) }
+    var time by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
+        var last = withFrameNanos { it }
         while (true) {
-            delay(70)
-            bars.removeAt(0)
-            bars.add(level().coerceIn(0f, 1f))
+            withFrameNanos { now ->
+                val dt = (now - last) / 1e9f
+                last = now
+                time += dt
+                // Rises quickly with the voice, falls back gently.
+                val target = level().coerceIn(0f, 1f)
+                val rate = if (target > smooth) 18f else 6f
+                smooth += (target - smooth) * (rate * dt).coerceAtMost(1f)
+            }
         }
     }
-    val brush = remember { Brush.horizontalGradient(listOf(Color(0xFF4F8BFF), Color(0xFFA66BFF), Color(0xFFFF6B9A), Color(0xFFFFB45C))) }
-    Canvas(modifier.height(40.dp)) {
-        val step = size.width / bars.size
-        val w = step * 0.5f
-        bars.forEachIndexed { i, v ->
-            val h = (0.1f + 0.9f * v) * size.height
-            drawRoundRect(brush, topLeft = Offset(i * step + (step - w) / 2, (size.height - h) / 2), size = Size(w, h), cornerRadius = CornerRadius(w / 2))
+    Canvas(modifier.height(32.dp)) {
+        val bars = WAVE_BARS
+        val step = size.width / bars
+        val w = (step * 0.42f).coerceAtMost(4.dp.toPx())
+        for (i in 0 until bars) {
+            // Highest in the middle, a gentle ripple across.
+            val center = 1f - abs((i + 0.5f) / bars * 2f - 1f)
+            val ripple = 0.75f + 0.25f * kotlin.math.sin(time * 6f + i * 0.7f)
+            val h = (0.12f + 0.88f * smooth * (0.35f + 0.65f * center) * ripple) * size.height
+            drawRoundRect(color, topLeft = Offset(i * step + (step - w) / 2, (size.height - h) / 2), size = Size(w, h), cornerRadius = CornerRadius(w / 2))
         }
     }
 }
+
+private const val WAVE_BARS = 28
 
 /** A round button with a glyph, as AI apps' send and stop buttons: a 40 circle in a 48 one that takes the tap. */
 @Composable
