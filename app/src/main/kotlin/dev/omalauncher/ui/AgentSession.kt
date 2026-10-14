@@ -33,6 +33,15 @@ private const val EFFORT = "chat_effort"
 /** How each agent's CLI takes a model, for those the chat can set one for; the others run their own default. */
 private val MODEL_FLAGS = mapOf("claude" to "--model", "codex" to "-m", "opencode" to "-m", "copilot" to "--model", "cursor-agent" to "--model")
 
+/**
+ * Where an agent other than Claude Code (which loads it as a skill) learns what it can do in Pilot OS: use the phone,
+ * make widgets and apps, schedule work, remember things.
+ */
+private const val GUIDE_PROMPT =
+    "You are the user's assistant in Pilot OS, an agentic OS on their Android phone. Before acting on a request, read " +
+        "~/.claude/skills/pilot-os/SKILL.md: it says how to reply and which guide or command to use (the phone through the " +
+        "`android` command, widgets and mini apps, web apps, `android schedule` for work later or every day, and memory)."
+
 /** A model an agent offers, as the agent lists it: its id for the CLI, its name, what it's for, and the thinking levels it takes. */
 data class ChatModel(
     val id: String,
@@ -736,11 +745,15 @@ class AgentSession(
         if (!watched && phoneUsed()) AndroidBridge.screen?.reply(ASSISTANT, plainText(text), done = false)
     }
 
-    /** Your name and what the chat remembers, for the agents that take instructions only in their messages. */
+    /**
+     * Your name, what the chat remembers, and where Pilot OS's guide is, for the agents that take instructions only in
+     * their messages; Claude Code finds the guide among its skills by itself.
+     */
     private fun instructions(): String {
         val memory = runCatching { memoryEntries(memoryFile(runtime).readText()) }.getOrDefault(emptyList())
         return listOfNotNull(
             runtime.userName.takeIf { it.isNotBlank() }?.let { "The user's name is $it." },
+            GUIDE_PROMPT.takeUnless { isClaude },
             MEMORY_PROMPT,
             memory.takeIf { it.isNotEmpty() }?.joinToString("\n", "What you know about the user:\n") { "- $it" },
         ).joinToString("\n")
@@ -780,7 +793,8 @@ class AgentSession(
      */
     private fun runPlain(prompt: String) {
         val more = entries.count { it is ChatEntry.User } > 1
-        val first = if (more) "" else instructions().takeIf { it.isNotBlank() }?.let { "$it\n\n" }.orEmpty()
+        // Agents that keep the conversation have them from its first message; the others get them every time.
+        val first = if (more && agent.bin in CONTINUES) "" else instructions().takeIf { it.isNotBlank() }?.let { "$it\n\n" }.orEmpty()
         val message = first + if (more && agent.bin !in CONTINUES) withHistory(prompt) else prompt
         val p = launch(inAgentHome(headless(message, more))) ?: return
         step = "thinking"

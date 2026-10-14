@@ -997,8 +997,9 @@ class WidgetEngine(
         listOf("AGENTS.md", "CLAUDE.md", ".codex/AGENTS.md").map { Managed.text(File(proot.home, it), Policy.Seeded) { AGENT_POINTER } } +
             // Claude Code skills: loaded by themselves whenever a widget, a tool, a Linux app or something on the phone is asked
             // for; pilot-os for anything asked from the chat, pointing to the rest.
-            listOf("pilot-os", "pilot-os-widgets", "pilot-os-apps", "pilot-os-android").map { skill ->
-                Managed(File(proot.home, ".claude/skills/$skill/SKILL.md"), Policy.Seeded) { context.assets.open("skills/$skill.md").use { it.readBytes() } }
+            // Codex loads the same skills from its own folder.
+            listOf("pilot-os", "pilot-os-widgets", "pilot-os-apps", "pilot-os-android").flatMap { skill ->
+                listOf(".claude", ".codex").map { dir -> Managed(File(proot.home, "$dir/skills/$skill/SKILL.md"), Policy.Seeded) { context.assets.open("skills/$skill.md").use { it.readBytes() } } }
             } +
             listOf("owl-check", "owl-send").map { bin ->
                 Managed(File(proot.rootfs, "usr/local/bin/$bin"), Policy.Owned, executable = true) { context.assets.open("$bin.sh").use { it.readBytes() } }

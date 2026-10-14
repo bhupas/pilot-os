@@ -483,6 +483,11 @@ fun AgentChatScreen(
                                 },
                                 onTerminal = onDismiss,
                                 onPage = { pages += it },
+                                // The same sheet as the title's, over the chat.
+                                onPick = {
+                                    pages.clear()
+                                    picking = true
+                                },
                             )
                         }
                     "scheduled" -> ChatPage("Scheduled", back) { Scheduler(session, onEdit = { editing = it }) }
@@ -566,9 +571,12 @@ private fun ChatSettings(
     onNewChat: () -> Unit,
     onTerminal: () -> Unit,
     onPage: (String) -> Unit,
+    onPick: () -> Unit,
 ) {
     val context = LocalContext.current
     val name = ASSISTANT
+    // Which agent the chat runs on; memory, scheduled tasks and the phone work the same with any of them.
+    Group("runs on", { NavRow(Icons.Agent, session.agent.name, "${session.agent.description}; tap to switch to another agent", onClick = onPick) })
     YouGroup(runtime, session, onTerminal)
     val memory: @Composable () -> Unit = { NavRow(Icons.TextFile, "memory", "what $name remembers about you, to see and change", onClick = { onPage("memory") }) }
     // Connectors are Claude Code's; other agents share the memory only.
