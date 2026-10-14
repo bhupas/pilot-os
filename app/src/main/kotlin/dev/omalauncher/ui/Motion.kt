@@ -1,5 +1,7 @@
 package dev.omalauncher.ui
 
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.runtime.CompositionLocalProvider
 import android.os.Build
 import android.os.SystemClock
@@ -149,6 +151,27 @@ private val BACK_CORNER = 32.dp
 
 private val PageEnter get() = fadeIn(Motion.enter()) + scaleIn(Motion.enter(), initialScale = 0.94f) + slideInVertically(Motion.enter()) { it / 24 }
 private val PageExit get() = fadeOut(Motion.exit()) + scaleOut(Motion.exit(), targetScale = 0.96f)
+
+/**
+ * How things rise out of the bar's card, the one motion for all of them (the app list, the sheets on home): the spring
+ * they open with, the one they close with, and [riseFromBar], the slide out from behind the bar.
+ */
+internal object BarRise {
+    fun <T> open(): SpringSpec<T> = spring(dampingRatio = 0.85f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)
+
+    fun <T> close(): SpringSpec<T> = spring(stiffness = 700f)
+}
+
+/**
+ * Comes up out of the bar's card as [progress] goes from 0 to 1: slid down by what's left to come, and cut off at its
+ * own bottom (where the bar's top is), so it comes from behind the bar with its rounded top whole.
+ */
+internal fun Modifier.riseFromBar(progress: () -> Float): Modifier =
+    graphicsLayer { translationY = (1f - progress().coerceIn(0f, 1f)) * size.height }
+        .drawWithContent {
+            val left = (1f - progress().coerceIn(0f, 1f)) * size.height
+            clipRect(bottom = size.height - left + 1.dp.toPx()) { this@drawWithContent.drawContent() }
+        }
 
 /** How small a pressed tile or button gets: enough to feel it go down, not to look like it moved. */
 private const val PRESSED_SCALE = 0.96f

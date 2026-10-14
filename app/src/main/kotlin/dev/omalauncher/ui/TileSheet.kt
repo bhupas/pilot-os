@@ -1,5 +1,6 @@
 package dev.omalauncher.ui
 
+import androidx.compose.runtime.snapshotFlow
 import kotlin.math.roundToInt
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.positionOnScreen
@@ -82,15 +83,15 @@ internal fun TileSheet(
     // opens it rather than cutting to it (Motion). A row's action closes it at once: what it opens takes over.
     val shown = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
-    // A spring, as the app list rises: it follows on smoothly from the long press.
-    LaunchedEffect(Unit) { shown.animateTo(1f, spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow)) }
+    // The app list's own motion (BarRise): docked on the bar, a sheet comes and goes as the list does.
+    LaunchedEffect(Unit) { shown.animateTo(1f, BarRise.open()) }
     var leaving by remember { mutableStateOf(false) }
 
     fun dismiss() {
         if (leaving) return
         leaving = true
         scope.launch {
-            shown.animateTo(0f, Motion.exit())
+            shown.animateTo(0f, BarRise.close())
             onDismiss()
         }
     }
@@ -140,7 +141,16 @@ internal fun TileSheet(
     val dock = LocalSheetDock.current?.takeIf { it.barTop > 0 }
     DisposableEffect(dock) {
         dock?.let { it.docked++ }
-        onDispose { dock?.let { it.docked-- } }
+        onDispose {
+            dock?.let {
+                it.docked--
+                it.sheetRisen = 0f
+            }
+        }
+    }
+    // How far it has come out of the bar, for the bar's corners to follow, as they follow the list.
+    if (dock != null) {
+        LaunchedEffect(dock) { snapshotFlow { (shown.value * sheetHeight - pull).coerceAtLeast(0f) }.collect { dock.sheetRisen = it } }
     }
     val border = Palette.border
     Popup(popupPositionProvider = WindowTop, onDismissRequest = ::dismiss, properties = PopupProperties(focusable = true)) {
@@ -169,15 +179,21 @@ internal fun TileSheet(
                 Modifier
                     .matchParentSize()
                     .graphicsLayer { alpha = shown.value * (1f - (pull / sheetHeight).coerceIn(0f, 1f) * 0.6f) }
-                    .background(Color.Black.copy(alpha = 0.4f))
+                    // The app list's own shade, so what's behind steps back the same way for either.
+                    .background(if (dock != null) Palette.background.copy(alpha = 0.7f) else Color.Black.copy(alpha = 0.4f))
                     .clickable(interactionSource = null, indication = null, onClick = ::dismiss),
             )
             Column(
                 Modifier
                     .align(Alignment.BottomCenter)
-                    // Docked, it comes out from behind the bar, its own height, as the list does; else it rises a little.
-                    .graphicsLayer { translationY = (1f - shown.value) * (if (dock != null) sheetHeight.toFloat() else 64.dp.toPx()) + pull }
-                    .onSizeChanged { sheetHeight = it.height.coerceAtLeast(1) }
+                    // Docked, it comes out from behind the bar as the list does (riseFromBar); else it rises a little.
+                    .then(
+                        if (dock != null) {
+                            Modifier.riseFromBar { shown.value - pull / sheetHeight }
+                        } else {
+                            Modifier.graphicsLayer { translationY = (1f - shown.value) * 64.dp.toPx() + pull }
+                        },
+                    ).onSizeChanged { sheetHeight = it.height.coerceAtLeast(1) }
                     .then(if (dock != null) Modifier.padding(horizontal = EdgeGap) else Modifier)
                     .widthIn(max = 640.dp)
                     .fillMaxWidth()

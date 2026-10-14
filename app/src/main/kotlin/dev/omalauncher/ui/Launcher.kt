@@ -423,16 +423,8 @@ private fun DesktopScreen(
                         onAsk = { state.promptRequest = PromptRequest.Send },
                         // It rises out of the bar's card, under the finger: slid down by what's left to open, and cut off
                         // at the bar's top edge so it comes from behind it, its rounded top whole all the way.
-                        modifier =
-                            Modifier
-                                .graphicsLayer {
-                                    val progress = state.drawer.value.coerceIn(0f, 1f)
-                                    // Solid all the way, and as wide as the bar it comes out of, so the two stay one card.
-                                    translationY = (1f - progress) * size.height
-                                }.drawWithContent {
-                                    val left = (1f - state.drawer.value.coerceIn(0f, 1f)) * size.height
-                                    clipRect(bottom = size.height - left + 1.dp.toPx()) { this@drawWithContent.drawContent() }
-                                },
+                        // Solid all the way, and as wide as the bar it comes out of, so the two stay one card.
+                        modifier = Modifier.riseFromBar { state.drawer.value },
                     )
                 }
             }

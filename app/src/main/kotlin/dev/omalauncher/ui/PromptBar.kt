@@ -325,6 +325,8 @@ internal fun PromptBar(
     // As the list comes up, the bar's card meets it, with the drawer, under the finger: the gap above it closes and
     // its top corners square off. Read while laying out and drawing only, so the bar doesn't recompose every frame.
     val joined = remember(state) { { if (state.docked > 0) 1f else state.drawer.value.coerceIn(0f, 1f) } }
+    // How far what stands on it has come out (the list, or a sheet), in px: its corners square as that does.
+    val risen = remember(state) { { maxOf(state.drawer.value.coerceIn(0f, 1f) * state.heightPx * PANEL_SHARE, if (state.docked > 0) state.sheetRisen else 0f) } }
     val border = Palette.border
     // The whole bar and the gutter around it focus the field, not just the text: it's the main way in.
     Column(
@@ -355,13 +357,13 @@ internal fun PromptBar(
                 // Where sheets stand (TileSheet): on this card, as the list does.
                 .onGloballyPositioned { state.barTop = it.positionOnScreen().y.roundToInt() }
                 .graphicsLayer {
-                    shape = barShape(squared(joined() * state.heightPx, BarCorner.toPx()))
+                    shape = barShape(squared(risen(), BarCorner.toPx()))
                     clip = true
                 }.drawWithContent {
                     drawContent()
                     // Joined, its outline goes on from the list's, open at the top, so the two have one outline and no seam.
                     val stroke = 1.dp.toPx()
-                    val square = squared(joined() * state.heightPx, BarCorner.toPx())
+                    val square = squared(risen(), BarCorner.toPx())
                     if (square >= 1f) {
                         drawPath(openOutline(size, BarCorner.toPx(), stroke, openTop = true), border, style = Stroke(stroke))
                     } else {
@@ -527,7 +529,7 @@ private fun squared(
     risen: Float,
     corner: Float,
 ): Float {
-    val t = (risen * PANEL_SHARE / (corner * SQUARE_BY)).coerceIn(0f, 1f)
+    val t = (risen / (corner * SQUARE_BY)).coerceIn(0f, 1f)
     return t * t * (3f - 2f * t)
 }
 

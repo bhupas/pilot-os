@@ -106,6 +106,9 @@ class LauncherState {
     /** How many sheets stand on the bar's card now: while any does, the bar's top meets it, as it meets the list. */
     var docked by mutableIntStateOf(0)
 
+    /** How far (px) a sheet standing on the bar has come out of it, which the bar's corners follow as they do the list. */
+    var sheetRisen by mutableFloatStateOf(0f)
+
     /** Home page currently showing (1-based); the drawer pins apps there. */
     var currentPage by mutableStateOf(1)
 
@@ -159,7 +162,7 @@ class LauncherState {
         ?: scope.launch { drawer.snapTo(target) }
 
     /** Opens with the slightest settle; closes without one, a little quicker. */
-    fun open(velocity: Float = 0f) = animate(1f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow), velocity)
+    fun open(velocity: Float = 0f) = animate(1f, BarRise.open(), velocity)
 
     /** Home settling back into place on the way back from an app: 0 just back, 1 settled. */
     val arrival = Animatable(1f)
@@ -171,7 +174,7 @@ class LauncherState {
         arrival.animateTo(1f, Motion.enter())
     }
 
-    fun close(velocity: Float = 0f) = animate(0f, spring(stiffness = 700f), velocity)
+    fun close(velocity: Float = 0f) = animate(0f, BarRise.close(), velocity)
 
     /**
      * Closes without animating. Used when leaving the launcher: animations pause
