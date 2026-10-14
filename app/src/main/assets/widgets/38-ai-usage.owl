@@ -29,7 +29,7 @@ widget "AI usage" {
         gap: 6
         align: center
         Text { text: name; style: label; weight: 1 }
-        if running > 0 { Text { text: "● ${running}"; fontSize: 11; color: green; width: 32; align: end } }
+        if running > 0 { Text { text: "● ${running}"; fontSize: 11; color: accent; width: 32; align: end } }
       }
       Text {
         text: tokens == null ? "…" : tokens >= 1000000 ? "${round(tokens / 1000000, 1)}M" : tokens >= 1000 ? "${round(tokens / 1000)}k" : "${tokens}"

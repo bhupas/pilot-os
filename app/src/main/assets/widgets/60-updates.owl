@@ -27,7 +27,7 @@ widget "updates" {
     Text {
       text: failed ? "offline" : list == null ? "…" : "${len(list)}"
       style: title
-      color: failed || list == null ? muted : len(list) > 0 ? yellow : green
+      color: failed || list == null ? muted : len(list) > 0 ? accent : muted
     }
     if list != null && len(list) > 0 && (rows ?? 3) >= 4 {
       // Tall: one package a line, as many as fit.

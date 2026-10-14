@@ -242,8 +242,8 @@ private fun Glance(
     lead: (@Composable () -> Unit)? = null,
     /** Under [line]: a thin bar filled this far, 0 to 1 (the year so far, the battery). */
     progress: Float? = null,
-    /** The bar's fill; muted by default. */
-    progressColor: Color = Palette.muted,
+    /** The bar's fill; the accent by default. */
+    progressColor: Color = Palette.accent,
     /** A light runs along the bar's fill, for something going on (charging). */
     progressLive: Boolean = false,
     end: @Composable () -> Unit = {},
@@ -264,8 +264,9 @@ private fun Glance(
         ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(42.dp).clip(CircleShape).background(Palette.foreground.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
-            if (lead != null) lead() else Image(icon, null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(Palette.foreground))
+        // In the theme's accent, as the rest of the card's marks, so it changes with the theme.
+        Box(Modifier.size(42.dp).clip(CircleShape).background(Palette.accent.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+            if (lead != null) lead() else Image(icon, null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(Palette.accent))
         }
         Spacer(Modifier.width(12.dp))
         // A change (the agent's next step, the next song) fades in rather than cuts.
@@ -367,7 +368,7 @@ private fun DatePage(
                 onClick = { openCalendar(runtime, context) },
                 lead = {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        BasicText("${now.dayOfMonth}", style = Mono.copy(fontSize = 16.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold))
+                        BasicText("${now.dayOfMonth}", style = Mono.copy(fontSize = 16.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold, color = Palette.accent))
                         BasicText(now.format(DateTimeFormatter.ofPattern("MMM", locale)).uppercase(locale).take(3), style = Mono.copy(fontSize = 9.sp, lineHeight = 10.sp, color = Palette.muted, fontWeight = FontWeight.SemiBold))
                     }
                 },
@@ -502,7 +503,7 @@ private fun AgentPage(
             last != null -> "$name replied" to last.text.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
             else -> "Ask $name" to "Make a widget or an app, or have it do something"
         }
-    Glance(Icons.Agent, title, line, onClick = { runtime.openChat() }, lead = { TargetIcon(name, size = 24.dp) }) {
+    Glance(Icons.Agent, title, line, onClick = { runtime.openChat() }, lead = { TargetIcon(name, size = 24.dp, tint = Palette.accent) }) {
         if (working) IconButton(Icons.Stop, "stop") { session?.stop() }
     }
 }
@@ -654,7 +655,7 @@ private fun WeatherPage(
                             },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(Modifier.size(38.dp).clip(CircleShape).background(Palette.foreground.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(38.dp).clip(CircleShape).background(Palette.accent.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
                                 WeatherGlyph(place.code, place.night, Modifier.size(22.dp))
                             }
                             Spacer(Modifier.width(10.dp))
@@ -731,6 +732,7 @@ private fun WeatherGlyph(
     val sky = skyOf(code)
     val ink = Palette.foreground
     val water = Palette.accent
+    val sunColor = Palette.accent
     Canvas(modifier) {
         val w = size.width
         val h = size.height
@@ -741,12 +743,12 @@ private fun WeatherGlyph(
                 drawCircle(ink, r, Offset(cx, cy))
                 drawCircle(Color.Black, r, Offset(cx + r * 0.55f, cy - r * 0.35f), blendMode = androidx.compose.ui.graphics.BlendMode.DstOut)
             } else {
-                drawCircle(SunColor, r, Offset(cx, cy))
+                drawCircle(sunColor, r, Offset(cx, cy))
                 for (i in 0 until 8) {
                     val a = Math.toRadians(i * 45.0)
                     val c = kotlin.math.cos(a).toFloat()
                     val sn = kotlin.math.sin(a).toFloat()
-                    drawLine(SunColor, Offset(cx + c * r * 1.35f, cy + sn * r * 1.35f), Offset(cx + c * r * 1.75f, cy + sn * r * 1.75f), stroke, androidx.compose.ui.graphics.StrokeCap.Round)
+                    drawLine(sunColor, Offset(cx + c * r * 1.35f, cy + sn * r * 1.35f), Offset(cx + c * r * 1.75f, cy + sn * r * 1.75f), stroke, androidx.compose.ui.graphics.StrokeCap.Round)
                 }
             }
         }
@@ -783,14 +785,11 @@ private fun WeatherGlyph(
                         lineTo(w * 0.52f, h * 0.7f)
                         close()
                     }
-                drawPath(bolt, SunColor)
+                drawPath(bolt, sunColor)
             }
         }
     }
 }
-
-/** The sun's and a storm's bolt's warm yellow, whatever the theme. */
-private val SunColor = Color(0xFFFFC857)
 
 /**
  * The battery as Searcho has it: the level in the circle and as a bar under its line (green, with a light running
@@ -836,16 +835,12 @@ private fun BatteryPage(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         // Charging, the bolt breathes.
                         val pulse = if (charging) rememberInfiniteTransition(label = "charging").animateFloat(0.5f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "bolt").value else 1f
-                        Image(Icons.Bolt, null, Modifier.size(14.dp).graphicsLayer { alpha = pulse }, colorFilter = ColorFilter.tint(if (charging) Palette.green else Palette.foreground))
+                        Image(Icons.Bolt, null, Modifier.size(14.dp).graphicsLayer { alpha = pulse }, colorFilter = ColorFilter.tint(Palette.accent))
                         BasicText("$level%", style = Mono.copy(fontSize = 10.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold, color = if (low) Palette.red else Palette.foreground))
                     }
                 },
                 progress = level / 100f,
-                progressColor = when {
-                    charging -> Palette.green
-                    low -> Palette.red
-                    else -> Palette.muted
-                },
+                progressColor = if (low) Palette.red else Palette.accent,
                 progressLive = charging && level < 100,
             )
         },
@@ -927,7 +922,8 @@ private fun MusicPage(
         lead = cover?.let { { Image(it, null, Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop) } },
         progress = if (position != null && duration != null && duration > 0) (position / duration).toFloat() else null,
     ) {
-        if (title != null) IconButton(Icons.Back, "previous") { media.control("previous") }
+        // Skip back: the skip-next mark, mirrored.
+        if (title != null) Box(Modifier.graphicsLayer { scaleX = -1f }) { IconButton(Icons.Next, "previous") { media.control("previous") } }
         // Play and pause swap with a turn, so the change is seen.
         AnimatedContent(playing, transitionSpec = { (fadeIn(Motion.fade()) + scaleIn(Motion.fastSpatial(), initialScale = 0.6f)) togetherWith fadeOut(Motion.fade()) }, label = "play") { on ->
             IconButton(if (on) Icons.Pause else Icons.Play, if (on) "pause" else "play") { media.control("toggle") }

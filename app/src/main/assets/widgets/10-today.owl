@@ -18,7 +18,7 @@ widget "weather" {
   let unit = imperial ? "F" : "C"
   let night = contains(cur.weatherIconUrl[0].value, "_night")
   // Clear or partly cloudy gets a warm sun or a cool moon; everything else stays neutral.
-  let sky = contains(["113", "116"], cur.weatherCode) ? (night ? blue : yellow) : foreground
+  let sky = contains(["113", "116"], cur.weatherCode) ? accent : foreground
   // wttr gives "07:16 AM"; show 24-hour time.
   let sun = [day.astronomy[0].sunrise, day.astronomy[0].sunset]
     .map(s => match(s ?? "", "(\\d+):(\\d+) (AM|PM)"))
@@ -160,9 +160,9 @@ widget "weather" {
         Grid {
           columns: 2
           gap: 8
-          Stat { glyph: ""; label: "Wind ${cur.winddir16Point}"; value: imperial ? "${cur.windspeedMiles} mph" : "${cur.windspeedKmph} km/h"; tint: cyan }
-          Stat { glyph: ""; label: "Humidity"; value: "${cur.humidity}%"; tint: blue }
-          Stat { glyph: ""; label: "Rain today"; value: "${max(day.hourly.map(h => num(h.chanceofrain)))}% · ${imperial ? cur.precipInches + " in" : cur.precipMM + " mm"}"; tint: blue }
+          Stat { glyph: ""; label: "Wind ${cur.winddir16Point}"; value: imperial ? "${cur.windspeedMiles} mph" : "${cur.windspeedKmph} km/h"; tint: accent }
+          Stat { glyph: ""; label: "Humidity"; value: "${cur.humidity}%"; tint: accent }
+          Stat { glyph: ""; label: "Rain today"; value: "${max(day.hourly.map(h => num(h.chanceofrain)))}% · ${imperial ? cur.precipInches + " in" : cur.precipMM + " mm"}"; tint: accent }
           Stat { glyph: ""; label: "UV index"; value: "${uv} ${uv >= 8 ? "very high" : uv >= 6 ? "high" : uv >= 3 ? "moderate" : "low"}"; tint: uv >= 6 ? red : uv >= 3 ? yellow : green }
           Stat { glyph: ""; label: "Pressure"; value: imperial ? "${cur.pressureInches} inHg" : "${cur.pressure} hPa" }
           Stat { glyph: ""; label: "Visibility"; value: imperial ? "${cur.visibilityMiles} mi" : "${cur.visibility} km" }
@@ -200,8 +200,8 @@ widget "weather" {
               circle(xs[i], ys[i], 3, fill: accent)
               text("${s.t}°", xs[i], ys[i] - 13, size: 12, align: center, color: foreground)
               rect(xs[i] - 10, height - 12, 20, 4, radius: 2, fill: alpha(muted, 0.2))
-              rect(xs[i] - 10, height - 12, 20 * s.rain / 100, 4, radius: 2, fill: blue)
-              text("${s.rain}%", xs[i], height - 24, size: 10, align: center, color: s.rain >= 30 ? blue : muted)
+              rect(xs[i] - 10, height - 12, 20 * s.rain / 100, 4, radius: 2, fill: accent)
+              text("${s.rain}%", xs[i], height - 24, size: 10, align: center, color: s.rain >= 30 ? accent : muted)
             }
           }
         }
@@ -222,7 +222,7 @@ widget "weather" {
               padding: [20, 16]
               Text { text: i == 0 ? "Today" : fmtTime(now + 86400 * i, "EEE"); fontSize: 16; width: 56; maxLines: 1 }
               Text { text: weatherIcon(d.hourly[4].weatherCode, false); font: icon; fontSize: 20; width: 26; align: center }
-              Text { text: "${max(d.hourly.map(h => num(h.chanceofrain)))}%"; fontSize: 13; color: blue; width: 40; align: end; maxLines: 1 }
+              Text { text: "${max(d.hourly.map(h => num(h.chanceofrain)))}%"; fontSize: 13; color: accent; width: 40; align: end; maxLines: 1 }
               Text { text: "${lo}°"; fontSize: 13; color: muted; width: 36; align: end; maxLines: 1 }
               Canvas {
                 height: 6
@@ -231,7 +231,7 @@ widget "weather" {
                 let x0 = (lo - lowest) / span * width
                 let x1 = (hi - lowest) / span * width
                 rect(0, 0, width, height, radius: 3, fill: alpha(muted, 0.2))
-                rect(x0, 0, max(x1 - x0, 6), height, radius: 3, fill: linear(0, 0, width, 0, [cyan, orange]))
+                rect(x0, 0, max(x1 - x0, 6), height, radius: 3, fill: linear(0, 0, width, 0, [alpha(accent, 0.45), accent]))
               }
               Text { text: "${hi}°"; fontSize: 13; width: 36; maxLines: 1 }
             }
@@ -241,8 +241,8 @@ widget "weather" {
         Heading { label: "Sun and moon" }
         Row {
           gap: 8
-          Stat { glyph: ""; label: "Sunrise"; value: sun[0]; tint: yellow; weight: 1 }
-          Stat { glyph: ""; label: "Sunset"; value: sun[1]; tint: orange; weight: 1 }
+          Stat { glyph: ""; label: "Sunrise"; value: sun[0]; tint: accent; weight: 1 }
+          Stat { glyph: ""; label: "Sunset"; value: sun[1]; tint: accent; weight: 1 }
         }
         Stat {
           glyph: get(moonIcons, day.astronomy[0].moon_phase, "")

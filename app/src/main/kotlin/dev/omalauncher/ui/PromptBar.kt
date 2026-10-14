@@ -231,7 +231,9 @@ internal fun PromptBar(
     /** Moves the highlight up the panel (away from the bar) or back down; the ask row sits lowest. */
     fun pick(step: Int) {
         if (text.isBlank()) return
-        state.picked = (highlighted + step).coerceIn(-1, search.hits.lastIndex)
+        // Only among the apps shown: the best few, or every mini app after "/".
+        val shown = if (text.trimStart().startsWith("/")) search.hits.size else minOf(search.hits.size, SEARCH_APPS)
+        state.picked = (highlighted + step).coerceIn(-1, shown - 1)
     }
 
     /** Whether a finished recognition sends (hold-to-talk) or lands in the field for editing. */

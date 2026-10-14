@@ -747,7 +747,8 @@ internal fun AppPanel(
                                     state = listState,
                                     reverseLayout = true,
                                     modifier = Modifier.fillMaxWidth().nestedScroll(pullToClose),
-                                    contentPadding = PaddingValues(top = 8.dp, bottom = 4.dp),
+                                    // Clear of the card's handle at the top, so a label never sits under it.
+                                    contentPadding = PaddingValues(top = 28.dp, bottom = 4.dp),
                                 ) {
                                     // Bottom up, each group's label after it, as Pixel's search groups them: a sum's answer by the
                                     // bar, then the apps (best first), or the offer to make one when none matches; Searcho's "/"
@@ -762,19 +763,21 @@ internal fun AppPanel(
                                             }
                                         }
                                     }
-                                    if (search.hits.isNotEmpty()) {
+                                    // The best few apps, so people, settings and the rest fit too; "/" lists every mini app.
+                                    val hits = if (slash) search.hits else search.hits.take(SEARCH_APPS)
+                                    if (hits.isNotEmpty()) {
                                         if (LauncherStyle.textAppList) {
                                             // One card, the best match at its bottom by the bar (the list grows upward).
-                                            search.hits.forEachIndexed { i, hit ->
+                                            hits.forEachIndexed { i, hit ->
                                                 // Results slide to their new places as typing reorders them, rather than jumping.
                                                 item(key = "t:${hit.key}") {
                                                     Box(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = Motion.spatial())) {
-                                                        HitRow(runtime, hit, handlers, top = i == search.hits.lastIndex, bottom = i == 0, selected = i == highlighted)
+                                                        HitRow(runtime, hit, handlers, top = i == hits.lastIndex, bottom = i == 0, selected = i == highlighted)
                                                     }
                                                 }
                                             }
                                         } else {
-                                            search.hits.chunked(columns).forEachIndexed { r, cells ->
+                                            hits.chunked(columns).forEachIndexed { r, cells ->
                                                 item(key = "q:$r") {
                                                     Row(Modifier.fillMaxWidth()) {
                                                         cells.forEachIndexed { i, hit -> Box(Modifier.weight(1f)) { HitCell(runtime, hit, handlers, selected = r * columns + i == highlighted) } }
@@ -1344,7 +1347,7 @@ private fun ListTitle(
     title: String,
     height: Dp,
 ) {
-    Box(Modifier.fillMaxWidth().height(height.coerceAtLeast(48.dp)).padding(start = 12.dp, bottom = 4.dp), contentAlignment = Alignment.BottomStart) {
+    Box(Modifier.fillMaxWidth().height(height.coerceAtLeast(48.dp)).padding(start = 18.dp, bottom = 4.dp), contentAlignment = Alignment.BottomStart) {
         BasicText(title, style = Mono.copy(fontSize = 24.sp, fontWeight = FontWeight.SemiBold))
     }
 }
@@ -1374,6 +1377,9 @@ private fun NothingFound(
         )
     }
 }
+
+/** How many apps search shows, the best first. */
+internal const val SEARCH_APPS = 4
 
 /** The list's card: rounded on top, square where it meets the bar's card. */
 private val PanelShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
@@ -1556,7 +1562,7 @@ private fun AlphabetIndex(
 internal fun Section(title: String) {
     BasicText(
         sentenceCase(title),
-        Modifier.padding(start = 8.dp, top = 16.dp, bottom = 6.dp),
+        Modifier.padding(start = 18.dp, top = 16.dp, bottom = 6.dp),
         style = Mono.copy(color = Palette.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,

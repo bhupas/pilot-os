@@ -3,14 +3,14 @@ widget "battery" {
   order: 0
   size: 3x2
   minSize: 3x2
-  meta { owl: 8; description: "The battery as a battery: a capsule filled to its charge, green while charging. Tap it for temperature, voltage, health and what it's charging from."; version: "2.0"; license: "MIT" }
+  meta { owl: 8; description: "The battery as a battery: a capsule filled to its charge, in the accent. Tap it for temperature, voltage, health and what it's charging from."; version: "2.0"; license: "MIT" }
 
   source bat = android.battery every 60s
   let low = bat.level < 20
   let power = get({ac: "Charger", usb: "USB", wireless: "Wireless", dock: "Dock"}, bat.plugged ?? "", "Not plugged in")
   // Android says "good", "overheating"...: capitalized for the list.
   let health = bat.health == null ? "Not reported" : upper(sub(bat.health, 0, 1)) + sub(bat.health, 1, len(bat.health))
-  let tint = bat.charging ? green : low ? red : accent
+  let tint = low && !bat.charging ? red : accent
   let wide = (cols ?? 6) >= 5
 
   onTap: screen()
@@ -32,7 +32,7 @@ widget "battery" {
     Row {
       align: center
       Text { text: "BATTERY"; style: label; color: muted; weight: 1; maxLines: 1 }
-      Text { text: bat.charging ? "CHARGING" : low ? "LOW" : ""; style: label; color: bat.charging ? green : red; maxLines: 1; width: 80; align: end }
+      Text { text: bat.charging ? "CHARGING" : low ? "LOW" : ""; style: label; color: bat.charging ? accent : red; maxLines: 1; width: 80; align: end }
     }
     Row {
       gap: 14
@@ -66,7 +66,7 @@ widget "battery" {
         background: surface
         radius: 28
         padding: 20
-        Progress { value: bat.level; color: low ? red : green; fill: width; height: 8; animate value: spring() }
+        Progress { value: bat.level; color: low ? red : accent; fill: width; height: 8; animate value: spring() }
       }
       Text { text: "Details"; fontSize: 14; bold: true; color: accent; padding: [4, 8, 0, 0] }
       Column {
