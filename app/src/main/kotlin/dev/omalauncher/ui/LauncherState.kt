@@ -125,6 +125,9 @@ class LauncherState {
     /** The result chosen with Tab or the arrow keys (-1 = ask the agent); null follows the ranking. Reset by typing. */
     var picked by mutableStateOf<Int?>(null)
 
+    /** An app that searches itself (its package), tapped before typing: Enter searches in it. Until the bar closes. */
+    var appSearch by mutableStateOf<String?>(null)
+
     /** Asks the prompt bar to start typing (Super+A) or to send (the ask row); consumed by the bar. */
     var promptRequest by mutableStateOf<PromptRequest?>(null)
 

@@ -498,6 +498,7 @@ fun AgentChatScreen(
                     "scheduled" -> ChatPage("Scheduled", back) { Scheduler(session, onEdit = { editing = it }) }
                     "history" -> ChatPage("Past chats", back) { PastChats(session, onOpen = { pages.clear() }) }
                     "memory" -> ChatPage("Memory", back) { MemoryPage(runtime, ASSISTANT) }
+                    "keys" -> ChatPage("API keys", back) { ApiKeysPage(runtime, session) }
                     "connectors" -> ChatPage("Connectors", back) { ConnectorsPage(runtime, session, onTerminal = onDismiss) }
                 }
             }
@@ -582,7 +583,7 @@ private fun ChatSettings(
     val name = ASSISTANT
     // Which agent the chat runs on; memory, scheduled tasks and the phone work the same with any of them.
     Group("runs on", { NavRow(Icons.Agent, session.agent.name, "${session.agent.description}; tap to switch to another agent", onClick = onPick) })
-    YouGroup(runtime, session, onTerminal)
+    YouGroup(runtime, session, onTerminal, onKeys = { onPage("keys") })
     val memory: @Composable () -> Unit = { NavRow(Icons.TextFile, "memory", "what $name remembers about you, to see and change", onClick = { onPage("memory") }) }
     // Connectors are Claude Code's; other agents share the memory only.
     if (session.isClaude) {
@@ -599,7 +600,8 @@ private fun ChatSettings(
     val efforts = (picked ?: session.models.firstOrNull { it.id == "default" } ?: listed.firstOrNull())?.efforts.orEmpty()
     val modelRow: @Composable () -> Unit = {
         if (listed.isNotEmpty()) {
-            ChoiceRow(Icons.Agent, "model", listOf("Default") + listed.map { it.name }, listed.indexOf(picked) + 1) { i ->
+            // Free ones say so, from the agent's own price list.
+            ChoiceRow(Icons.Agent, "model", listOf("Default") + listed.map { if (it.free) "${it.name} · free" else it.name }, listed.indexOf(picked) + 1) { i ->
                 val next = listed.getOrNull(i - 1)
                 // A level the new model doesn't take goes back to its default.
                 session.choose(model = next?.id.orEmpty(), effort = session.effort.takeIf { it in (next?.efforts ?: efforts) }.orEmpty())
@@ -729,13 +731,18 @@ private fun PastChats(
     onOpen: () -> Unit,
 ) {
     val chats by produceState<List<PastChat>?>(null, session) { value = withContext(Dispatchers.IO) { session.pastChats() } }
-    val list = chats
+    // Found by their titles as they're typed.
+    var query by remember { mutableStateOf("") }
+    val words = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val list = chats?.filter { c -> words.all { it in c.title.lowercase() } }
+    SearchField(query, { query = it }, onGo = {}, "Search chats", Modifier.padding(top = 4.dp, bottom = 8.dp))
     Group(
         "recent",
         *(
             when {
                 list == null -> listOf<@Composable () -> Unit>({ StateRow(Icons.Refresh, "looking…", "") })
-                list.isEmpty() -> listOf<@Composable () -> Unit>({ StateRow(Icons.Message, "none yet", "conversations show up here") })
+                list.isEmpty() && words.isNotEmpty() -> listOf<@Composable () -> Unit>({ StateRow(Icons.Search, "nothing found", "no chat's title has that") })
+                list.isEmpty() -> listOf<@Composable () -> Unit>({ StateRow(Icons.Message, "none yet", "conversations show up here; the last 50 are kept") })
                 else ->
                     list.map { c ->
                         @Composable {

@@ -216,8 +216,7 @@ private fun AssistantStatus(
     Spacer(Modifier.height(16.dp))
     if (signedOut) {
         // In a terminal: the browser sign-in may hand back a code to paste there.
-        val command = if (agent.bin == "claude") "claude auth login" else "${agent.bin} login"
-        PrimaryButton("sign in to ${agent.name}") { runtime.terminal(inAgentHome("$command; exec bash"), agent.name, agent) }
+        PrimaryButton("sign in to ${agent.name}") { runtime.terminal(inAgentHome("${signInCommand(agent.bin)}; exec bash"), agent.name, agent) }
     } else if (agent.bin in CHAT_AGENTS && runtime.chatAgent().bin == agent.bin) {
         // The chat is where an assistant the launcher can talk to is used; its terminal is in the ⋮ sheet.
         PrimaryButton("open the chat") { runtime.openChat() }

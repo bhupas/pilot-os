@@ -42,13 +42,56 @@ private const val GUIDE_PROMPT =
         "~/.claude/skills/pilot-os/SKILL.md: it says how to reply and which guide or command to use (the phone through the " +
         "`android` command, widgets and mini apps, web apps, `android schedule` for work later or every day, and memory)."
 
+/** How many past conversations are kept, the newest; older ones are deleted when the list is next read. */
+private const val KEPT_CHATS = 50
+
+/** What signs agent [bin] in, in a terminal. */
+internal fun signInCommand(bin: String) =
+    when (bin) {
+        "claude" -> "claude auth login"
+        "opencode" -> "opencode auth login"
+        "grok" -> "grok login --device-auth"
+        // Copilot, Crush, Pi and Antigravity sign in from their own screen.
+        "copilot", "crush", "pi", "agy" -> bin
+        else -> "$bin login"
+    }
+
 /** A model an agent offers, as the agent lists it: its id for the CLI, its name, what it's for, and the thinking levels it takes. */
 data class ChatModel(
     val id: String,
     val name: String,
     val about: String,
     val efforts: List<String>,
+    /** Costs nothing to use, as the agent's own price list says (OpenCode's free models). */
+    val free: Boolean = false,
 )
+
+/** What an agent says when a model's use ran out for now: a rate limit, a quota, no credits left. */
+private val RAN_OUT = Regex("rate.?limit|too many requests|\\b429\\b|quota|insufficient|credits?|usage limit|limit (reached|exceeded)|exceeded", RegexOption.IGNORE_CASE)
+
+/**
+ * The model to go on with after [why] said [current] ran out (a rate limit, a quota, no credits): the first free one in
+ * [models] that hasn't run out in this chat ([ranOut]); null if it wasn't that, or none is left.
+ */
+internal fun nextFreeModel(
+    why: String,
+    current: String,
+    models: List<ChatModel>,
+    ranOut: Set<String>,
+): ChatModel? = if (!RAN_OUT.containsMatchIn(why)) null else models.firstOrNull { it.free && it.id != current && it.id !in ranOut }
+
+/** Which of OpenCode's models ([ids], "provider/model") are free, by its cached price list (models.dev): no cost in or out. */
+internal fun freeModels(
+    catalog: String,
+    ids: List<String>,
+): Set<String> =
+    runCatching {
+        val all = JSONObject(catalog)
+        ids.filter { id ->
+            val cost = all.optJSONObject(id.substringBefore('/'))?.optJSONObject("models")?.optJSONObject(id.substringAfter('/'))?.optJSONObject("cost") ?: return@filter false
+            cost.optDouble("input", -1.0) == 0.0 && cost.optDouble("output", -1.0) == 0.0
+        }.toSet()
+    }.getOrDefault(emptySet())
 
 /** Claude Code's models, from its handshake's answer (`models`), "default" among them. */
 internal fun claudeModels(a: JSONArray): List<ChatModel> =
@@ -98,9 +141,9 @@ internal fun plainText(markdown: String) =
 
 /** The agent the chat runs: the default one if the chat can run it ([CHAT_AGENTS]), else an installed one that it can. */
 fun Runtime.chatAgent(): Agent =
-    agents.default?.takeIf { it.bin in CHAT_AGENTS }
+    agents.also { it.loadIfNeeded() }.default?.takeIf { it.bin in CHAT_AGENTS }
         ?: agents.installed.firstOrNull { it.bin in CHAT_AGENTS }
-        ?: AGENTS.first { it.bin == "claude" }
+        ?: AGENTS.first()
 
 /**
  * The chat with [chatAgent], made on first use and kept by [Runtime], so it outlives the screen and alarms reach it.
@@ -212,15 +255,7 @@ class AgentSession(
     val hasHistory get() = isClaude || isAcp
 
     /** What signs the agent in, in a terminal. */
-    val signInCommand =
-        when (agent.bin) {
-            "claude" -> "claude auth login"
-            "opencode" -> "opencode auth login"
-            "grok" -> "grok login --device-auth"
-            // Copilot, Crush, Pi and Antigravity sign in from their own screen.
-            "copilot", "crush", "pi", "agy" -> agent.bin
-            else -> "${agent.bin} login"
-        }
+    val signInCommand = signInCommand(agent.bin)
 
     private val main = Handler(Looper.getMainLooper())
     // One thread, so writes keep their order; it ends when idle, so a session put away (another agent picked) leaves none.
@@ -307,22 +342,33 @@ class AgentSession(
     private val transcripts get() = java.io.File(runtime.proot.home, ".claude/projects/" + AGENT_HOME.replace('/', '-'))
 
     /** Earlier conversations, newest first, each titled by its first message. Blocking: reads the transcripts. */
-    fun pastChats(): List<PastChat> =
-        if (isAcp) acpChats() else if (!isClaude) emptyList() else transcripts.listFiles { f -> f.extension == "jsonl" }.orEmpty().sortedByDescending { it.lastModified() }.take(40).mapNotNull { f ->
+    fun pastChats(): List<PastChat> {
+        if (isAcp) return acpChats()
+        if (!isClaude) return emptyList()
+        val files = transcripts.listFiles { f -> f.extension == "jsonl" }.orEmpty().sortedByDescending { it.lastModified() }
+        // Only the newest are kept: the others go, with the folder of what their tools wrote, but never this one.
+        files.drop(KEPT_CHATS).filter { it.nameWithoutExtension != sessionId }.forEach { f ->
+            f.delete()
+            java.io.File(transcripts, f.nameWithoutExtension).takeIf { it.isDirectory }?.let { runCatching { dev.omalauncher.LauncherData.deleteTree(it) } }
+        }
+        return files.take(KEPT_CHATS).mapNotNull { f ->
             val first = runCatching { f.useLines { lines -> lines.mapNotNull(::userText).firstOrNull() } }.getOrNull() ?: return@mapNotNull null
             PastChat(f.nameWithoutExtension, first.lineSequence().first().take(80), f.lastModified())
         }
+    }
 
-    /** OpenCode's conversations, by the titles it gives them, newest first; none that were opened and never used. */
+    /**
+     * OpenCode's conversations, by the titles it gives them, newest first. Only the newest are kept, and sessions opened
+     * and never used ("New session - …") go; never this chat's own.
+     */
     private fun acpChats(): List<PastChat> =
         runCatching {
             val out = guestOutput(runtime, inAgentHome("opencode session list --format json"))
             val a = JSONArray(out.substring(out.indexOf('['), out.lastIndexOf(']') + 1))
-            (0 until a.length()).mapNotNull { a.optJSONObject(it) }
-                .filterNot { it.optString("title").startsWith("New session - ") }
-                .sortedByDescending { it.optLong("updated") }
-                .take(40)
-                .map { PastChat(it.optString("id"), it.optString("title").take(80), it.optLong("updated")) }
+            val (unused, used) = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.sortedByDescending { it.optLong("updated") }.partition { it.optString("title").startsWith("New session - ") }
+            val gone = (unused + used.drop(KEPT_CHATS)).map { it.optString("id") }.filter { it.isNotBlank() && it != sessionId }
+            if (gone.isNotEmpty()) guestOutput(runtime, inAgentHome(gone.joinToString(" ; ") { "opencode session delete " + shellQuote(it) }))
+            used.take(KEPT_CHATS).map { PastChat(it.optString("id"), it.optString("title").take(80), it.optLong("updated")) }
         }.getOrDefault(emptyList())
 
     /** What the user typed in a transcript line, or null for anything else (tool results, the agent's own notes). */
@@ -1027,7 +1073,16 @@ class AgentSession(
             return
         }
         sessionId = id
-        acpModels(result.optJSONArray("configOptions")).takeIf { it.isNotEmpty() }?.let { models = it }
+        val options = result.optJSONArray("configOptions")
+        acpModels(options).takeIf { it.isNotEmpty() }?.let { found ->
+            models = found
+            // Which are free, from OpenCode's own price list: read off the main thread, it's large.
+            thread(name = "acp-free", isDaemon = true) {
+                val free = freeModels(runCatching { java.io.File(runtime.proot.home, ".cache/opencode/models.json").readText() }.getOrDefault(""), found.map { it.id })
+                main.post { models = models.map { it.copy(free = it.id in free) } }
+            }
+        }
+        acpCurrent = (0 until (options?.length() ?: 0)).mapNotNull { options?.optJSONObject(it) }.firstOrNull { it.optString("id") == "model" }?.optString("currentValue")
         if (model.isNotBlank()) acpCall("session/set_config_option", JSONObject().put("sessionId", id).put("configId", "model").put("value", model))
         acpReady = true
         acpQueued?.let {
@@ -1035,6 +1090,17 @@ class AgentSession(
             acpPrompt(it)
         }
     }
+
+    /**
+     * What the user said in a replayed first message, without what the chat put before it: the instructions, wrapped in
+     * <pilot-os>, or in conversations from before that, a block ahead of the first blank line that starts as they do.
+     */
+    private fun withoutInstructions(text: String): String =
+        when {
+            text.startsWith("<pilot-os>") -> text.substringAfter("</pilot-os>", "").trimStart()
+            text.startsWith("The user's name is") || text.startsWith(GUIDE_PROMPT.take(40)) -> text.substringAfter("\n\n", "")
+            else -> text
+        }
 
     /** One turn of Pilot OS's own agent; the first message of a conversation carries the user's name and memory. */
     private fun runAcp(content: String) {
@@ -1050,12 +1116,42 @@ class AgentSession(
 
     private fun acpPrompt(text: String) {
         acpText.clear()
+        acpLastPrompt = text
         step = "thinking"
         val prompt = JSONArray().put(JSONObject().put("type", "text").put("text", text))
         acpCall("session/prompt", JSONObject().put("sessionId", sessionId).put("prompt", prompt)) { r ->
             val error = r.optJSONObject("error")
-            if (error != null) codex(CodexEvent.Failed(error.optString("message").ifBlank { "$ASSISTANT couldn't answer" })) else codex(CodexEvent.Done(null))
+            val why = error?.let { e -> listOf(e.optString("message"), e.opt("data")?.toString().orEmpty()).joinToString(" ").trim() }
+            when {
+                why == null -> codex(CodexEvent.Done(null))
+                acpNextModel(why) -> {}
+                else -> codex(CodexEvent.Failed(error.optString("message").ifBlank { "$ASSISTANT couldn't answer" }))
+            }
         }
+    }
+
+    /** The session's model as it says (Default's), and what the turn sent, to send again on another model. */
+    private var acpCurrent: String? = null
+    private var acpLastPrompt: String? = null
+
+    /** Models that ran out in this chat, not to switch back to. */
+    private val acpRanOut = HashSet<String>()
+
+    /**
+     * After [why] says the model ran out (a rate limit, a quota): says so in the chat, picks the next free model the agent
+     * offers that hasn't run out too, and sends the message again on it. False if it wasn't that, or no model is left.
+     */
+    private fun acpNextModel(why: String): Boolean {
+        val current = model.ifBlank { acpCurrent.orEmpty() }
+        val next = nextFreeModel(why, current, models, acpRanOut) ?: return false
+        acpRanOut += current
+        val name = models.firstOrNull { it.id == current }?.name ?: current.ifBlank { "The model" }
+        entries += ChatEntry.Work(nextId++, "$name ran out for now; now using ${next.name}")
+        model = next.id
+        prefs.edit().putString(MODEL + "_" + agent.bin, next.id).apply()
+        step = "switching to ${next.name}"
+        acpCall("session/set_config_option", JSONObject().put("sessionId", sessionId).put("configId", "model").put("value", next.id)) { acpLastPrompt?.let(::acpPrompt) }
+        return true
     }
 
     /** A message from the agent: an answer to a request, a question for the client, or news about the session. */
@@ -1083,7 +1179,7 @@ class AgentSession(
                 streaming = null
                 acpText.clear()
                 val same = u.optString("messageId").takeIf { it.isNotBlank() } == acpUserMessage && entries.lastOrNull() is ChatEntry.User
-                val text = ((if (same) (entries.last() as ChatEntry.User).text else "") + piece).replace(Regex("(?s)^<pilot-os>.*?</pilot-os>\\s*"), "")
+                val text = withoutInstructions((if (same) (entries.last() as ChatEntry.User).text else "") + piece)
                 if (same) entries[entries.lastIndex] = ChatEntry.User(entries.last().id, text) else if (text.isNotBlank()) entries += ChatEntry.User(nextId++, text)
                 acpUserMessage = u.optString("messageId")
             }

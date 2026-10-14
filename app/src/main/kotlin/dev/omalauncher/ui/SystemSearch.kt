@@ -91,6 +91,23 @@ internal fun searchSettings(query: String): List<SystemSetting> {
     return SYSTEM_SETTINGS.filter { s -> s.label.lowercase().startsWith(q) || s.words.any { it.startsWith(q) || (q.length >= 4 && q in it) } }.take(3)
 }
 
+/** Searches [query] in [app] itself; an app that doesn't take the search (an older version, say) at least opens. */
+internal fun searchInApp(
+    context: Context,
+    runtime: Runtime,
+    search: InAppSearch,
+    app: AndroidApp,
+    query: String,
+) {
+    if (query.isBlank() || !open(context, search.intent(query.trim()).setPackage(search.pkg))) runtime.androidApps.open(app)
+}
+
+/** The app that searches itself with package [pkg], if it's one the bar offers. */
+internal fun inAppSearch(
+    runtime: Runtime,
+    pkg: String?,
+) = pkg?.let { p -> inAppSearches(runtime).firstOrNull { it.first.pkg == p } }
+
 private fun open(
     context: Context,
     intent: Intent,
@@ -183,6 +200,7 @@ internal fun BarShortcuts(
         to: SearchEngine?,
         send: () -> Unit,
     ) {
+        state.appSearch = null
         if (slash) state.query = query.trimStart().removePrefix("/").trimStart()
         if (typing && !slash) send() else runtime.themes.setSearchEngine(to)
     }
@@ -196,7 +214,7 @@ internal fun BarShortcuts(
             for (shortcut in LauncherStyle.barShortcuts) {
                 when (shortcut) {
                     BarShortcut.Search ->
-                        Chip("Search ${engine.label}", icon = { TargetIcon(engine.label, tint = shortcutInk(!askHere && !slash)) }, selected = !askHere && !slash) {
+                        Chip("Search ${engine.label}", icon = { TargetIcon(engine.label, tint = shortcutInk(!askHere && !slash && state.appSearch == null)) }, selected = !askHere && !slash && state.appSearch == null) {
                             target(engine) {
                                 webSearch(context, query)
                                 done()
@@ -204,7 +222,7 @@ internal fun BarShortcuts(
                         }
                     BarShortcut.Agent ->
                         if (agent != null) {
-                            Chip("Ask $ASSISTANT", icon = { TargetIcon(ASSISTANT, tint = shortcutInk(askHere && !slash)) }, selected = askHere && !slash) { target(null, onAsk) }
+                            Chip("Ask $ASSISTANT", icon = { TargetIcon(ASSISTANT, tint = shortcutInk(askHere && !slash && state.appSearch == null)) }, selected = askHere && !slash && state.appSearch == null) { target(null, onAsk) }
                         }
                     // On while "/" is typed; tapped again, back to searching what was typed after it.
                     BarShortcut.Commands ->
@@ -214,7 +232,7 @@ internal fun BarShortcuts(
                     BarShortcut.Apps -> {
                         val apps = inAppSearches(runtime)
                         // Evenly among the others, no divider: one row of the same kind of buttons.
-                        InAppSearchChips(runtime, apps, if (slash) "" else query, onDone = ::done)
+                        InAppSearchChips(runtime, apps, if (slash) "" else query, picked = state.appSearch, onPick = { state.appSearch = it }, onDone = ::done)
                     }
                 }
             }
@@ -266,30 +284,42 @@ internal fun ChipGlyph(
 @Composable
 internal fun shortcutInk(lit: Boolean) = animateColorAsState(if (lit) Palette.foreground else Palette.muted, Motion.fade(), label = "shortcut").value
 
-/** The apps that search what's typed themselves, as [Chip]s, each opening its own search for [query], or itself before typing. */
+/**
+ * The apps that search what's typed themselves, as [Chip]s: each searches [query] in itself, or before typing becomes
+ * where Enter goes ([picked], lit; tapped again, it lets go), as the web's and the agent's shortcuts do.
+ */
 @Composable
 internal fun InAppSearchChips(
     runtime: Runtime,
     apps: List<Pair<InAppSearch, AndroidApp>>,
     query: String,
+    picked: String? = null,
+    onPick: (String?) -> Unit = {},
     onDone: () -> Unit,
 ) {
     val context = LocalContext.current
     for ((search, app) in apps) {
-        // Its icon as a silhouette in the row's one color, so the row reads as one; its initial while it has none.
-        val mask = runtime.androidApps.masks[app.key]
-        Chip(app.label, icon = {
-            if (mask != null) {
-                Image(mask, null, Modifier.size(24.dp), colorFilter = ColorFilter.tint(shortcutInk(false)))
+        val lit = picked == search.pkg
+        Chip("Search ${app.label}", icon = { AppMark(runtime, app, shortcutInk(lit)) }, selected = lit) {
+            if (query.isBlank()) {
+                onPick(if (lit) null else search.pkg)
             } else {
-                TargetIcon(app.label, tint = shortcutInk(false))
+                searchInApp(context, runtime, search, app, query)
+                onDone()
             }
-        }) {
-            // An app that doesn't take the search (an older version, say) at least opens.
-            if (query.isBlank() || !open(context, search.intent(query.trim()).setPackage(search.pkg))) runtime.androidApps.open(app)
-            onDone()
         }
     }
+}
+
+/** An app as one of the bar's marks: its icon as a silhouette in [tint], or its initial while it has none. */
+@Composable
+internal fun AppMark(
+    runtime: Runtime,
+    app: AndroidApp,
+    tint: androidx.compose.ui.graphics.Color,
+) {
+    val mask = runtime.androidApps.masks[app.key]
+    if (mask != null) Image(mask, null, Modifier.size(24.dp), colorFilter = ColorFilter.tint(tint)) else TargetIcon(app.label, tint = tint)
 }
 
 /** A quick toggle: what it shows and what a tap does; [on] is null for ones that open a panel. */

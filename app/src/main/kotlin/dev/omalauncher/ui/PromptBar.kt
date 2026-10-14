@@ -196,6 +196,12 @@ internal fun PromptBar(
 
     /** Enter: the highlighted app; otherwise something made, a sum's answer copied, the agent asked, or the web searched (see [enterAction]). */
     fun submit() {
+        // An app picked to search in takes what's typed, unless a result was picked by hand.
+        inAppSearch(runtime, state.appSearch)?.takeIf { text.isNotBlank() && state.picked == null }?.let { (search, app) ->
+            searchInApp(context, runtime, search, app, text)
+            finish()
+            return
+        }
         val hit = search.hits.getOrNull(highlighted)
         if (hit != null) return onLaunch(hit)
         when (val action = enterAction(text, linux)) {
@@ -405,10 +411,14 @@ internal fun PromptBar(
                 AgentPicker(
                     runtime,
                     linux,
+                    inAppSearch(runtime, state.appSearch)?.second,
                     onManage = { state.agentsOpen = true },
                     onSetUp = ::offerLinux,
                     // Out of "/" to what was typed after it, as the shortcuts did before typing hid them.
-                    onPicked = { state.query.trimStart().takeIf { it.startsWith("/") }?.let { state.query = it.removePrefix("/").trimStart() } },
+                    onPicked = {
+                        state.appSearch = null
+                        state.query.trimStart().takeIf { it.startsWith("/") }?.let { state.query = it.removePrefix("/").trimStart() }
+                    },
                 )
                 // The keyboard's action key says the same: search for an engine, send to an agent.
                 val toWeb = LauncherStyle.searchEngine != null || !linux
@@ -461,8 +471,7 @@ internal fun PromptBar(
                                 when {
                                     listening -> "Listening…"
                                     speech.error != null -> speech.error.orEmpty()
-                                    toWeb || agent == null -> "Search"
-                                    else -> "Ask $ASSISTANT"
+                                    else -> inAppSearch(runtime, state.appSearch)?.let { "Search ${it.second.label}" } ?: if (toWeb || agent == null) "Search" else "Ask $ASSISTANT"
                                 }
                             BasicText(hint, style = Mono.copy(color = Palette.muted, fontSize = Mono.fontSize * 1.3f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -750,6 +759,8 @@ internal fun RoundButton(
 private fun AgentPicker(
     runtime: Runtime,
     linux: Boolean,
+    /** An app picked to search in, shown in the agent's or engine's place. */
+    app: dev.omalauncher.AndroidApp?,
     onManage: () -> Unit,
     /** Without Linux: its install sheet, which brings the agents. */
     onSetUp: () -> Unit,
@@ -781,6 +792,7 @@ private fun AgentPicker(
         ) {
             // The picked one's own mark, so the icon says which it is; gray, as the bar's other icons.
             when {
+                app != null -> AppMark(runtime, app, Palette.muted)
                 engine != null -> TargetIcon(engine.label, tint = Palette.muted)
                 agent != null -> TargetIcon(ASSISTANT, tint = Palette.muted)
                 else -> Image(if (linux) Icons.Agent else Icons.Search, null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(Palette.muted))

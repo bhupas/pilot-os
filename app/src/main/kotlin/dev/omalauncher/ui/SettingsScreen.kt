@@ -716,6 +716,9 @@ internal fun NavRow(
     }
 }
 
+/** More choices than this, and their sheet has a search field. */
+private const val LONG_CHOICE = 10
+
 /** A row picking one of [options], as libadwaita's combo rows: the choice at its end, the others in a popover. */
 @Composable
 internal fun ChoiceRow(
@@ -736,11 +739,16 @@ internal fun ChoiceRow(
         Image(Icons.Forward, null, Modifier.size(18.dp), colorFilter = ColorFilter.tint(Palette.muted))
         // The choices in a sheet from the bottom, as the widget sheets: a radio dot each, the current one filled.
         if (open) {
+            // A long list (an agent's models) is found by typing, as the app list is.
+            var query by remember { mutableStateOf("") }
             TileSheet(sentenceCase(title), null, onDismiss = { open = false }) {
+                if (options.size > LONG_CHOICE) SearchField(query, { query = it }, onGo = {}, "Search", Modifier.padding(bottom = 8.dp))
                 options.forEachIndexed { i, option ->
-                    SheetOption(option, i == selected) {
-                        onSelect(i)
-                        open = false
+                    if (query.isBlank() || query.trim().lowercase() in option.lowercase()) {
+                        SheetOption(option, i == selected) {
+                            onSelect(i)
+                            open = false
+                        }
                     }
                 }
             }

@@ -39,6 +39,8 @@ internal fun acpStep(
             command.isNotBlank() -> (if (running) "running " else "ran ") + command
             kind == "execute" || title.isBlank() -> return null
             verbs != null -> (if (running) verbs.first else verbs.second) + " " + title.trimEnd('/').substringAfterLast('/')
+            // A replay leaves the kind out: a path is shown by its file's name.
+            '/' in title && ' ' !in title -> title.trimEnd('/').substringAfterLast('/')
             else -> title
         }
     val output = update.optJSONObject("rawOutput")?.optString("output")?.takeIf { it.isNotBlank() }

@@ -31,4 +31,18 @@ class ChatModelsTest {
         assertEquals(listOf("low"), models[1].efforts)
         assertTrue(codexModels("not json").isEmpty())
     }
+
+    @Test fun freeModelsAreThoseThatCostNothing() {
+        val catalog = """{"opencode":{"models":{"big-pickle":{"cost":{"input":0,"output":0}},"pro":{"cost":{"input":1.5,"output":6}}}},"groq":{"models":{"x":{}}}}"""
+        assertEquals(setOf("opencode/big-pickle"), freeModels(catalog, listOf("opencode/big-pickle", "opencode/pro", "groq/x", "nope/y")))
+    }
+
+    @Test fun aModelThatRanOutGivesWayToTheNextFreeOne() {
+        val models = listOf(ChatModel("a", "A", "", emptyList(), free = true), ChatModel("paid", "P", "", emptyList()), ChatModel("b", "B", "", emptyList(), free = true), ChatModel("c", "C", "", emptyList(), free = true))
+        assertEquals("b", nextFreeModel("429 Too Many Requests: rate limit exceeded", "a", models, emptySet())?.id)
+        assertEquals("c", nextFreeModel("Insufficient balance, add credits", "a", models, setOf("b"))?.id)
+        // Anything else is an ordinary error; and with every free one used up, there's nowhere to go.
+        assertEquals(null, nextFreeModel("connection reset", "a", models, emptySet()))
+        assertEquals(null, nextFreeModel("quota exceeded", "a", models, setOf("b", "c")))
+    }
 }

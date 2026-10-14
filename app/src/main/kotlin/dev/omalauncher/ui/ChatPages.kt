@@ -114,6 +114,8 @@ internal fun YouGroup(
     runtime: Runtime,
     session: AgentSession,
     onTerminal: () -> Unit,
+    /** Pilot OS's own agent's API keys page. */
+    onKeys: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     // Signed in, and the account's email and plan; null until checked, and for an agent that can't say.
@@ -140,12 +142,8 @@ internal fun YouGroup(
         {
             when {
                 !checked -> StateRow(Icons.Agent, "checking your account…", "")
-                // Its keys are added in its own setup, in a terminal: pick the provider, paste the key.
-                apiKeys ->
-                    NavRow(Icons.Agent, "API keys", if (signedIn) "add another, or change one" else "use your own key from any AI provider; the free models work without one") {
-                        signIn(runtime, session)
-                        onTerminal()
-                    }
+                // Its keys are added on a page of their own: pick the provider, paste the key.
+                apiKeys -> NavRow(Icons.Agent, "API keys", if (signedIn) "add another, or change one" else "use your own key from any AI provider; the free models work without one", onClick = onKeys)
                 signedIn -> NavRow(Icons.Close, "sign out", "of your account on this phone") { confirm = true }
                 else ->
                     NavRow(Icons.Agent, "sign in", "to your account, in the browser") {

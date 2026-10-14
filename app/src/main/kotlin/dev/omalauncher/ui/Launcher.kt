@@ -303,7 +303,12 @@ private fun DesktopScreen(
     // when it's opening by itself (a tap on the bar), not at the first pixel of a swipe.
     val searching by remember(state) { derivedStateOf { state.drawer.value > 0.35f || (state.drawer.isRunning && state.drawer.targetValue >= 1f) } }
     // Closed (Back, a tap beside it, a swipe down), search starts over next time, as Google's does.
-    LaunchedEffect(panelShown) { if (!panelShown) state.query = "" }
+    LaunchedEffect(panelShown) {
+        if (!panelShown) {
+            state.query = ""
+            state.appSearch = null
+        }
+    }
     val search by remember(runtime, state) { derivedStateOf { searchApps(runtime, state.query) } }
     val highlighted = search.highlighted(state.picked)
 
