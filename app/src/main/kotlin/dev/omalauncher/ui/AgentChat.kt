@@ -630,6 +630,18 @@ private fun ChatSettings(
             session.choose(model = it.trim())
         }
     }
+    // What voice listens for: every language the user speaks, told apart, or one picked when that doesn't work.
+    val languages = remember { spokenLanguages(context) }
+    var voice by remember { mutableStateOf(VoiceLanguage.get(context)) }
+    Group(
+        "voice",
+        {
+            ChoiceRow(Icons.Mic, "voice language", listOf("Automatic") + languages.map { java.util.Locale.forLanguageTag(it).getDisplayName(java.util.Locale.forLanguageTag(it)) }, languages.indexOf(voice) + 1) { i ->
+                voice = languages.getOrNull(i - 1)
+                VoiceLanguage.set(context, voice)
+            }
+        },
+    )
     val newChat: @Composable () -> Unit = { NavRow(Icons.NewChat, "new chat", "start over; this conversation is put away", onNewChat) }
     val terminal: @Composable () -> Unit = {
         NavRow(Icons.Terminal, "open in terminal", "this conversation in the agent's own terminal, with all its commands") {
@@ -666,7 +678,7 @@ private fun ChatSettings(
     }
     BasicText(
         "$name runs commands in Linux without asking" +
-            (if (BuildConfig.FULL_CONTROL) "; taps that send, pay or delete ask you on the phone first. " else ". ") +
+            (if (BuildConfig.FULL_CONTROL) "; taps that pay, delete, uninstall or reset ask you on the phone first. " else ". ") +
             "The menu at the top right has ${if (session.hasHistory) "your chats, " else ""}scheduled tasks and memory; typing /clear starts over.",
         Modifier.padding(start = 4.dp, top = 12.dp, end = 4.dp),
         style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),

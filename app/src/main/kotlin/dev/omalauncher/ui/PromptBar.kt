@@ -251,8 +251,11 @@ internal fun PromptBar(
             voice = false
             val full = listOf(typed, heard).filter { it.isNotBlank() }.joinToString(" ") { it.trim() }
             when {
-                !sendWhenDone || heard.isEmpty() -> state.query = full
-                // Spoken, it goes where typing would: the search engine picked in the bar, or the agent.
+                heard.isEmpty() -> state.query = full
+                // Spoken, it's a message for the assistant, tapped or held, wherever typing would go: when there's one.
+                linux && agent != null -> send(full)
+                !sendWhenDone -> state.query = full
+                // Without one, it goes where typing would: the search engine picked in the bar.
                 else ->
                     when (enterAction(full, linux)) {
                         EnterAction.Web -> {

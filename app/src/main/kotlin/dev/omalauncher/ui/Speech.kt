@@ -17,6 +17,34 @@ import androidx.compose.runtime.setValue
 import java.util.Locale
 
 /**
+ * The languages the user speaks, as the phone knows them: its languages in settings, then its keyboards', one tag per
+ * language ("en-US", "ne-NP"). Speech listens for all of them, not only the first.
+ */
+internal fun spokenLanguages(context: Context): List<String> {
+    val system = android.os.LocaleList.getDefault().let { l -> (0 until l.size()).map { l[it] } }
+    val keyboards =
+        runCatching {
+            val imm = context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+            imm.enabledInputMethodList.flatMap { imm.getEnabledInputMethodSubtypeList(it, true) }.mapNotNull { sub -> sub.languageTag.takeIf { it.isNotBlank() }?.let(Locale::forLanguageTag) }
+        }.getOrDefault(emptyList())
+    return (system + keyboards).filter { it.language.isNotBlank() }.map { Locale(it.language, it.country).toLanguageTag() }.distinctBy { it.substringBefore('-') }
+}
+
+/** The language voice listens for, picked in the chat's settings; null listens for all the user's. */
+internal object VoiceLanguage {
+    private const val KEY = "voice_language"
+
+    private fun prefs(context: Context) = context.getSharedPreferences("launcher", Context.MODE_PRIVATE)
+
+    fun get(context: Context) = prefs(context).getString(KEY, null)?.takeIf { it.isNotBlank() }
+
+    fun set(
+        context: Context,
+        tag: String?,
+    ) = prefs(context).edit().putString(KEY, tag.orEmpty()).apply()
+}
+
+/**
  * Android speech recognition for the prompt bar. The guest has no microphone,
  * so speech becomes text here and only text reaches Linux. Prefers the
  * on-device recognizer (offline, fast) and falls back to the regular one when
@@ -70,6 +98,11 @@ class Speech(
         finished = ""
         text = ""
         listening = true
+        // The language picked in the chat's settings, or every one the user speaks; a new pick is looked up again.
+        val picked = VoiceLanguage.get(context)
+        if (picked != forced) language = null
+        forced = picked
+        spoken = spokenLanguages(context)
         listen()
     }
 
@@ -95,6 +128,10 @@ class Speech(
      * phone set to English (Germany) needs en-US or en-GB instead. Null until checked.
      */
     private var language: String? = null
+
+    /** The language picked to listen for (null: all of [spoken]), and the user's languages, as of [start]. */
+    private var forced: String? = null
+    private var spoken: List<String> = emptyList()
 
     private fun listen() {
         recognizer?.destroy()
@@ -131,7 +168,17 @@ class Speech(
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            .apply { language?.let { putExtra(RecognizerIntent.EXTRA_LANGUAGE, it) } }
+            .apply {
+                language?.let { putExtra(RecognizerIntent.EXTRA_LANGUAGE, it) }
+                // Any of the user's languages, told apart as they speak and switched between, where the recognizer can
+                // (Android 14 on), rather than everything heard as the phone's first language.
+                if (forced == null && spoken.size > 1 && Build.VERSION.SDK_INT >= 34) {
+                    putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
+                    putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES, ArrayList(spoken))
+                    putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
+                    putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES, ArrayList(spoken))
+                }
+            }
 
     /**
      * The phone's language-region if supported, else the same language in another
@@ -140,7 +187,7 @@ class Speech(
      */
     @androidx.annotation.RequiresApi(33)
     private fun closestLanguage(support: RecognitionSupport): String? {
-        val locale = Locale.getDefault()
+        val locale = forced?.let(Locale::forLanguageTag) ?: Locale.getDefault()
         val wanted = Locale(locale.language, locale.country).toLanguageTag()
         val pools =
             if (onDevice) {
