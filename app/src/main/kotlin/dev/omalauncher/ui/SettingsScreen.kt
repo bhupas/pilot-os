@@ -1,5 +1,16 @@
 package dev.omalauncher.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGestures
+import kotlinx.coroutines.flow.drop
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableFloatStateOf
 import dev.omalauncher.IconPack
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Offset
@@ -161,7 +172,7 @@ fun SettingsScreen(
                     var editingPlace by remember { mutableStateOf<Int?>(null) }
                     val places = LauncherStyle.weatherPlaces
                     if (weatherSettings) {
-                        TileSheet("Weather", "Two places, each with its weather and time", onDismiss = { weatherSettings = false }) {
+                        TileSheet("Clock", "Two places, each with its time and weather", onDismiss = { weatherSettings = false }) {
                             SheetRow(Icons.Globe, "First · " + places[0].ifBlank { "where you are" }) {
                                 weatherSettings = false
                                 editingPlace = 0
@@ -185,71 +196,64 @@ fun SettingsScreen(
                             store.setWeatherPlace(i, place)
                         }
                     }
-                    Group(
-                        "glance card",
-                        { SwitchRow(Icons.Calendar, "glance card above search", LauncherStyle.glanceCard, store::setGlanceCard) },
-                        *if (!LauncherStyle.glanceCard) {
-                            emptyArray()
-                        } else {
-                            order.mapIndexed { i, page ->
-                                @Composable {
-                                    PickRow(
-                                        page.icon,
-                                        page.label,
-                                        on = page !in LauncherStyle.glanceHidden,
-                                        onToggle = { on -> store.setGlancePages(order, if (on) LauncherStyle.glanceHidden - page else LauncherStyle.glanceHidden + page) },
-                                        onMove = if (i > 0) ({ store.setGlancePages(order.toMutableList().apply { add(i - 1, removeAt(i)) }, LauncherStyle.glanceHidden) }) else null,
-                                        onSettings = if (page == GlancePage.Weather) ({ weatherSettings = true }) else null,
-                                    )
-                                }
-                            }.toTypedArray()
-                        },
-                    )
+                    // Each list puts its rows in order by dragging them by their handles.
+                    GroupTitle("glance card")
+                    DragGroupCard(
+                        if (LauncherStyle.glanceCard) order.size else 0,
+                        onMove = { from, to -> store.setGlancePages(order.moved(from, to), LauncherStyle.glanceHidden) },
+                        header = { SwitchRow(Icons.Calendar, "glance card above search", LauncherStyle.glanceCard, store::setGlanceCard) },
+                    ) { i, handle ->
+                        val page = order[i]
+                        PickRow(
+                            page.icon,
+                            page.label,
+                            on = page !in LauncherStyle.glanceHidden,
+                            onToggle = { on -> store.setGlancePages(order, if (on) LauncherStyle.glanceHidden - page else LauncherStyle.glanceHidden + page) },
+                            handle = handle,
+                            onSettings = if (page == GlancePage.Weather) ({ weatherSettings = true }) else null,
+                        )
+                    }
                     // The bar's shortcuts while searching, as the glance card's pages: which, and in what order.
                     val shortcutOrder = LauncherStyle.shortcutOrder
                     val shortcutHidden = LauncherStyle.shortcutHidden
-                    Group(
-                        "search shortcuts",
-                        { SwitchRow(Icons.Search, "shortcuts while searching", LauncherStyle.shortcuts, store::setShortcuts) },
-                        *if (!LauncherStyle.shortcuts) {
-                            emptyArray()
-                        } else {
-                            shortcutOrder.mapIndexed { i, shortcut ->
-                                @Composable {
-                                    PickRow(
-                                        shortcut.icon,
-                                        shortcut.label,
-                                        on = shortcut !in shortcutHidden,
-                                        onToggle = { on -> store.setShortcutOrder(shortcutOrder, if (on) shortcutHidden - shortcut else shortcutHidden + shortcut) },
-                                        onMove = if (i > 0) ({ store.setShortcutOrder(shortcutOrder.toMutableList().apply { add(i - 1, removeAt(i)) }, shortcutHidden) }) else null,
-                                    )
-                                }
-                            }.toTypedArray()
-                        },
-                    )
+                    GroupTitle("search shortcuts")
+                    DragGroupCard(
+                        if (LauncherStyle.shortcuts) shortcutOrder.size else 0,
+                        onMove = { from, to -> store.setShortcutOrder(shortcutOrder.moved(from, to), shortcutHidden) },
+                        header = { SwitchRow(Icons.Search, "shortcuts while searching", LauncherStyle.shortcuts, store::setShortcuts) },
+                    ) { i, handle ->
+                        val shortcut = shortcutOrder[i]
+                        PickRow(
+                            shortcut.icon,
+                            shortcut.label,
+                            on = shortcut !in shortcutHidden,
+                            onToggle = { on -> store.setShortcutOrder(shortcutOrder, if (on) shortcutHidden - shortcut else shortcutHidden + shortcut) },
+                            handle = handle,
+                        )
+                    }
                     // Which apps "search in apps" holds: at most MAX_IN_APP_SEARCH, the others wait until one is off.
                     val choices = inAppSearchChoices(runtime)
                     if (LauncherStyle.shortcuts && BarShortcut.Apps !in shortcutHidden && choices.isNotEmpty()) {
                         val picked = inAppSearches(runtime).map { it.first.pkg }
-                        // The picked ones in their order, which the arrows change, then the rest.
+                        // The picked ones in their order, which dragging changes, then the rest.
                         val listed = picked.mapNotNull { pkg -> choices.firstOrNull { it.first.pkg == pkg } } + choices.filter { it.first.pkg !in picked }
-                        Group(
-                            "search in apps",
-                            *listed.map { (search, app) ->
-                                val i = picked.indexOf(search.pkg)
-                                val row: @Composable () -> Unit = {
-                                    PickRow(
-                                        Icons.Search,
-                                        app.label,
-                                        on = i >= 0,
-                                        onToggle = { on -> runtime.themes.setInAppSearch(if (on) picked + search.pkg else picked - search.pkg) },
-                                        onMove = if (i > 0) ({ runtime.themes.setInAppSearch(picked.toMutableList().apply { add(i - 1, removeAt(i)) }) }) else null,
-                                        enabled = i >= 0 || picked.size < MAX_IN_APP_SEARCH,
-                                    )
-                                }
-                                row
-                            }.toTypedArray(),
-                        )
+                        GroupTitle("search in apps")
+                        DragGroupCard(
+                            listed.size,
+                            onMove = { from, to -> runtime.themes.setInAppSearch(picked.moved(from, to)) },
+                            movable = { it < picked.size },
+                        ) { i, handle ->
+                            val (search, app) = listed[i]
+                            val on = search.pkg in picked
+                            PickRow(
+                                Icons.Search,
+                                app.label,
+                                on = on,
+                                onToggle = { turnOn -> runtime.themes.setInAppSearch(if (turnOn) picked + search.pkg else picked - search.pkg) },
+                                handle = handle,
+                                enabled = on || picked.size < MAX_IN_APP_SEARCH,
+                            )
+                        }
                     }
                 }
                 SettingsPage.AppList -> {
@@ -454,22 +458,26 @@ private fun PickRow(
     label: String,
     on: Boolean,
     onToggle: (Boolean) -> Unit,
-    onMove: (() -> Unit)?,
+    /** Where a drag moves it ([DragGroupCard]'s handle); null when it can't move. */
+    handle: Modifier?,
     /** False dims it and takes no taps: the list has all it can hold. */
     enabled: Boolean = true,
     /** Its own settings (the weather's places), behind a gear beside it; null when it has none. */
     onSettings: (() -> Unit)? = null,
 ) {
     Row(
-        Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.4f).clickable(enabled = enabled) { onToggle(!on) }.padding(start = 14.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+        Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.4f).clickable(enabled = enabled) { onToggle(!on) }.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RowIcon(icon)
         BasicText(sentenceCase(label), Modifier.weight(1f), style = Mono.copy(fontSize = TextSize.Item, color = if (on) Palette.foreground else Palette.muted))
         if (onSettings != null) IconButton(Icons.Gear, "$label settings", onClick = onSettings)
-        if (onMove != null) IconButton(Icons.Chevron, "move $label up", onClick = onMove) else Spacer(Modifier.size(48.dp))
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(4.dp))
         Switch(on)
+        // A handle to drag it up or down the list by, rather than arrows.
+        Box(Modifier.size(48.dp).then(handle ?: Modifier), contentAlignment = Alignment.Center) {
+            if (handle != null) Image(Icons.Menu, "drag $label", Modifier.size(20.dp), colorFilter = ColorFilter.tint(Palette.muted))
+        }
     }
 }
 
@@ -492,6 +500,126 @@ internal fun GroupCard(vararg rows: @Composable () -> Unit) {
         }
     }
 }
+
+/**
+ * A [GroupCard] whose [count] rows are put in order by dragging: a row's handle (the modifier [row] is given) picks it
+ * up, it follows the finger over the others, which make room for it, a tick for each place passed, and it's put down
+ * where it was let go ([onMove], from and to). [header] goes on top, staying put; [movable] says which rows can move,
+ * and where to (a row moves only among movable ones).
+ */
+@Composable
+internal fun DragGroupCard(
+    count: Int,
+    onMove: (from: Int, to: Int) -> Unit,
+    header: (@Composable () -> Unit)? = null,
+    movable: (Int) -> Boolean = { true },
+    row: @Composable (index: Int, handle: Modifier?) -> Unit,
+) {
+    val haptics = rememberHaptics()
+    var dragging by remember { mutableStateOf<Int?>(null) }
+    var offset by remember { mutableFloatStateOf(0f) }
+    val heights = remember { mutableStateMapOf<Int, Int>() }
+    // Where it would go now: past half of a neighbour, it takes that one's place.
+    val target by remember {
+        derivedStateOf {
+            val from = dragging ?: return@derivedStateOf null
+            var t = from
+            var left = offset
+            while (left > 0 && t + 1 < count && movable(t + 1)) {
+                val h = heights[t + 1] ?: break
+                if (left > h / 2f) {
+                    left -= h
+                    t++
+                } else {
+                    break
+                }
+            }
+            while (left < 0 && t - 1 >= 0 && movable(t - 1)) {
+                val h = heights[t - 1] ?: break
+                if (-left > h / 2f) {
+                    left += h
+                    t--
+                } else {
+                    break
+                }
+            }
+            t
+        }
+    }
+    LaunchedEffect(Unit) { snapshotFlow { target }.drop(1).collect { if (it != null) haptics.tick() } }
+    Column(Modifier.fillMaxWidth().clip(LauncherStyle.shape(28.dp)).background(Palette.surface)) {
+        if (header != null) header()
+        for (i in 0 until count) {
+            val from = dragging
+            val to = target
+            // The others make room: a row between where it was and where it's going moves by its height.
+            val shift =
+                when {
+                    from == null || to == null || i == from -> 0f
+                    from < to && i in (from + 1)..to -> -(heights[from] ?: 0).toFloat()
+                    from > to && i in to until from -> (heights[from] ?: 0).toFloat()
+                    else -> 0f
+                }
+            val room by animateFloatAsState(shift, Motion.fastSpatial(), label = "room")
+            val held = i == from
+            val lift by animateFloatAsState(if (held) 1f else 0f, Motion.fastSpatial(), label = "lift")
+            Box(
+                Modifier
+                    .onSizeChanged { heights[i] = it.height }
+                    .zIndex(if (held) 1f else 0f)
+                    .graphicsLayer {
+                        // Put down, the list is in its new order at once: no row slides back from where it made room.
+                        translationY = if (held) offset else if (from == null) 0f else room
+                        scaleX = 1f + lift * 0.02f
+                        scaleY = scaleX
+                        shadowElevation = lift * 8.dp.toPx()
+                        shape = LauncherStyle.shape(16.dp)
+                    }.background(Palette.surface),
+            ) {
+                Column {
+                    if (i > 0 || header != null) Box(Modifier.padding(start = 64.dp).fillMaxWidth().height(1.dp).background(if (lift > 0f) Color.Transparent else Palette.border))
+                    val handle =
+                        if (movable(i)) {
+                            Modifier.pointerInput(i, count) {
+                                detectDragGestures(
+                                    onDragStart = {
+                                        dragging = i
+                                        offset = 0f
+                                        haptics.toggle(true)
+                                    },
+                                    onDragEnd = {
+                                        val t = target
+                                        dragging = null
+                                        offset = 0f
+                                        if (t != null && t != i) {
+                                            haptics.drop()
+                                            onMove(i, t)
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        dragging = null
+                                        offset = 0f
+                                    },
+                                ) { change, amount ->
+                                    change.consume()
+                                    offset += amount.y
+                                }
+                            }
+                        } else {
+                            null
+                        }
+                    row(i, handle)
+                }
+            }
+        }
+    }
+}
+
+/** [this] list with the item at [from] moved to [to]. */
+internal fun <T> List<T>.moved(
+    from: Int,
+    to: Int,
+): List<T> = toMutableList().apply { add(to, removeAt(from)) }
 
 /**
  * A row of a [GroupCard] that a lazy list draws one item at a time: the [first] rounds the card's top, the [last]

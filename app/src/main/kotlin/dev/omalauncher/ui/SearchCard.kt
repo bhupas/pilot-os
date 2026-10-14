@@ -1,5 +1,6 @@
 package dev.omalauncher.ui
 
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.Canvas
 import androidx.compose.animation.core.LinearEasing
@@ -168,7 +169,11 @@ internal fun SearchCard(
                 when (pages.getOrElse(page) { GlancePage.Toggles }) {
                     GlancePage.Date -> DatePage(runtime, upcoming = back)
                     GlancePage.Agent -> AgentPage(runtime, chat)
-                    GlancePage.Weather -> WeatherPage(runtime, back)
+                    GlancePage.Weather ->
+                        WeatherPage(runtime, back) {
+                            flipped = !flipped
+                            haptics.tick()
+                        }
                     GlancePage.Battery -> BatteryPage(battery, back)
                     GlancePage.Music -> MusicPage(media, music)
                     GlancePage.Toggles -> QuickToggles(framed = false) {}
@@ -215,7 +220,7 @@ enum class GlancePage(
 ) {
     Date("date", "date, next event and alarm", Icons.Calendar),
     Agent("agent", "what the agent is doing", Icons.Agent),
-    Weather("weather", "weather", Icons.Globe),
+    Weather("weather", "clock", Icons.Timer),
     Battery("battery", "battery", Icons.Bolt),
     Music("music", "what's playing", Icons.Play),
     Toggles("toggles", "quick toggles", Icons.Wifi),
@@ -613,44 +618,49 @@ private fun placeTime(zone: String?): String? {
 }
 
 /**
- * The weather: where the phone is (or the place picked in settings) with its sky drawn in the circle, how it feels and
- * the day's range; with a second place picked, the two side by side, each with its own time. Swiped up, the next hours
- * of the first. A tap opens the weather mini app.
+ * The clock page: up to two places (where the phone is, or those picked in settings), each its time, large, over its
+ * name and temperature; one place, its weather in full. A tap on a place turns the page to that place's weather and
+ * next hours ([onTurn]); a tap there turns it back.
  */
 @Composable
 private fun WeatherPage(
     runtime: Runtime,
     later: Boolean,
+    onTurn: () -> Unit,
 ) {
-    val context = LocalContext.current
     val places = LauncherStyle.weatherPlaces
     val first by rememberWeather(places[0])
     val second = places[1].takeIf { it.isNotBlank() }?.let { rememberWeather(it).value }
-    val open = {
-        // The weather widget's screen, or the web's weather where the widget isn't on the phone.
-        val screen = runtime.widgets.specs.firstOrNull { it.file.name == "10-today.owl" }
-        if (screen != null) runtime.widgets.openScreen = screen.file.name else webSearch(context, "weather")
-    }
+    // The place the other side is about: the one tapped.
+    var focus by remember { mutableIntStateOf(0) }
     val w = first
     if (w == null) {
-        Glance(Icons.Globe, "Weather", "Finding the weather…", onClick = open)
+        Glance(Icons.Globe, "Weather", "Finding the weather…")
         return
     }
+    val shown = if (focus == 1 && second != null) second else w
     Sides(
         later,
         front = {
             if (second != null) {
-                // Two places, side by side: each its sky, name, time and temperature.
-                Row(Modifier.fillMaxWidth().clickable(onClick = open), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    for (place in listOf(w, second)) {
-                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(42.dp).clip(CircleShape).background(Palette.foreground.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
-                                WeatherGlyph(place.code, place.night, Modifier.size(24.dp))
+                // Two places, side by side: each its time large, its sky, name and temperature small under it.
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    listOf(w, second).forEachIndexed { i, place ->
+                        val press = remember { MutableInteractionSource() }
+                        Row(
+                            Modifier.weight(1f).pressScale(press, to = 0.96f).clip(LauncherStyle.shape(16.dp)).clickable(press, null) {
+                                focus = i
+                                onTurn()
+                            },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(38.dp).clip(CircleShape).background(Palette.foreground.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
+                                WeatherGlyph(place.code, place.night, Modifier.size(22.dp))
                             }
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
-                                BasicText(place.place, style = Mono.copy(fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                BasicText(listOfNotNull(placeTime(place.zone), "${place.temp}°").joinToString(" · "), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small), maxLines = 1)
+                                BasicText(placeTime(place.zone) ?: "${place.temp}°", style = Mono.copy(fontSize = 20.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+                                BasicText("${place.place} · ${place.temp}°", style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -659,8 +669,11 @@ private fun WeatherPage(
                 Glance(
                     Icons.Globe,
                     w.sky,
-                    listOfNotNull(w.place, placeTime(w.zone), "feels ${w.feels}°", if (w.rain >= 20) "rain ${w.rain}%" else null).joinToString(" · "),
-                    onClick = open,
+                    listOfNotNull(w.place, "feels ${w.feels}°", if (w.rain >= 20) "rain ${w.rain}%" else null).joinToString(" · "),
+                    onClick = {
+                        focus = 0
+                        onTurn()
+                    },
                     lead = { WeatherGlyph(w.code, w.night, Modifier.size(26.dp)) },
                 ) {
                     Column(horizontalAlignment = Alignment.End) {
@@ -671,13 +684,18 @@ private fun WeatherPage(
             }
         },
         other = {
-            // The next hours across the page, each its hour, its sky and its temperature.
-            Row(Modifier.fillMaxWidth().clickable(onClick = open), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column {
-                    BasicText("Next hours", style = Mono.copy(fontWeight = FontWeight.Bold))
-                    BasicText(w.place, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // The tapped place's weather: how it is and feels, then its next hours across.
+            Row(Modifier.fillMaxWidth().clickable(onClick = onTurn), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    BasicText("${shown.place} · ${shown.temp}°", style = Mono.copy(fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    BasicText(
+                        listOfNotNull(shown.sky, "feels ${shown.feels}°", if (shown.rain >= 20) "rain ${shown.rain}%" else null).joinToString(" · "),
+                        style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                for (h in w.next) {
+                for (h in shown.next.take(3)) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         BasicText(h.hour, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
                         WeatherGlyph(h.code, night = h.hour.toInt() !in 6..20, Modifier.padding(vertical = 2.dp).size(18.dp))
