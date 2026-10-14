@@ -18,6 +18,7 @@ import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.LayerDrawable
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -177,10 +178,15 @@ class AgentOverlay(
             }
         // Mute while the reply is read aloud, and only then: the reading starts a moment after the card comes.
         val shown = replyCard
+        // Until the reading ends, or 15 s if it never starts (voice replies off): not for as long as the card stays up.
+        val until = SystemClock.uptimeMillis() + 15_000
+        var heard = false
         fun follow() {
             if (replyCard !== shown) return
-            mute.visibility = if (dev.omalauncher.ui.Voice.speaking != null) View.VISIBLE else View.GONE
-            main.postDelayed(::follow, 250)
+            val speaking = dev.omalauncher.ui.Voice.speaking != null
+            heard = heard || speaking
+            mute.visibility = if (speaking) View.VISIBLE else View.GONE
+            if (speaking || (!heard && SystemClock.uptimeMillis() < until)) main.postDelayed(::follow, 250)
         }
         mute.visibility = View.GONE
         follow()

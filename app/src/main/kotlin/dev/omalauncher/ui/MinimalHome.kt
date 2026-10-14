@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -484,7 +485,8 @@ private fun Pill(content: @Composable RowScope.() -> Unit) {
 private fun NowPlaying() {
     val context = LocalContext.current
     val media = remember(context) { Media(context.applicationContext) }
-    val value by remember(media) { media.updates() }.collectAsState(initial = Null)
+    // Only while home is in front; no position shown, so no ticks for it.
+    val value by remember(media) { media.updates(tick = false) }.collectAsStateWithLifecycle(Null)
     val fields = (value as? Obj)?.fields ?: return
     val title = fields["title"]?.takeIf { it != Null }?.text() ?: return
     val artist = fields["artist"]?.takeIf { it != Null }?.text()

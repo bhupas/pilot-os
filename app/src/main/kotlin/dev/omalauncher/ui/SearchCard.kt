@@ -70,7 +70,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -117,8 +118,11 @@ internal fun SearchCard(
     val pages = LauncherStyle.glancePages.filter { it != GlancePage.Agent || chatApp(runtime).isNotEmpty() }
     val context = LocalContext.current
     val media = remember(context) { Media(context.applicationContext) }
-    val music by remember(media) { media.updates() }.collectAsState(initial = Null)
-    val playing = (music as? Obj)?.fields?.get("playing")?.truthy == true
+    // Only while home is in front (not with the screen off), and each second for the position only on the Music page.
+    // Read where it's shown, so the card itself recomposes when playing starts or stops, not with every tick.
+    var onMusic by remember { mutableStateOf(false) }
+    val music = remember(media, onMusic) { media.updates(tick = onMusic) }.collectAsStateWithLifecycle(Null)
+    val playing by remember(music) { derivedStateOf { (music.value as? Obj)?.fields?.get("playing")?.truthy == true } }
     val battery by rememberBattery()
     val chat = runtime.chat
     val front =
@@ -144,7 +148,10 @@ internal fun SearchCard(
     // the weather the next hours, the battery its saver and health. Up is the app list's, from anywhere on the card.
     var flipped by remember { mutableStateOf(false) }
     val showing = pages.getOrNull(pager.currentPage)
-    SideEffect { showing?.let { lastGlance = it } }
+    SideEffect {
+        showing?.let { lastGlance = it }
+        onMusic = showing == GlancePage.Music
+    }
     LaunchedEffect(pager.currentPage) { flipped = false }
     val flip = with(LocalDensity.current) { FLIP_DISTANCE.toPx() }
     // Glass, as home's other cards.
@@ -181,7 +188,7 @@ internal fun SearchCard(
                 val back = flipped && page == pager.currentPage
                 when (pages.getOrElse(page) { GlancePage.Toggles }) {
                     GlancePage.Date -> DatePage(runtime, upcoming = back)
-                    GlancePage.Agent -> AgentPage(runtime, chat)
+                    GlancePage.Agent -> AgentPage(runtime, chat, battery)
                     GlancePage.Weather ->
                         WeatherPage(back) {
                             flipped = !flipped
@@ -191,7 +198,7 @@ internal fun SearchCard(
                     GlancePage.Dino -> DinoGame()
                     GlancePage.Reaction -> ReactionGame()
                     GlancePage.Battery -> BatteryPage(battery, back)
-                    GlancePage.Music -> MusicPage(media, music)
+                    GlancePage.Music -> MusicPage(media) { music.value }
                     GlancePage.Toggles -> QuickToggles(framed = false) {}
                 }
             }
@@ -303,14 +310,15 @@ private fun Glance(
                 if (progress != null) {
                     // Filled smoothly to where it is, so a change slides rather than jumps.
                     val filled by animateFloatAsState(progress.coerceIn(0f, 1f), Motion.spatial(), label = "progress")
+                    // Read only while drawing, so each frame redraws the bar rather than recomposing the card.
                     val light =
-                        if (progressLive) rememberInfiniteTransition(label = "live").animateFloat(-0.3f, 1.3f, infiniteRepeatable(tween(1600, easing = LinearEasing)), label = "light").value else null
+                        if (progressLive) rememberInfiniteTransition(label = "live").animateFloat(-0.3f, 1.3f, infiniteRepeatable(tween(1600, easing = LinearEasing)), label = "light") else null
                     Box(Modifier.padding(top = 6.dp, end = 12.dp).fillMaxWidth().height(3.dp).clip(CircleShape).background(Palette.border)) {
                         Box(
                             Modifier.fillMaxWidth(filled).height(3.dp).clip(CircleShape).background(progressColor).drawWithContent {
                                 drawContent()
                                 if (light != null) {
-                                    val x = light * size.width
+                                    val x = light.value * size.width
                                     drawRect(
                                         androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.7f), Color.Transparent), startX = x - size.width * 0.25f, endX = x + size.width * 0.25f),
                                     )
@@ -424,7 +432,7 @@ private const val LOW_BATTERY = 15
 private const val EVENT_AHEAD = 7 * 24 * 3_600_000L
 
 /** The next timed event in the coming [EVENT_AHEAD], by title and start (ms); null without calendar access or none. */
-private fun nextEvent(context: Context): Pair<String, Long>? {
+internal fun nextEvent(context: Context): Pair<String, Long>? {
     if (context.checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) return null
     val now = System.currentTimeMillis()
     val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().also { ContentUris.appendId(it, now); ContentUris.appendId(it, now + EVENT_AHEAD) }.build()
@@ -501,6 +509,7 @@ private fun shortDuration(ms: Long): String {
 private fun AgentPage(
     runtime: Runtime,
     session: AgentSession?,
+    battery: BatteryInfo,
 ) {
     val name = ASSISTANT
     val working = session?.thinking == true
@@ -512,15 +521,24 @@ private fun AgentPage(
     }
     val seconds = session?.let { ((now - it.since) / 1000).coerceAtLeast(0) } ?: 0
     val last = session?.entries?.lastOrNull { it is ChatEntry.Assistant } as? ChatEntry.Assistant
+    // While it's idle, what it could do now (a message to answer, an event soon), one tap from being done.
+    val suggestion by rememberSuggestion(battery)
+    val idea = suggestion.takeIf { session?.ask == null && !working }
     val (title, line) =
         when {
             session?.ask != null -> "$name needs you" to "It's asking you something. Tap to answer"
             working -> "$name is working" to "${sentenceCase(session?.step ?: "thinking")} · ${if (seconds < 60) "${seconds}s" else "${seconds / 60}m ${seconds % 60}s"}"
+            idea != null -> idea.title to idea.line
             last != null -> "$name replied" to last.text.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
             else -> "Ask $name" to "Make a widget or an app, or have it do something"
         }
     Glance(Icons.Agent, title, line, onClick = { runtime.openChat() }, lead = { TargetIcon(name, size = 24.dp, tint = Palette.accent) }) {
-        if (working) IconButton(Icons.Stop, "stop") { session?.stop() }
+        if (working) {
+            IconButton(Icons.Stop, "stop") { session?.stop() }
+        } else if (idea != null) {
+            // Done where it is: the page shows the work, and asks here or over the app if it needs the user.
+            IconButton(Icons.Send, "do it") { runtime.chatSession().send(idea.prompt) }
+        }
     }
 }
 
@@ -873,8 +891,8 @@ private fun BatteryPage(
                 lead = {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         // Charging, the bolt breathes.
-                        val pulse = if (charging) rememberInfiniteTransition(label = "charging").animateFloat(0.5f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "bolt").value else 1f
-                        Image(Icons.Bolt, null, Modifier.size(14.dp).graphicsLayer { alpha = pulse }, colorFilter = ColorFilter.tint(Palette.accent))
+                        val pulse = if (charging) rememberInfiniteTransition(label = "charging").animateFloat(0.5f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "bolt") else null
+                        Image(Icons.Bolt, null, Modifier.size(14.dp).graphicsLayer { alpha = pulse?.value ?: 1f }, colorFilter = ColorFilter.tint(Palette.accent))
                         BasicText("$level%", style = Mono.copy(fontSize = 10.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold, color = if (low) Palette.red else Palette.foreground))
                     }
                 },
@@ -946,9 +964,9 @@ internal const val ON_WIFI = "Wi-Fi connected"
 @Composable
 private fun MusicPage(
     media: Media,
-    value: Value,
+    value: () -> Value,
 ) {
-    val fields = (value as? Obj)?.fields
+    val fields = (value() as? Obj)?.fields
     val title = fields?.get("title")?.takeIf { it != Null }?.text()
     val artist = fields?.get("artist")?.takeIf { it != Null }?.text()
     val playing = fields?.get("playing")?.truthy == true

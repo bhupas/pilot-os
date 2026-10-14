@@ -46,8 +46,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
-/** What a guest command prints, both streams; blocking, so off the main thread. Empty if it can't run. */
+/**
+ * What a guest command prints, both streams; blocking, so off the main thread. Empty if it can't run. One that hangs (a
+ * status check waiting on the network) is stopped after a minute, so it can't hold this thread and a proot for good.
+ */
 internal fun guestOutput(
     runtime: Runtime,
     command: String,
@@ -55,6 +60,8 @@ internal fun guestOutput(
     runCatching {
         val p = runtime.proot.process(command).redirectErrorStream(true).start()
         p.outputStream.close()
+        // destroy(), not destroyForcibly(): a SIGKILLed proot leaves its guest processes running (Proot.killAll).
+        thread(isDaemon = true, name = "guest-timeout") { if (!p.waitFor(60, TimeUnit.SECONDS)) p.destroy() }
         p.inputStream.bufferedReader().readText().also { p.waitFor() }
     }.getOrDefault("")
 

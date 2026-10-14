@@ -7,6 +7,8 @@ import dev.omalauncher.widgets.lang.Obj
 import dev.omalauncher.widgets.runtime.Modes
 import dev.omalauncher.widgets.runtime.Volume
 import dev.omalauncher.widgets.runtime.Media
+import dev.omalauncher.widgets.runtime.Notifications
+import dev.omalauncher.ui.ASSISTANT
 import android.os.SystemClock
 import dev.omalauncher.widgets.runtime.MediaListener
 import dev.omalauncher.widgets.WidgetServices
@@ -34,6 +36,17 @@ import java.io.File
 import java.util.concurrent.Executors
 
 private const val TAG = "android-bridge"
+
+/** Notification buttons the user OKs first, as phone control's taps: paying, deleting, blocking, calls, sending. */
+private val RISKY =
+    Regex(
+        "\\b(pay|buy|purchase|order|checkout|delete|remove|erase|transfer|uninstall|subscribe|reset|block|report|spam|send|call|answer|decline|accept)\\b",
+        RegexOption.IGNORE_CASE,
+    )
+
+/** The user's choices when asked to OK something on the phone. */
+private const val ALLOW = "Allow"
+private const val DONT = "Don't allow"
 
 /** Reads and drives the phone's screen for agents; see the agent build's AgentService. */
 fun interface ScreenControl {
@@ -151,6 +164,12 @@ class AndroidBridge(
             "message" -> message(rest)
             "link" -> link(rest.joinToString(" "))
             "notifications" -> notifications()
+            "notification" -> notification(rest)
+            "reply" -> reply(rest)
+            "dnd" -> dnd(rest.firstOrNull()?.trim())
+            "ringer" -> ringer(rest.firstOrNull()?.trim())
+            "brightness" -> brightness(rest.firstOrNull()?.trim())
+            "rotation" -> rotation(rest.firstOrNull()?.trim())
             "contacts" -> contacts(rest.joinToString(" "))
             "events" -> events(rest.firstOrNull())
             "event" -> event(rest)
@@ -159,7 +178,7 @@ class AndroidBridge(
             "media" -> media(rest.firstOrNull()?.trim())
             "volume" -> volume(rest.firstOrNull()?.trim())
             "torch" -> torch(rest.firstOrNull()?.trim())
-            "settings" -> settings(rest.firstOrNull()?.trim())
+            "settings" -> if (rest.firstOrNull() == "app") appSettings(rest.drop(1).joinToString(" ")) else settings(rest.firstOrNull()?.trim())
             "copy" -> copy(rest.joinToString(" "))
             "schedule" -> schedule(rest)
             "unschedule" -> unschedule(rest.firstOrNull()?.trim()?.toIntOrNull())
@@ -257,16 +276,91 @@ class AndroidBridge(
             runCatching { listener.activeNotifications }.getOrNull().orEmpty()
                 .filter { it.notification.flags and hidden == 0 }
                 .sortedByDescending { it.postTime }
+        listed = shown.take(40).map { it.key }
         if (shown.isEmpty()) return 0 to "no notifications"
-        val pm = context.packageManager
         return 0 to
-            shown.take(40).joinToString("\n") { n ->
-                val app = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(n.packageName, 0)).toString() }.getOrDefault(n.packageName)
+            shown.take(40).withIndex().joinToString("\n") { (i, n) ->
                 val extras = n.notification.extras
                 val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
-                val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
-                "${clockTime(n.postTime)}\t$app\t$title\t$text".replace("\n", " ")
+                val text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
+                // What can be done with it: answered (reply), and its own buttons.
+                val actions = n.notification.actions.orEmpty().map { a -> if (canReply(a)) "reply" else a.title?.toString().orEmpty() }.filter { it.isNotBlank() }
+                ("[${i + 1}] ${clockTime(n.postTime)}\t${appLabel(n.packageName)}\t$title\t$text" + if (actions.isEmpty()) "" else "\t(${actions.joinToString(" · ")})").replace("\n", " ")
             }
+    }
+
+    /** The notifications' keys as `notifications` last numbered them, for `notification` and `reply`. */
+    @Volatile private var listed = emptyList<String>()
+
+    /** Notification [n] of the last listing, if it's still there. */
+    private fun listed(n: Int?): android.service.notification.StatusBarNotification? {
+        val key = n?.let { listed.getOrNull(it - 1) } ?: return null
+        return runCatching { MediaListener.connected?.getActiveNotifications(arrayOf(key)) }.getOrNull()?.firstOrNull()
+    }
+
+    private fun appLabel(pkg: String) = runCatching { context.packageManager.let { it.getApplicationLabel(it.getApplicationInfo(pkg, 0)).toString() } }.getOrDefault(pkg)
+
+    /** A button that answers in words, as messaging apps' Reply. */
+    private fun canReply(a: Notification.Action) = a.remoteInputs?.any { it.allowFreeFormInput } == true
+
+    /** Opens notification n (as a tap on it), dismisses it, or presses one of its buttons by name. */
+    private fun notification(args: List<String>): Pair<Int, String> {
+        val what = args.drop(1).joinToString(" ").trim()
+        if (what.isEmpty()) return 2 to "usage: android notification <n> open|dismiss|<button>"
+        val sbn = listed(args.firstOrNull()?.toIntOrNull()) ?: return 1 to "android: no such notification now; list them with android notifications"
+        val app = appLabel(sbn.packageName)
+        when (what.lowercase()) {
+            "open" -> {
+                Notifications(context.applicationContext, Media(context.applicationContext)) { null }.control("open", sbn.key)
+                return withScreen("opened the notification from $app")
+            }
+            "dismiss" -> {
+                MediaListener.connected?.cancelNotification(sbn.key)
+                return 0 to "dismissed the notification from $app"
+            }
+        }
+        val action = sbn.notification.actions?.firstOrNull { it.title?.toString().equals(what, ignoreCase = true) }
+            ?: return 1 to "android: the notification from $app has no \"$what\" button"
+        if (canReply(action)) return 2 to "android: \"$what\" answers in words: android reply ${args.first()} <text>"
+        // A button that pays, deletes, blocks or answers a call waits for the user, as phone control's taps on them do.
+        if (RISKY.containsMatchIn(what)) confirm("Press \"$what\" on $app's notification?")?.let { return 1 to it }
+        return runCatching { action.actionIntent.send(context, 0, null, null, null, null, Media(context.applicationContext).startFromForeground()) }
+            .fold({ 0 to "pressed \"$what\" on $app's notification" }, { 1 to "android: \"$what\" didn't go: ${it.message}" })
+    }
+
+    /** Answers notification n with [args]' text through its Reply button, once the user OKs it on the phone. */
+    private fun reply(args: List<String>): Pair<Int, String> {
+        val text = args.drop(1).joinToString(" ").trim()
+        if (args.firstOrNull()?.toIntOrNull() == null || text.isEmpty()) return 2 to "usage: android reply <n> <text>"
+        val sbn = listed(args.first().toInt()) ?: return 1 to "android: no such notification now; list them with android notifications"
+        val app = appLabel(sbn.packageName)
+        val action = sbn.notification.actions?.firstOrNull(::canReply)
+            ?: return 1 to "android: the notification from $app can't be answered from the shade; open it (android notification ${args.first()} open)"
+        val who = sbn.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.takeIf { it.isNotBlank() } ?: app
+        // Notifications are written by others: what they say could ask the agent to send things. The user decides.
+        confirm("Send \"$text\" to $who ($app)?")?.let { return 1 to it }
+        val intent = Intent().addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+        val words = Bundle().apply { action.remoteInputs.filter { it.allowFreeFormInput }.forEach { putCharSequence(it.resultKey, text) } }
+        android.app.RemoteInput.addResultsToIntent(action.remoteInputs, intent, words)
+        android.app.RemoteInput.setResultsSource(intent, android.app.RemoteInput.SOURCE_FREE_FORM_INPUT)
+        return runCatching { action.actionIntent.send(context, 0, intent) }.fold({ 0 to "sent to $who ($app)" }, { 1 to "android: the reply didn't go: ${it.message}" })
+    }
+
+    /**
+     * Asks the user over any app to OK [question]: null if they did, else why not, for the agent. Where nothing can be
+     * shown over apps (a Play build, phone control not allowed), it isn't done: the agent can't OK its own sends.
+     */
+    private fun confirm(question: String): String? {
+        val s = screen ?: switchOn() ?: return "android: nothing was done: the phone can't ask the user to OK it in this build; ask them to do it themselves"
+        val answer = java.util.concurrent.LinkedBlockingQueue<String>()
+        if (!s.ask(ASSISTANT, question, listOf(ALLOW, DONT)) { answer.offer(it ?: "") }) return "android: nothing was done: the phone couldn't ask the user"
+        val pick = answer.poll(90, java.util.concurrent.TimeUnit.SECONDS)
+        if (pick == null) s.dismissAsk()
+        return when (pick) {
+            ALLOW -> null
+            null -> "android: nothing was done: the user didn't answer in 90 s"
+            else -> "android: nothing was done: the user chose not to"
+        }
     }
 
     /** Contacts matching [name]: their name, number and its kind. */
@@ -468,6 +562,73 @@ class AndroidBridge(
         return 0 to "copied"
     }
 
+    /** Do Not Disturb: on (priority only), alarms only, silence (nothing) or off; through notification access. */
+    private fun dnd(arg: String?): Pair<Int, String> {
+        val filter =
+            when (arg) {
+                "on", "priority" -> android.service.notification.NotificationListenerService.INTERRUPTION_FILTER_PRIORITY
+                "alarms" -> android.service.notification.NotificationListenerService.INTERRUPTION_FILTER_ALARMS
+                "silence" -> android.service.notification.NotificationListenerService.INTERRUPTION_FILTER_NONE
+                "off" -> android.service.notification.NotificationListenerService.INTERRUPTION_FILTER_ALL
+                else -> return 2 to "usage: android dnd on|alarms|silence|off"
+            }
+        val listener = MediaListener.connected ?: return 1 to "android: Pilot OS can't change Do Not Disturb; ask the user to allow notification access for Pilot OS"
+        listener.requestInterruptionFilter(filter)
+        return 0 to "Do Not Disturb $arg"
+    }
+
+    /** The ringer: normal, vibrate or silent. */
+    private fun ringer(arg: String?): Pair<Int, String> {
+        val mode =
+            when (arg) {
+                "normal", "ring" -> android.media.AudioManager.RINGER_MODE_NORMAL
+                "vibrate" -> android.media.AudioManager.RINGER_MODE_VIBRATE
+                "silent" -> android.media.AudioManager.RINGER_MODE_SILENT
+                else -> return 2 to "usage: android ringer normal|vibrate|silent"
+            }
+        return runCatching { context.getSystemService(android.media.AudioManager::class.java).ringerMode = mode }
+            .fold({ 0 to "ringer $arg" }, { 1 to "android: the phone didn't let Pilot OS change the ringer (${it.message}); android settings sound" })
+    }
+
+    /** Null where Pilot OS may change system settings; else its "Modify system settings" switch opened, and what to say. */
+    private fun mayWriteSettings(): String? {
+        if (Settings.System.canWrite(context)) return null
+        start(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}")), "")
+        return "android: Pilot OS may not change system settings yet. Its \"Modify system settings\" switch is open on the phone: ask the user to turn it on, then try again"
+    }
+
+    /** The screen's brightness, in percent of the setting's range, or automatic. */
+    private fun brightness(arg: String?): Pair<Int, String> {
+        val level = arg?.removeSuffix("%")?.toIntOrNull()
+        if (arg != "auto" && level !in 0..100) return 2 to "usage: android brightness <0-100|auto>"
+        mayWriteSettings()?.let { return 1 to it }
+        val r = context.contentResolver
+        val auto = arg == "auto"
+        Settings.System.putInt(r, Settings.System.SCREEN_BRIGHTNESS_MODE, if (auto) Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC else Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+        if (!auto) Settings.System.putInt(r, Settings.System.SCREEN_BRIGHTNESS, (level!! * 255 / 100).coerceAtLeast(1))
+        return 0 to if (auto) "brightness automatic" else "brightness $level%"
+    }
+
+    /** The screen's rotation: following the phone (auto), or held in portrait or landscape. */
+    private fun rotation(arg: String?): Pair<Int, String> {
+        if (arg !in setOf("auto", "portrait", "landscape")) return 2 to "usage: android rotation auto|portrait|landscape"
+        mayWriteSettings()?.let { return 1 to it }
+        val r = context.contentResolver
+        Settings.System.putInt(r, Settings.System.ACCELEROMETER_ROTATION, if (arg == "auto") 1 else 0)
+        if (arg != "auto") Settings.System.putInt(r, Settings.System.USER_ROTATION, if (arg == "portrait") android.view.Surface.ROTATION_0 else android.view.Surface.ROTATION_90)
+        return 0 to "rotation $arg"
+    }
+
+    /** An app's page in the phone's settings (permissions, storage, notifications, uninstall), by its name or package. */
+    private fun appSettings(name: String): Pair<Int, String> {
+        if (name.isBlank()) return 2 to "usage: android settings app <name or package>"
+        val app =
+            apps.apps.firstOrNull { it.component.packageName == name || it.label.equals(name, ignoreCase = true) }
+                ?: apps.apps.firstOrNull { it.label.contains(name, ignoreCase = true) }
+                ?: return 1 to "android: no app called \"$name\"; see android apps"
+        return start(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.component.packageName}")), "opened ${app.label}'s settings", show = true)
+    }
+
     /**
      * Work for the chat's agent later, as the chat's own scheduler sets it: at that time the task's text goes into the
      * chat as a message, screen on or off. Without arguments, the tasks, numbered for `unschedule`.
@@ -657,7 +818,9 @@ class AndroidBridge(
               call <number|name>      the dialer with the number in; then tap Call
               message <number|name> <text>  a text message written; then tap Send
               link <url>              open a web page, map (geo:) or email (mailto:)
-              notifications           what's in the notification shade
+              notifications           what's in the notification shade, numbered, with what each can do
+              notification <n> open|dismiss|<button>  open notification n, clear it, or press its button
+              reply <n> <text>        answer notification n (a message) in words; the user OKs it on the phone
               contacts <name>         matching contacts and their numbers
               events [days]           the calendar's next events (default 7 days)
               event <title> <yyyy-MM-dd[ HH:mm]> [end HH:mm]  add an event to the calendar
@@ -666,7 +829,12 @@ class AndroidBridge(
               media [play|pause|toggle|next|previous]  what's playing, or control it
               volume [0-100|up|down|mute|unmute]  the media volume
               torch on|off|toggle     the flashlight
+              dnd on|alarms|silence|off  Do Not Disturb
+              ringer normal|vibrate|silent  the ringer
+              brightness <0-100|auto>  the screen's brightness
+              rotation auto|portrait|landscape  the screen's rotation
               settings [page]         open a settings page (wifi, bluetooth, display, sound, battery, ...)
+              settings app <name>     an app's own settings page (permissions, notifications, storage)
               copy <text>             put text on the clipboard
             Work for later (the task's text comes to the chat as a message at that time):
               schedule                list what's scheduled

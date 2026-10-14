@@ -126,7 +126,8 @@ class WidgetServices(
         val now = SystemClock.elapsedRealtime()
         val job =
             synchronized(recent) {
-                if (recent.size > 64) recent.entries.removeAll { now - it.value.first > 1000 }
+                // Every time, not past a size: a finished result holds its whole output.
+                recent.entries.removeAll { now - it.value.first > 1000 }
                 recent[command]?.takeIf { now - it.first < 1000 }?.second
                     ?: scope.async(Dispatchers.IO) { shells.run(command, timeoutSeconds) }.also { recent[command] = now to it }
             }

@@ -26,7 +26,9 @@ import dev.omalauncher.ui.WidgetScreenPanel
 import dev.omalauncher.ui.WidgetTile
 import androidx.compose.runtime.Composable
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
@@ -123,12 +125,16 @@ internal class Previews(
             // Time to lay out what just loaded, decode images and draw it.
             delay(SETTLE_MS)
             val image = latest ?: return false
+            // Copied here, where the reader's listener can't close the image mid-copy; encoded off the main thread, as a
+            // full screen's PNG takes a hundred milliseconds and more, and an agent at work makes one per change.
             val bitmap = image.toBitmap(widthPx, heightPx)
-            out.parentFile?.mkdirs()
-            val tmp = File(out.path + ".tmp")
-            tmp.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            bitmap.recycle()
-            return tmp.renameTo(out)
+            return withContext(Dispatchers.IO) {
+                out.parentFile?.mkdirs()
+                val tmp = File(out.path + ".tmp")
+                tmp.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                bitmap.recycle()
+                tmp.renameTo(out)
+            }
         } catch (e: CancellationException) {
             // The caller left (a store entry scrolled away); not a failure to remember.
             throw e

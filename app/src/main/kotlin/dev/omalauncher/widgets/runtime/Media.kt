@@ -150,9 +150,10 @@ class Media(
 
     /**
      * Emits whenever the session, track or playback state changes, and every
-     * second while playing so `position` moves. Picks up access granted later.
+     * second while playing so `position` moves (only with [tick]: without it,
+     * `position` is as of the last change). Picks up access granted later.
      */
-    fun updates(): Flow<Value> =
+    fun updates(tick: Boolean = true): Flow<Value> =
         callbackFlow {
             var current: MediaController? = null
             val callback =
@@ -197,7 +198,7 @@ class Media(
                     while (true) {
                         // Every second while playing, for the position; otherwise only to notice access being granted
                         // or a session that started playing without the active list changing order.
-                        delay(if (current?.playbackState?.state == PlaybackState.STATE_PLAYING) 1000 else 5000)
+                        delay(if (tick && current?.playbackState?.state == PlaybackState.STATE_PLAYING) 1000 else 5000)
                         val now = granted
                         if (now != wasGranted) {
                             wasGranted = now
@@ -205,8 +206,9 @@ class Media(
                             trySend(Unit)
                         }
                         // Another session may have started playing without the active list changing order.
+                        val was = current
                         if (listening) rebind(controller())
-                        if (current?.playbackState?.state == PlaybackState.STATE_PLAYING) trySend(Unit)
+                        if (current !== was || (tick && current?.playbackState?.state == PlaybackState.STATE_PLAYING)) trySend(Unit)
                     }
                 }
             awaitClose {

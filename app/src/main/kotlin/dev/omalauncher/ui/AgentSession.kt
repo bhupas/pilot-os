@@ -22,6 +22,7 @@ import java.io.Writer
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 private const val TAG = "agent-session"
@@ -452,7 +453,11 @@ class AgentSession(
     var watched = false
         set(value) {
             field = value
-            if (value) AndroidBridge.screen?.reply(ASSISTANT, null, done = false)
+            if (value) {
+                AndroidBridge.screen?.reply(ASSISTANT, null, done = false)
+                // The chat shows what it's doing, with its own stop: no pill over it. Back in another app, it comes back.
+                AndroidBridge.screen?.status(null)
+            }
         }
 
     private val prefs = runtime.context.getSharedPreferences("launcher", android.content.Context.MODE_PRIVATE)
@@ -857,7 +862,10 @@ class AgentSession(
 
     /** A turn's end: its previews, then back to the chat, or a notification while the user is elsewhere. */
     private fun finishTurn() {
-        val phone = phoneUsed()
+        // Over the app the user is in when the turn used the phone, or asked them something there: its answer comes
+        // where the question did, not only as a notification.
+        val phone = phoneUsed() || askedAway
+        askedAway = false
         if (looked.isNotEmpty()) entries += ChatEntry.Preview(nextId++, looked.toList().takeLast(4))
         looked.clear()
         turnEnded()
@@ -893,6 +901,9 @@ class AgentSession(
             notifyDone -> ScheduledAsk.notify(runtime.context, "$ASSISTANT is done", reply ?: "Open the chat to see what it did")
         }
     }
+
+    /** A question was shown over another app this turn ([away]). */
+    private var askedAway = false
 
     /** Whether this turn used the phone: by its own steps (Claude, Codex) or the bridge (any agent). */
     private fun phoneUsed() = usedPhone || AndroidBridge.lastUsed >= since
@@ -957,12 +968,15 @@ class AgentSession(
         thread(name = "${agent.bin}-chat", isDaemon = true) {
             // Its errors come on the same stream (Proot.process merges them), so they read as its reply.
             val out = StringBuilder()
+            // The reply so far, shown at most every 50 ms: each showing re-parses it whole, so one per line would be
+            // quadratic on the main thread for a long reply. The end shows it whole anyway.
+            val latest = AtomicReference<String?>(null)
+            val show = Runnable { latest.getAndSet(null)?.trim()?.takeIf { it.isNotEmpty() }?.let { if (process === p) stream(it) } }
             runCatching {
                 p.inputStream.bufferedReader().forEachLine { line ->
                     out.append(line.replace(TERMINAL_CODES, "")).append('\n')
                     // Cursor's answer is one JSON object at the end; the others' text shows as it comes.
-                    val so = out.toString().trim()
-                    if (agent.bin != "cursor-agent" && so.isNotEmpty()) main.post { if (process === p) stream(so) }
+                    if (agent.bin != "cursor-agent" && latest.getAndSet(out.toString()) == null) main.postDelayed(show, 50)
                 }
             }.onFailure { Log.w(TAG, "${agent.bin} read stopped", it) }
             val code = runCatching { p.waitFor() }.getOrDefault(-1)
@@ -1448,6 +1462,7 @@ class AgentSession(
                 screen?.ask(ASSISTANT, q.text.ifBlank { q.header }, if (simple) q.options else emptyList()) { pick ->
                     main.post { if (pick != null && ask === a) answer(listOf(listOf(pick))) }
                 } == true
+            if (shown) askedAway = true
             if (!shown && notifyDone) ScheduledAsk.notify(runtime.context, "$ASSISTANT has a question", q.text.ifBlank { "Open the chat to answer it" })
         }
     }

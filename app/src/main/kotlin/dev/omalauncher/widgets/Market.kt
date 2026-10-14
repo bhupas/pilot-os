@@ -1,11 +1,13 @@
 package dev.omalauncher.widgets
 
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import dev.omalauncher.httpGet
 import dev.omalauncher.upgrade.Versioned
@@ -37,6 +39,9 @@ class Market(
         const val BASE = "https://bhupas.github.io/pilot-os-widgets/"
 
         private const val VERSION = 1
+
+        /** About a dozen of the store's previews, which are up to 1048 px wide (shown about that wide, so not downsampled). */
+        private const val PREVIEW_BYTES = 32 shl 20
     }
 
     /** What the user installed and approved, per catalog id. */
@@ -56,7 +61,17 @@ class Market(
         private set
     val busy = mutableStateMapOf<String, String>()
     val installed = mutableStateMapOf<String, Installed>()
-    private val previews = HashMap<String, ImageBitmap?>()
+    /** Previews by path, one per entry and theme: the most recent up to [PREVIEW_BYTES], as each is a full-size bitmap. */
+    private val previews =
+        object : LruCache<String, ImageBitmap>(PREVIEW_BYTES) {
+            override fun sizeOf(
+                key: String,
+                value: ImageBitmap,
+            ) = value.asAndroidBitmap().byteCount
+        }
+
+    /** Previews that failed to load (offline, a timeout): not asked for again until the next [refresh]. */
+    private val failed = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val record get() = File(engine.dir, ".market.json")
 
     suspend fun refresh() {
@@ -65,7 +80,7 @@ class Market(
         try {
             entries = withContext(Dispatchers.IO) { Catalog.parse(String(httpGet(BASE + "index.json"))) }
             // Previews that failed to load (offline, a timeout) are tried again, rather than staying blank until a restart.
-            synchronized(previews) { previews.values.removeAll { it == null } }
+            failed.clear()
         } catch (e: Exception) {
             error = "couldn't load the store: ${e.message ?: e}"
         } finally {
@@ -115,12 +130,13 @@ class Market(
         theme: String?,
     ): ImageBitmap? {
         val path = e.previewFor(theme) ?: return null
-        synchronized(previews) { if (path in previews) return previews[path] }
+        previews.get(path)?.let { return it }
+        if (path in failed) return null
         val img =
             withContext(Dispatchers.IO) {
                 runCatching { httpGet(BASE + path).let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() } }.getOrNull()
             }
-        synchronized(previews) { previews[path] = img }
+        if (img != null) previews.put(path, img) else failed += path
         return img
     }
 

@@ -9,7 +9,7 @@
     android:viewportHeight="108">
     <path
         android:pathData="M41,72V38M54,37a13,13 0,1 1,0 26a13,13 0,1 1,0 -26z"
-        android:strokeWidth="7.5"
+        android:strokeWidth="4.5"
         android:strokeLineCap="round">
         <aapt:attr name="android:strokeColor">
             <gradient android:type="linear" android:startX="36" android:startY="31" android:endX="72" android:endY="78">

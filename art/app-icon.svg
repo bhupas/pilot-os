@@ -15,6 +15,6 @@
   </defs>
   <rect x="0" y="0" width="108" height="108" fill="url(#bg)"/>
   <path d="M41,72V38M54,37a13,13 0 1 1 0,26a13,13 0 1 1 0,-26z"
-        fill="none" stroke="url(#mark)" stroke-width="7.5" stroke-linecap="round"/>
+        fill="none" stroke="url(#mark)" stroke-width="4.5" stroke-linecap="round"/>
   <circle cx="54" cy="50" r="4.25" fill="url(#light)"/>
 </svg>

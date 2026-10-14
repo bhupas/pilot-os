@@ -152,10 +152,13 @@ internal fun TileSheet(
     // frame, and only whether it's laid out matters here.
     val bar = LocalSheetDock.current
     val dock = remember(bar) { derivedStateOf { bar?.takeIf { it.barTop > 0 } } }.value
-    // Behind for most of the way up, joined over the last of it.
+    // Behind for most of the way up, joined over the last of it: first it widens to the card's width, then the card's
+    // corners square under it. Together, the card's squared corners stood out past the narrower sheet as shoulders.
     val join = remember { { ((shown.value - pull / sheetHeight - JOIN_FROM) / (1f - JOIN_FROM)).coerceIn(0f, 1f) } }
+    val widened = remember { { (join() * 2).coerceAtMost(1f) } }
+    val squared = remember { { (join() * 2 - 1).coerceAtLeast(0f) } }
     if (dock != null) {
-        LaunchedEffect(dock) { snapshotFlow { join() }.collect { dock.sheetJoin = it } }
+        LaunchedEffect(dock) { snapshotFlow { squared() }.collect { dock.sheetJoin = it } }
         DisposableEffect(dock) { onDispose { dock.sheetJoin = 0f } }
     }
     val border = Palette.border
@@ -183,7 +186,7 @@ internal fun TileSheet(
                             // and the dim.
                             .drawWithContent {
                                 val side = EdgeGap.toPx()
-                                val card = barOutlinePath(Size(size.width - 2 * side, 4 * BarCorner.toPx()), BarCorner.toPx(), join() * BarCorner.toPx())
+                                val card = barOutlinePath(Size(size.width - 2 * side, 4 * BarCorner.toPx()), BarCorner.toPx(), squared() * BarCorner.toPx())
                                 card.translate(Offset(side, (dock.barTop - popupTop).toFloat()))
                                 clipPath(card, ClipOp.Difference) { this@drawWithContent.drawContent() }
                             }
@@ -233,7 +236,7 @@ internal fun TileSheet(
                                 alpha = ((above - BarCorner.toPx()) / (1.5f * BarCorner.toPx())).coerceIn(0f, 1f)
                             }
                                 .padding(horizontal = EdgeGap).layout { measurable, constraints ->
-                                val inset = (STACK_INSET.toPx() * (1f - join())).roundToInt()
+                                val inset = (STACK_INSET.toPx() * (1f - widened())).roundToInt()
                                 val p = measurable.measure(constraints.offset(horizontal = -2 * inset))
                                 layout(p.width + 2 * inset, p.height) { p.place(inset, 0) }
                             }

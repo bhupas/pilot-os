@@ -25,6 +25,8 @@
 
     <!-- A swipe down on home pulls down the notifications, as stock launchers do. -->
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
+    <!-- Agents set brightness and rotation (`android brightness`, `android rotation`) once the user allows it. -->
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" />
 
     <!-- Uninstall from the app drawer's long-press menu (ACTION_DELETE). -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />

@@ -605,8 +605,9 @@ private fun WidgetRequests(
     // launcher("calendar"): the phone's calendar app once events may be read; before that, Android's question.
     val askCalendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) WidgetServices.calendarAccess.value++ }
     val askCalendarWrite = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> WidgetServices.calendarWritable(activity, granted) }
-    LaunchedEffect(engine) {
-        engine.launcherAction = { action ->
+    // Cleared with home, as the view below is: the engine outlives the activity these capture.
+    DisposableEffect(engine) {
+        val handle: (String) -> Unit = { action ->
             when (action) {
                 // "themes" from before the screen was style; widgets still send it.
                 "style", "themes" -> state.styleOpen = true
@@ -631,6 +632,8 @@ private fun WidgetRequests(
                     }
             }
         }
+        engine.launcherAction = handle
+        onDispose { if (engine.launcherAction === handle) engine.launcherAction = null }
     }
     // The home screen's view, for widgets' haptic(): View haptics follow the user's touch feedback setting.
     val view = LocalView.current

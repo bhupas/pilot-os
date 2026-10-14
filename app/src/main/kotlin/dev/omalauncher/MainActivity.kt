@@ -29,15 +29,17 @@ class MainActivity : ComponentActivity() {
     private val runtime get() = (application as App).runtime
     private val state = LauncherState()
 
+    // In front of whatever screen asked for it (settings, assistants), as from a notification.
+    private val openChat = {
+        state.closeScreens()
+        state.chatOpen = runtime.chatSession()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         applySystemBars(this, Palette.isLight)
         runtime.start()
-        runtime.openChat = {
-            // In front of whatever screen asked for it (settings, assistants), as from a notification.
-            state.closeScreens()
-            state.chatOpen = runtime.chatSession()
-        }
+        runtime.openChat = openChat
         setContent {
             LauncherRoot(runtime, state)
             LaunchedEffect(Palette.isLight) { applySystemBars(this@MainActivity, Palette.isLight) }
@@ -196,6 +198,12 @@ class MainActivity : ComponentActivity() {
     override fun onRestart() {
         super.onRestart()
         state.arrived()
+    }
+
+    override fun onDestroy() {
+        // Runtime outlives this activity: it mustn't keep it. Only if still ours; a replacing home may have set its own.
+        if (runtime.openChat === openChat) runtime.openChat = {}
+        super.onDestroy()
     }
 
     override fun onStop() {

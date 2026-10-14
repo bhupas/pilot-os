@@ -361,6 +361,8 @@ private class EmbeddedWindowView(
             // Drawn twice (a tile carried while arranging, or full screen over its tile): the view that stays takes
             // the frames back, at its own size.
             if (w.renderer === r) others?.lastOrNull()?.takeBack(w)
+            // Nobody took it back: the window lets go of the released renderer and its layers, as LinuxWindowActivity's does.
+            if (w.renderer === r) w.renderer = null
         }
         r.release()
         renderer = null

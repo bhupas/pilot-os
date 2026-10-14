@@ -124,9 +124,18 @@ class WebAppActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        web.destroy()
+        // The app's commands end with it (destroy(), so proot takes its guest processes along).
+        running.forEach(Process::destroy)
+        // Detached first: a WebView destroyed while attached keeps parts of itself alive. Not made if there was no app.
+        if (::web.isInitialized) {
+            root.removeView(web)
+            web.destroy()
+        }
         super.onDestroy()
     }
+
+    /** The commands the page started that are still running. */
+    private val running = java.util.concurrent.ConcurrentHashMap.newKeySet<Process>()
 
     private inner class Client : WebViewClient() {
         override fun shouldInterceptRequest(
@@ -306,17 +315,22 @@ class WebAppActivity : ComponentActivity() {
     private fun execute(command: String): Pair<Int, String> =
         runCatching {
             val p = runtime.proot.process("cd ${shellQuote(guestDir)} && $command").start()
-            p.outputStream.close()
-            // Kept to 1 MiB as it's read, so endless output can't run the launcher out of memory; the rest is drained.
-            val out = StringBuilder()
-            p.inputStream.bufferedReader().use { r ->
-                val buf = CharArray(8192)
-                while (true) {
-                    val n = r.read(buf).takeIf { it >= 0 } ?: break
-                    if (out.length < OUTPUT_LIMIT) out.append(buf, 0, minOf(n, OUTPUT_LIMIT - out.length))
+            running += p
+            try {
+                p.outputStream.close()
+                // Kept to 1 MiB as it's read, so endless output can't run the launcher out of memory; the rest is drained.
+                val out = StringBuilder()
+                p.inputStream.bufferedReader().use { r ->
+                    val buf = CharArray(8192)
+                    while (true) {
+                        val n = r.read(buf).takeIf { it >= 0 } ?: break
+                        if (out.length < OUTPUT_LIMIT) out.append(buf, 0, minOf(n, OUTPUT_LIMIT - out.length))
+                    }
                 }
+                p.waitFor() to out.toString()
+            } finally {
+                running -= p
             }
-            p.waitFor() to out.toString()
         }.getOrElse { 127 to (it.message ?: "couldn't run it") }
 
     /** Asks once per app whether it may run Linux commands, remembering a yes. */

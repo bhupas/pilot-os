@@ -100,20 +100,46 @@ internal object Voice {
                         object : android.speech.tts.UtteranceProgressListener() {
                             override fun onStart(utterance: String?) = main.post { speaking = utterance }.let {}
 
-                            override fun onDone(utterance: String?) = main.post { if (speaking == utterance) speaking = null }.let {}
+                            override fun onDone(utterance: String?) = quiet(utterance)
 
                             @Deprecated("Deprecated in Java")
-                            override fun onError(utterance: String?) = main.post { if (speaking == utterance) speaking = null }.let {}
+                            override fun onError(utterance: String?) = quiet(utterance)
 
                             override fun onStop(
                                 utterance: String?,
                                 interrupted: Boolean,
-                            ) = main.post { if (speaking == utterance) speaking = null }.let {}
+                            ) = quiet(utterance)
                         },
                     )
                 }
         }
         if (ready) speak(text, language, id) else waiting = Triple(text, language, id)
+        idle()
+    }
+
+    /** [utterance] ended, any way: quiet unless another took its place. From the engine's thread. */
+    private fun quiet(utterance: String?) {
+        main.post {
+            if (speaking == utterance) speaking = null
+            idle()
+        }
+    }
+
+    /**
+     * Lets the engine go a while after the last reading: it's another app's process, often over 100 MB, which stays
+     * bound for as long as it's held. The next reading starts it again.
+     */
+    private val release =
+        Runnable {
+            if (speaking != null || waiting != null) return@Runnable
+            tts?.shutdown()
+            tts = null
+            ready = false
+        }
+
+    private fun idle() {
+        main.removeCallbacks(release)
+        main.postDelayed(release, IDLE_MS)
     }
 
     private fun speak(
@@ -136,6 +162,7 @@ internal object Voice {
     }
 
     private const val MAX_SPOKEN = 1500
+    private const val IDLE_MS = 60_000L
 }
 
 /**
