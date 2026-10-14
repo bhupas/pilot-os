@@ -47,7 +47,7 @@ class LinuxService : Service() {
                     // A fresh install runs in the background for a while: say once when it's done, as setup promised.
                     var settingUp = false
                     state.collect { s ->
-                        if (settingUp && s == LinuxState.Installed) nm.notify(2, ready(nm, runtime.agents.default?.name))
+                        if (settingUp && s == LinuxState.Installed) nm.notify(2, ready(nm, runtime.agents.default?.let { dev.omalauncher.ui.ASSISTANT }))
                         // Kept once seen: setup may already count as complete by the time its last progress arrives here.
                         settingUp = s is LinuxState.Installing && (settingUp || runtime.bootstrap.settingUp)
                     }
@@ -73,7 +73,7 @@ class LinuxService : Service() {
     /** Setup as home's setup card says it (which step of how many, a bar), or that Linux is running for the assistant. */
     private fun content(state: LinuxState): Content {
         val runtime = (application as App).runtime
-        val stages = Stage.entries.filter { it != Stage.Agents || runtime.bootstrap.chosenAgents.isNotEmpty() }
+        val stages = dev.omalauncher.ui.setupStages(runtime.bootstrap.chosenAgents)
         return when (state) {
             is LinuxState.Installing -> {
                 val step = stages.indexOf(state.stage).coerceAtLeast(0)

@@ -35,6 +35,7 @@ internal val SETTING_ENTRIES =
         SettingEntry("Make an app", SettingsPage.Making, listOf("new", "create", "agent", "assistant")),
         SettingEntry("Linux apps", SettingsPage.Making, listOf("packages", "install", "arch", "aur", "pacman", "store")),
         SettingEntry("Assistants and search", SettingsPage.Making, listOf("agent", "assistant", "ai", "claude", "codex", "gemini", "search engine")),
+        SettingEntry("Your phone's assistant", SettingsPage.Making, listOf("assistant", "digital assistant", "default", "gesture", "power button", "hold home")),
         SettingEntry("System updates", SettingsPage.Linux, listOf("update", "upgrade", "pacman")),
         SettingEntry("Linux", SettingsPage.Linux, listOf("arch", "terminal", "install", "remove")),
         SettingEntry("Permissions", null, listOf("microphone", "contacts", "notifications", "accessibility", "phone control", "calendar")),

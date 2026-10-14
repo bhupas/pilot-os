@@ -36,18 +36,12 @@ class IconPack(
     /** The look's drawables, by name, once read with the filter; null without one. */
     private fun named(key: String): Drawable? {
         filter
-        val name = look[key] ?: return null
-        @Suppress("DiscouragedApi")
-        val id = res.getIdentifier(name, "drawable", packageName).takeIf { it != 0 } ?: return null
-        return runCatching { res.getDrawable(id, null) }.getOrNull()
+        return look[key]?.let(::load)
     }
 
     private val back by lazy { named("iconback") }
     private val mask by lazy { named("iconmask") }
     private val upon by lazy { named("iconupon") }
-
-    /** Whether the pack has a look for icons it doesn't cover. */
-    val styles get() = back != null
 
     /**
      * [icon] in the pack's look, at its size: on the pack's back, scaled to the pack's share of it, cut by its mask,
@@ -81,8 +75,10 @@ class IconPack(
         return out
     }
 
-    fun drawable(component: ComponentName): Drawable? {
-        val name = filter[component.flattenToString()] ?: return null
+    fun drawable(component: ComponentName): Drawable? = filter[component.flattenToString()]?.let(::load)
+
+    /** The pack's drawable called [name]; null if it has none. */
+    private fun load(name: String): Drawable? {
         @Suppress("DiscouragedApi") // packs are looked up by name: that's the format
         val id = res.getIdentifier(name, "drawable", packageName).takeIf { it != 0 } ?: return null
         return runCatching { res.getDrawable(id, null) }.getOrNull()

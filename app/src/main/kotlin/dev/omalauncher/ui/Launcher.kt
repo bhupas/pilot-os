@@ -4,8 +4,6 @@ import androidx.compose.foundation.LocalIndication
 
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.fadeIn
@@ -15,11 +13,16 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.drop
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.EnterTransition
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.content.pm.PackageManager
+import android.Manifest
+import dev.omalauncher.widgets.WidgetServices
 import kotlinx.coroutines.delay
 import androidx.compose.ui.platform.LocalView
 import android.view.View
@@ -51,7 +54,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
@@ -156,6 +158,7 @@ private fun DesktopScreen(
             state.linuxOpen = true
         }
     }
+    WidgetRequests(runtime, state)
     // What Back closes now, by the page's name (PageTransition's back) so it can follow a predictive back swipe.
     fun backStep(): Pair<String, () -> Unit> =
         when {
@@ -283,10 +286,11 @@ private fun DesktopScreen(
             // Linux setup while it runs, or why it stopped: above every home style and page, until it's done.
             SetupCard(runtime, onOpen = { state.linuxOpen = true }, Modifier.padding(horizontal = 12.dp).padding(top = 8.dp, bottom = 4.dp))
             // The bar and the glance card are drawn over home's bottom: the pages leave room for them (HomeScreen), and
-            // so do the other styles, so nothing of theirs sits behind the card.
-            val below = with(LocalDensity.current) { if (homeSide() != null) 0.dp else (state.barHeight.takeIf { it > 0 }?.toDp() ?: (PromptBarHeight + 12.dp)) + state.cardHeight.toDp() }
+            // so do the other styles, so nothing of theirs sits behind the card. Those keep the bar at the bottom in a
+            // phone's landscape too: only the pages fold it into a rail.
+            val below = with(LocalDensity.current) { (state.barHeight.takeIf { it > 0 }?.toDp() ?: (PromptBarHeight + 12.dp)) + state.cardHeight.toDp() }
             when (LauncherStyle.home) {
-                HomeLayout.Pages -> PagesHome(runtime, state, Modifier.weight(1f))
+                HomeLayout.Pages -> HomeScreen(runtime, state, Modifier.weight(1f))
                 HomeLayout.Minimal -> MinimalHome(runtime, state, ::launch, Modifier.weight(1f).padding(bottom = below))
                 HomeLayout.Bar -> BarHome(runtime, state, Modifier.weight(1f).padding(bottom = below))
             }
@@ -355,7 +359,7 @@ private fun DesktopScreen(
                     haptics.tick()
                     homeShortcut(runtime, hit)?.let(runtime.widgets::removeFromHome)
                 },
-                assistant = { if (chatApp(runtime).isNotEmpty()) runtime.chatAgent().name else null },
+                assistant = { if (chatApp(runtime).isNotEmpty()) ASSISTANT else null },
                 ask = { hit ->
                     state.query = ""
                     state.closeNow()
@@ -393,7 +397,8 @@ private fun DesktopScreen(
                 .fillMaxSize()
                 .graphicsLayer { alpha = state.drawer.value.coerceAtMost(1f) }
                 .background(Palette.background.copy(alpha = LauncherStyle.drawerTransparency.alpha))
-                .clickable { state.close() }
+                // No press layer: the whole screen would flash as the list goes.
+                .clickable(interactionSource = null, indication = null) { state.close() }
                 .draggable(
                     orientation = Orientation.Vertical,
                     state = rememberDraggableState { dy -> state.dragBy(-dy / screenHeight) },
@@ -409,6 +414,8 @@ private fun DesktopScreen(
     val side = if (pages) homeSide() else null
     if (side != null && !panelShown) {
         if (runtime.terminals.active == null) {
+            // Asked to type or dictate (Super+A, a gesture): the rail unfolds into the bar, which takes the request.
+            LaunchedEffect(state.promptRequest) { if (state.promptRequest != null) state.open() }
             SideRail(runtime, state, side, Modifier.fillMaxSize().safePadding())
         }
     } else {
@@ -431,7 +438,6 @@ private fun DesktopScreen(
                         search = search,
                         highlighted = highlighted,
                         handlers = handlers,
-                        onAsk = { state.promptRequest = PromptRequest.Send },
                         // It rises out of the bar's card, under the finger: slid down by what's left to open, and cut off
                         // at the bar's top edge so it comes from behind it, its rounded top whole all the way.
                         // Solid all the way, and as wide as the bar it comes out of, so the two stay one card.
@@ -531,6 +537,55 @@ private fun DesktopScreen(
             renaming.value = null
             runtime.androidApps.rename(app, name)
         }
+    }
+}
+
+/**
+ * What widgets and mini apps ask of the launcher (launcher("store"), the calendar, haptic()), on every home style:
+ * set here rather than by the pages, which the minimal and bar homes don't show.
+ */
+@Composable
+private fun WidgetRequests(
+    runtime: Runtime,
+    state: LauncherState,
+) {
+    val engine = runtime.widgets
+    val activity = LocalContext.current
+    // launcher("calendar"): the phone's calendar app once events may be read; before that, Android's question.
+    val askCalendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) WidgetServices.calendarAccess.value++ }
+    val askCalendarWrite = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> WidgetServices.calendarWritable(activity, granted) }
+    LaunchedEffect(engine) {
+        engine.launcherAction = { action ->
+            when (action) {
+                // "themes" from before the screen was style; widgets still send it.
+                "style", "themes" -> state.styleOpen = true
+                "agents" -> state.agentsOpen = true
+                "store" -> state.storeOpen = true
+                "linux" -> state.linuxOpen = true
+                "drawer" -> state.open()
+                "chat" -> runtime.openChat()
+                // The Cal tool once events may be read (it shows them); before that, Android's question.
+                "calendar" ->
+                    if (activity.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED) {
+                        openCalendar(runtime, activity)
+                    } else {
+                        askCalendar.launch(Manifest.permission.READ_CALENDAR)
+                    }
+                // Leave to add events to the phone's calendar: asked by a widget picking one to sync with, or by addEvent.
+                WidgetServices.CALENDAR_WRITE -> askCalendarWrite.launch(Manifest.permission.WRITE_CALENDAR)
+                // A tool by its file name: launcher("tool:pomo").
+                else ->
+                    if (action.startsWith("tool:")) {
+                        engine.tools.firstOrNull { it.file.nameWithoutExtension == action.removePrefix("tool:") }?.let(engine::openTool)
+                    }
+            }
+        }
+    }
+    // The home screen's view, for widgets' haptic(): View haptics follow the user's touch feedback setting.
+    val view = LocalView.current
+    DisposableEffect(engine, view) {
+        engine.view = view
+        onDispose { if (engine.view === view) engine.view = null }
     }
 }
 
@@ -646,26 +701,16 @@ private fun ThemesOverlay(
     // A long press on home: what stock launchers offer there, each one tap away.
     if (state.homeMenuOpen) {
         TileSheet("Home", null, onDismiss = { state.homeMenuOpen = false }) {
-            SheetRow(Icons.Appearance, "Wallpaper & style") {
+            // Each row closes the menu for what it opens.
+            fun closing(open: () -> Unit): () -> Unit = {
                 state.homeMenuOpen = false
-                state.styleOpen = true
+                open()
             }
-            SheetRow(Icons.Toolbox, "Widget Store") {
-                state.homeMenuOpen = false
-                state.storeOpen = true
-            }
-            SheetRow(Icons.Agent, "Make a widget") {
-                state.homeMenuOpen = false
-                make(runtime, state, Making.Widget, "")
-            }
-            SheetRow(Icons.Apps, "Pages") {
-                state.homeMenuOpen = false
-                state.pagesOpen = true
-            }
-            SheetRow(Icons.Gear, "Settings") {
-                state.homeMenuOpen = false
-                state.settingsOpen = true
-            }
+            SheetRow(Icons.Appearance, "Wallpaper & style", onClick = closing { state.styleOpen = true })
+            SheetRow(Icons.Toolbox, "Widget Store", onClick = closing { state.storeOpen = true })
+            SheetRow(Icons.Agent, "Make a widget", onClick = closing { make(runtime, state, Making.Widget, "") })
+            SheetRow(Icons.Apps, "Pages", onClick = closing { state.pagesOpen = true })
+            SheetRow(Icons.Gear, "Settings", onClick = closing { state.settingsOpen = true })
         }
     }
     if (state.pagesOpen) PagesSheet(runtime, state, onDismiss = { state.pagesOpen = false })
@@ -850,10 +895,10 @@ internal fun make(
         }
         else -> {
             state.closeScreens()
-            when (making) {
-                Making.App -> runtime.terminal(newAppCommand(agent.bin, description), "New app", agent)
-                Making.Widget -> runtime.terminal(newWidgetCommand(agent.bin, description), "New widget", agent)
-                null -> runtime.terminal(newWidgetCommand(agent.bin, description), "New widget", agent)
+            if (making == Making.App) {
+                runtime.terminal(newAppCommand(agent.bin, description), "New app", agent)
+            } else {
+                runtime.terminal(newWidgetCommand(agent.bin, description), "New widget", agent)
             }
         }
     }

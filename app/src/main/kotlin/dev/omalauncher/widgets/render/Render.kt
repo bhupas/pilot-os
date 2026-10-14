@@ -128,8 +128,10 @@ fun WidgetContent(
     }
 }
 
-/** Widget text, 13sp as widgets were made for, whatever size the launcher's own text is. */
-/** Widgets' text: GNOME's monospace, Adwaita Mono, so layouts made for a fixed width keep lining up. */
+/**
+ * Widgets' text: GNOME's monospace, Adwaita Mono, so layouts made for a fixed width keep lining up, at 13sp as widgets
+ * were made for, whatever size the launcher's own text is.
+ */
 internal val WidgetMono get() = Code.copy(fontSize = 13.sp)
 
 /** Full-screen views (tools, widgets' screens) read like GTK apps: Adwaita Sans unless a Text asks for `font: mono`. */
@@ -314,7 +316,7 @@ private fun Element(
         "Text" -> TextNode(p, mod, parent)
         "Button" -> {
             val color = p.color("color") { Palette.accent }
-            val radius = p.float("radius", 8f * LauncherStyle.cornerScale)
+            val radius = p.float("radius", cornerRadius(p))
             Box(
                 mod
                     .drawBehind {
@@ -558,12 +560,11 @@ private fun common(
     val framed = p.has("background") || p.has("border")
     val press = p.el.handlers["onTap"]?.takeIf { framed || LocalSansText.current }?.let { remember(p.el) { MutableInteractionSource() } }
     if (press != null && framed) m = m.pressGive(press)
-    if (p.has("background") || p.has("border")) {
+    if (framed) {
         val bg = p.color("background") { Color.Transparent }
         val borderColor = p.color("borderColor") { Palette.border }
         val border = p.float("border", 0f)
-        // Bordered elements (buttons, frames) follow the launcher's corner style unless they set a radius.
-        val radius = p.float("radius", if (p.has("border")) 8f * LauncherStyle.cornerScale else 0f)
+        val radius = p.float("radius", cornerRadius(p))
         m =
             m.drawBehind {
                 val r = CornerRadius(radius().dp.toPx())
@@ -576,6 +577,9 @@ private fun common(
     padding(p.observe("padding"))?.let { m = m.padding(it) }
     return m
 }
+
+/** Buttons and bordered elements (frames) follow the launcher's corner style unless they set a radius; in dp. */
+private fun cornerRadius(p: Props) = if (p.el.kind == "Button" || p.has("border")) 8f * LauncherStyle.cornerScale else 0f
 
 @Composable
 private fun handlers(
@@ -592,7 +596,7 @@ private fun handlers(
     ) = a.run(p.env, v.map { Num((it / density).toDouble()) })
     el.handlers["onTap"]?.let { a ->
         // The press shows as the launcher's do: a state layer over it, rounded as its background is.
-        if (press != null) m = m.indication(press, StateLayer((p.observe("radius")?.num() ?: 0.0).dp))
+        if (press != null) m = m.indication(press, StateLayer((p.observe("radius")?.num()?.toFloat() ?: cornerRadius(p)).dp))
         m =
             m.pointerInput(el, p.env) {
                 detectTapGestures(
@@ -635,8 +639,7 @@ private fun TextNode(
                     "serif" -> FontFamily.Serif
                     "icon" -> NerdSymbols
                     "mono" -> AdwaitaMono
-                    // Screens read like GTK apps, and from owl 8 tiles do too; older widgets keep the mono they were laid out in.
-                    else -> if (LocalSansText.current || p.inst.program.level >= 8) GoogleSans else AdwaitaMono
+                    else -> if (sans(p)) GoogleSans else AdwaitaMono
                 },
             fontSize = p.observe("fontSize")?.num()?.sp ?: base.fontSize,
             fontWeight = if (p.observe("bold")?.truthy == true) FontWeight.Bold else null,
@@ -666,6 +669,10 @@ private fun TextNode(
         color = ColorProducer { color() },
     )
 }
+
+/** Screens read like GTK apps, and from owl 8 tiles do too; older widgets keep the mono they were laid out in. */
+@Composable
+internal fun sans(p: Props) = LocalSansText.current || p.inst.program.level >= 8
 
 /** Text aligns within its own width, so these need the room to show. */
 private val ALIGNED = setOf("center", "end")

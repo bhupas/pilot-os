@@ -5,8 +5,6 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
-import java.nio.ByteBuffer
-import java.nio.charset.CharacterCodingException
 
 /**
  * A widget too big for one QR code, as plain text on dpaste.com (around since 2006, no account needed),
@@ -67,11 +65,7 @@ object Paste {
                     if (out.size() > Review.MAX_BYTES) throw ShareError("the widget is over ${Review.MAX_BYTES / 1024} KB")
                 }
             }
-            return try {
-                Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(out.toByteArray())).toString()
-            } catch (e: CharacterCodingException) {
-                throw ShareError("the widget isn't text")
-            }
+            return Share.utf8(out.toByteArray())
         } catch (e: IOException) {
             throw ShareError("can't reach $HOST")
         } finally {

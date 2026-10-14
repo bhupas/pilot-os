@@ -23,7 +23,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -38,9 +37,6 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
@@ -161,8 +157,7 @@ internal fun SetupScreen(runtime: Runtime) {
                                 StepHeader(Icons.Apps, "Pick your home", "Change it any time.")
                                 HomeStyleGrid(themes, rememberPickedWallpaper(themes))
                             }
-                            // At least one: the last picked stays.
-                            step == 3 -> AssistantStep(picked) { bin -> picked = if (bin !in picked) picked + bin else if (picked.size > 1) picked - bin else picked }
+                            step == 3 -> AssistantStep(picked) { picked = it }
                             else -> {
                                 StepHeader(Icons.Shield, "Allow what it uses", "So everything works later. Change them any time.")
                                 PermissionList(permissions)
@@ -256,10 +251,10 @@ private fun StepButtons(
 @Composable
 private fun AssistantStep(
     picked: List<String>,
-    onToggle: (String) -> Unit,
+    onChange: (List<String>) -> Unit,
 ) {
     StepHeader(Icons.Agent, "Your AI assistant", "It answers in search, builds apps and widgets, and uses your phone for you.")
-    AgentPicker(picked, onToggle)
+    AgentPicker(picked, onChange)
     BasicText(
         "About 1 GB, downloaded in the background (best on Wi-Fi). Home is ready right away.",
         Modifier.padding(top = 16.dp).fillMaxWidth(),
@@ -294,7 +289,8 @@ internal fun NameField(
 @Composable
 internal fun AgentPicker(
     picked: List<String>,
-    onToggle: (String) -> Unit,
+    /** The bins picked after a tap: at least one, so the last one picked stays. */
+    onChange: (List<String>) -> Unit,
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
     val chevron by animateFloatAsState(if (open) 0f else 180f, label = "chevron")
@@ -319,7 +315,10 @@ internal fun AgentPicker(
         }
         if (open) {
             AGENTS.forEachIndexed { i, agent ->
-                Choice(agent.name, agent.description, agent.bin in picked, last = i == AGENTS.lastIndex) { onToggle(agent.bin) }
+                Choice(agent.name, agent.description, agent.bin in picked, last = i == AGENTS.lastIndex) {
+                    val bin = agent.bin
+                    onChange(if (bin !in picked) picked + bin else if (picked.size > 1) picked - bin else picked)
+                }
             }
         }
     }
@@ -417,16 +416,12 @@ internal fun LinuxProgress(
     val failed = state as? LinuxState.Failed
     val working = state as? LinuxState.Installing
     val current = working?.stage ?: failed?.stage ?: Stage.Download
-    val stages = Stage.entries.filter { it != Stage.Agents || agents.isNotEmpty() }
-    val label = if (current == Stage.Agents) "installing ${agents.joinToString { it.name }}" else current.label
+    val stages = setupStages(agents)
+    val label = stageLabel(current, agents)
     // Shown on the Linux page, under its back bar: the headline is the page's title, with no setup icon over it.
     StepHeader(
         null,
-        when {
-            failed != null -> "Setup stopped"
-            agents.isEmpty() -> "Setting up Linux"
-            else -> "Setting up your AI assistant"
-        },
+        setupTitle(failed != null, agents),
         if (failed != null) {
             "It may have lost the connection. Trying again picks up where it stopped."
         } else {
@@ -454,6 +449,25 @@ internal fun LinuxProgress(
     }
     Spacer(Modifier.height(16.dp))
     Details((working?.log ?: failed?.log.orEmpty()) + listOfNotNull(failed?.message))
+}
+
+/** Linux setup's stages: installing assistants only when some were picked. */
+internal fun setupStages(agents: List<Agent>) = Stage.entries.filter { it != Stage.Agents || agents.isNotEmpty() }
+
+/** What [stage] of Linux setup is doing, naming the assistants it installs. */
+internal fun stageLabel(
+    stage: Stage,
+    agents: List<Agent>,
+) = if (stage == Stage.Agents) "installing ${if (agents.size == 1) "your assistant" else "your assistants"}" else stage.label
+
+/** Linux setup's headline, on its page and on home's card. */
+internal fun setupTitle(
+    failed: Boolean,
+    agents: List<Agent>,
+) = when {
+    failed -> "Setup stopped"
+    agents.isEmpty() -> "Setting up Linux"
+    else -> "Setting up your AI assistant"
 }
 
 /** One segment per step: done ones filled, the current one as far as it got, or breathing while that's unknown. Home's setup card uses it too. */

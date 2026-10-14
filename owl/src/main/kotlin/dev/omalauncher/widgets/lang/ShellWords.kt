@@ -131,7 +131,8 @@ object ShellWords {
         var i = 0
         var afterWrapper = false
         while (i < words.size) {
-            val w = words[i].let { if (it.startsWith("/")) it.substringAfterLast('/') else it }
+            // A path ending in `/` names nothing: "_" (can't tell), as "" would crash first() below.
+            val w = words[i].let { if (it.startsWith("/")) it.substringAfterLast('/').ifEmpty { "_" } else it }
             when {
                 w == "_" -> return null // quoted text in command position: can't tell
                 w.contains('=') && !w.startsWith("=") -> {} // FOO=bar prefix

@@ -107,13 +107,6 @@ fun reviewSharedWidgetCommand(
     return agentCommand(agentBin, prompt, readOnly = true)
 }
 
-/** A widget whose declared packages failed to install: the agent gets pacman's output. */
-fun fixDependenciesCommand(
-    agentBin: String,
-    spec: WidgetSpec,
-    log: String,
-) = editWidgetCommand(agentBin, spec, dependencyProblem(spec, log))
-
 /** What went wrong installing [spec]'s packages, for an agent to fix, with pacman's last lines ([log]). */
 fun dependencyProblem(
     spec: WidgetSpec,

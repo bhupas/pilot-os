@@ -13,6 +13,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.io.InputStream
 
 /** A watched file is read up to this much; widgets show a few values, not whole logs. */
 private const val MAX_FILE_BYTES = 1 shl 20
@@ -53,36 +54,44 @@ fun watchFile(file: File): Flow<String> =
             launch {
                 var stamp: Pair<Long, Long>? = null
                 var force = true
-                while (isActive) {
-                    watch()
-                    val now = file.lastModified() to file.length()
-                    if (force || now != stamp) {
-                        stamp = now
-                        send(read(file))
+                // Stopped here rather than in awaitClose, on another thread, which could miss a watch this loop was just making.
+                try {
+                    while (isActive) {
+                        watch()
+                        val now = file.lastModified() to file.length()
+                        if (force || now != stamp) {
+                            stamp = now
+                            send(read(file))
+                        }
+                        force = withTimeoutOrNull(if (observer != null) 30_000L else 5_000L) { changed.receive() } != null
+                        // A writer may still be at it; read once it's done.
+                        if (force) delay(100)
                     }
-                    force = withTimeoutOrNull(if (observer != null) 30_000L else 5_000L) { changed.receive() } != null
-                    // A writer may still be at it; read once it's done.
-                    if (force) delay(100)
+                } finally {
+                    observer?.stopWatching()
                 }
             }
-        awaitClose {
-            loop.cancel()
-            observer?.stopWatching()
-        }
+        awaitClose { loop.cancel() }
     }.flowOn(Dispatchers.IO).distinctUntilChanged()
 
 private fun read(file: File): String =
     runCatching {
         if (!file.isFile) return ""
-        file.inputStream().use { input ->
-            // Not readNBytes: that's API 33, and before it the call fails and every file reads as "".
-            val out = java.io.ByteArrayOutputStream()
-            val buffer = ByteArray(8192)
-            while (out.size() < MAX_FILE_BYTES) {
-                val read = input.read(buffer, 0, minOf(buffer.size, MAX_FILE_BYTES - out.size()))
-                if (read < 0) break
-                out.write(buffer, 0, read)
-            }
-            String(out.toByteArray(), Charsets.UTF_8).trimEnd()
-        }
+        file.inputStream().use { String(readAtMost(it, MAX_FILE_BYTES), Charsets.UTF_8).trimEnd() }
     }.getOrDefault("")
+
+/** The first [limit] bytes of [input], or all of it if shorter. */
+internal fun readAtMost(
+    input: InputStream,
+    limit: Int,
+): ByteArray {
+    // Not readNBytes: that's API 33, and before it the call fails and every file reads as "".
+    val out = java.io.ByteArrayOutputStream()
+    val buffer = ByteArray(8192)
+    while (out.size() < limit) {
+        val read = input.read(buffer, 0, minOf(buffer.size, limit - out.size()))
+        if (read < 0) break
+        out.write(buffer, 0, read)
+    }
+    return out.toByteArray()
+}

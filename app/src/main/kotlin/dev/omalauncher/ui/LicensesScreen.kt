@@ -204,17 +204,10 @@ fun LicensesScreen(onDismiss: () -> Unit) {
 @Composable
 private fun Details(c: Component) {
     val context = LocalContext.current
-    val text by produceState<String?>(null, c.license) {
-        value =
-            if (c.license == "public-domain") {
-                null
-            } else {
-                withContext(Dispatchers.IO) { context.assets.open("licenses/${c.license}.txt").bufferedReader().use { it.readText() } }
-            }
-    }
     // The LGPL is a set of permissions on top of the GPL 3.0, so it ships with both texts.
-    val gpl3 by produceState<String?>(null, c.license) {
-        if (c.license == "lgpl-3.0") value = withContext(Dispatchers.IO) { context.assets.open("licenses/gpl-3.0.txt").bufferedReader().use { it.readText() } }
+    val texts by produceState(emptyList<String>(), c.license) {
+        val files = listOfNotNull(c.license.takeIf { it != "public-domain" }, "gpl-3.0".takeIf { c.license == "lgpl-3.0" })
+        value = withContext(Dispatchers.IO) { files.map { f -> context.assets.open("licenses/$f.txt").bufferedReader().use { it.readText() } } }
     }
     val small = Mono.copy(fontSize = TextSize.Small)
     // runCatching: there may be no browser.
@@ -226,12 +219,8 @@ private fun Details(c: Component) {
         ActionButton("website", Palette.accent) { open(c.url) }
         c.source?.let { ActionButton("source code", Palette.accent) { open(it) } }
     }
-    text?.let {
+    for (text in texts) {
         Spacer(Modifier.height(10.dp))
-        BasicText(it, style = small.copy(color = Palette.muted))
-    }
-    gpl3?.let {
-        Spacer(Modifier.height(10.dp))
-        BasicText(it, style = small.copy(color = Palette.muted))
+        BasicText(text, style = small.copy(color = Palette.muted))
     }
 }

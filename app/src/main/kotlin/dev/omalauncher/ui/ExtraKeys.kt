@@ -50,9 +50,6 @@ private val FrameWidth = 2.dp
 /** The gap between the bar and the keyboard, and to the screen's sides: the tiles' gap. */
 private val Gap = 6.dp
 
-/** The bar's full height, gap included; the home screen lifts a typing tile by this much more. */
-val ExtraKeysHeight = RowHeight * 2 + (FrameWidth + KeyGap) * 2 + Gap
-
 private sealed interface ExtraKey
 
 /** A key that sends [code], with [held] down around it; drawn as [label], or as a chevron turned [arrow] degrees from up. */

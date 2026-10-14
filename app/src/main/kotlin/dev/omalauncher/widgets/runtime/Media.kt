@@ -132,13 +132,6 @@ class Media(
             art = bitmap?.let { "media:art:${++artSerial}" to it }
         }
         val artSrc = art?.first
-        val app =
-            labels.getOrPut(c.packageName) {
-                runCatching {
-                    val pm = context.packageManager
-                    pm.getApplicationLabel(pm.getApplicationInfo(c.packageName, 0)).toString()
-                }.getOrDefault(c.packageName)
-            }
         return Obj(
             mapOf(
                 "available" to bool(true),
@@ -146,7 +139,7 @@ class Media(
                 "title" to (text(MediaMetadata.METADATA_KEY_TITLE).takeIf { it != Null } ?: text(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)),
                 "artist" to (text(MediaMetadata.METADATA_KEY_ARTIST).takeIf { it != Null } ?: text(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)),
                 "album" to text(MediaMetadata.METADATA_KEY_ALBUM),
-                "app" to Str(app),
+                "app" to Str(label(c.packageName)),
                 "package" to Str(c.packageName),
                 "position" to (position?.let { Num(Math.floor(it)) } ?: Null),
                 "duration" to (duration?.let { Num(Math.floor(it)) } ?: Null),
@@ -248,7 +241,7 @@ class Media(
     }
 
     /** Options that let an app's PendingIntent start its activity as the launcher could itself (Android 14 on). */
-    private fun startFromForeground(): android.os.Bundle? =
+    internal fun startFromForeground(): android.os.Bundle? =
         when {
             Build.VERSION.SDK_INT >= 35 -> android.app.ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS).toBundle()
             Build.VERSION.SDK_INT >= 34 ->
@@ -270,4 +263,13 @@ class Media(
 
     /** App labels by package: the lookup is a binder call, and value() runs every second while playing. */
     private val labels = HashMap<String, String>()
+
+    /** [pkg]'s app name, as the phone shows it; main thread. */
+    internal fun label(pkg: String) =
+        labels.getOrPut(pkg) {
+            runCatching {
+                val pm = context.packageManager
+                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+            }.getOrDefault(pkg)
+        }
 }

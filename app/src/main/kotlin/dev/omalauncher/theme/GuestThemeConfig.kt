@@ -2,6 +2,7 @@ package dev.omalauncher.theme
 
 import dev.omalauncher.ui.TerminalTiles
 import android.system.Os
+import dev.omalauncher.LauncherData
 import dev.omalauncher.linux.Proot
 import dev.omalauncher.linux.TerminalFont
 import dev.omalauncher.linux.run
@@ -29,7 +30,8 @@ class GuestThemeConfig(
      */
     fun render(theme: OmarchyTheme) {
         val themeDir = File(currentDir, "theme")
-        themeDir.deleteRecursively()
+        // In the guest's home: a link put in there is removed, not followed.
+        LauncherData.deleteTree(themeDir)
         themeDir.mkdirs()
         theme.guestFiles().forEach { (name, file) -> file.copyTo(File(themeDir, name)) }
         File(currentDir, "theme.name").writeText(theme.name + "\n")

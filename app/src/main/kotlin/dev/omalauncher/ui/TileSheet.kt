@@ -1,16 +1,15 @@
 package dev.omalauncher.ui
 
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import kotlin.math.roundToInt
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.animation.core.animate
@@ -54,7 +53,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.animation.core.Animatable
@@ -97,7 +95,8 @@ internal fun TileSheet(
         }
     }
     // Dragged down (past its scroll's top), it follows the finger: let go far enough, or flung, it closes; else it
-    // springs back.
+    // springs back. The connection is kept, so it calls the caller's latest onDismiss, not the first one's.
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
     var pull by remember { mutableFloatStateOf(0f) }
     var sheetHeight by remember { mutableIntStateOf(1) }
     val pullDown =
@@ -125,11 +124,12 @@ internal fun TileSheet(
                 }
 
                 override suspend fun onPreFling(available: Velocity): Velocity {
-                    if (pull <= 0f) return Velocity.Zero
+                    // Already going (a tap beside it): it's dismissed once.
+                    if (pull <= 0f || leaving) return Velocity.Zero
                     if (available.y > SHEET_FLING || pull > sheetHeight * SHEET_CLOSE) {
                         leaving = true
                         animate(pull, sheetHeight.toFloat(), available.y, Motion.exit()) { v, _ -> pull = v }
-                        onDismiss()
+                        currentOnDismiss()
                     } else {
                         animate(pull, 0f, available.y, Motion.spatial()) { v, _ -> pull = v }
                     }
@@ -139,7 +139,9 @@ internal fun TileSheet(
         }
     // On home, it stands on the bar's card as the app list does: out of its top edge, as wide, one card with it (the
     // bar squares its top to meet it), the bar left clear. Over a full-screen page, with no bar, it rises from the bottom.
-    val dock = LocalSheetDock.current?.takeIf { it.barTop > 0 }
+    // Through derivedStateOf: the bar's top moves with the keyboard every frame, and only whether it's laid out matters here.
+    val bar = LocalSheetDock.current
+    val dock = remember(bar) { derivedStateOf { bar?.takeIf { it.barTop > 0 } } }.value
     DisposableEffect(dock) {
         dock?.let { it.docked++ }
         onDispose {

@@ -13,12 +13,14 @@ import android.widget.Toast
 /** What the bar's "make" shortcuts have an agent make: `/widget` (a tile with its own screen, a tool) or `/app`, then what it should do. */
 internal enum class Making(
     val word: String,
+    /** Two letters for it, as quick to type as a search command's ([command]). */
+    val short: String,
     val what: String,
     /** What the user gets, in the words search and the app list use (ItemKind). */
     val makes: String,
 ) {
-    Widget("widget", "a widget", "A widget for home that opens as a mini app"),
-    App("app", "an app", "A web app your agent builds, in the app list"),
+    Widget("widget", "wi", "a widget", "A widget for home that opens as a mini app"),
+    App("app", "ap", "an app", "A web app your agent builds, in the app list"),
 }
 
 /** Other words for what to make: a mini app is made as a widget, one file with both views. */
@@ -43,12 +45,12 @@ internal fun makeShortcut(query: String): Pair<Making, String>? {
     MAKE_ALIASES.entries.firstOrNull { (alias, _) -> rest.lowercase().let { it == alias || it.startsWith("$alias ") || it.startsWith("$alias\n") } }?.let { (alias, making) ->
         return making to rest.drop(alias.length).trim()
     }
-    val making = Making.entries.firstOrNull { it.word.equals(word, ignoreCase = true) } ?: return null
+    val making = Making.entries.firstOrNull { it.word.equals(word, ignoreCase = true) || it.short.equals(word, ignoreCase = true) } ?: return null
     return making to rest.drop(word.length).trim()
 }
 
-/** The commands "/" lists, as typed: `/create widget`, `/create app`. */
-internal val Making.command get() = "/create $word"
+/** The commands "/" lists, as typed: `/wi`, `/ap` (`/create widget` and the like work too). */
+internal val Making.command get() = "/$short"
 
 /** The make commands that what's typed after "/" could still become, to tap instead of typing the rest. */
 internal fun makeCommands(query: String): List<Making> {
@@ -56,21 +58,23 @@ internal fun makeCommands(query: String): List<Making> {
     if (!typed.startsWith("/")) return emptyList()
     return Making.entries.filter { m ->
         val words = listOf(m.word) + MAKE_ALIASES.filterValues { it == m }.keys
-        words.any { w -> listOf("/create $w", "/make $w", "/new $w", "/$w").any { it.startsWith(typed) } }
+        "/${m.short}".startsWith(typed) || words.any { w -> listOf("/create $w", "/make $w", "/new $w", "/$w").any { it.startsWith(typed) } }
     }
 }
 
-/** What a search command looks through: `/contacts`, `/linux` or `/mini`, then what to find among them. */
+/** What a search command looks through: `/co`, `/li` or `/mi` (or `/contacts` and so on), then what to find among them. */
 internal enum class SearchScope(
     val word: String,
+    /** Two letters for it, quick to type, and what "/" shows. */
+    val short: String,
     /** What the command's row says it does. */
     val finds: String,
     /** The results' label. */
     val title: String,
 ) {
-    Contacts("contacts", "Search only your contacts", "Contacts"),
-    Linux("linux", "Search only Linux apps", "Linux apps"),
-    Mini("mini", "Search only mini apps", "Mini apps"),
+    Contacts("contacts", "co", "Search only your contacts", "Contacts"),
+    Linux("linux", "li", "Search only Linux apps", "Linux apps"),
+    Mini("mini", "mi", "Search only mini apps", "Mini apps"),
 }
 
 /**
@@ -82,7 +86,7 @@ internal fun searchScope(query: String): Pair<SearchScope, String>? {
     val q = query.trimStart()
     if (!q.startsWith("/")) return null
     val word = q.drop(1).takeWhile { !it.isWhitespace() }
-    val scope = SearchScope.entries.firstOrNull { it.word.equals(word, ignoreCase = true) } ?: return null
+    val scope = SearchScope.entries.firstOrNull { it.word.equals(word, ignoreCase = true) || it.short.equals(word, ignoreCase = true) } ?: return null
     return scope to q.drop(1 + word.length).trim()
 }
 
@@ -90,12 +94,12 @@ internal fun searchScope(query: String): Pair<SearchScope, String>? {
 internal fun scopeCommands(query: String): List<SearchScope> {
     val typed = query.trimStart().lowercase()
     if (!typed.startsWith("/") || typed.any(Char::isWhitespace) || searchScope(query) != null) return emptyList()
-    return SearchScope.entries.filter { "/${it.word}".startsWith(typed) }
+    return SearchScope.entries.filter { "/${it.short}".startsWith(typed) || "/${it.word}".startsWith(typed) }
 }
 
 /** What Enter does when no app is highlighted: make something, copy a sum's answer, ask the agent, or search the web. */
 internal sealed interface EnterAction {
-    /** Completes a search command (`/li` to `/linux `), for what to find to be typed after it. */
+    /** Completes a search command (`/l` to `/li `), for what to find to be typed after it. */
     data class Scope(
         val scope: SearchScope,
     ) : EnterAction

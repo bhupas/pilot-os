@@ -4,6 +4,7 @@ import android.content.Context
 import android.system.Os
 import android.util.Log
 import dev.omalauncher.LauncherData
+import dev.omalauncher.httpGet
 import dev.omalauncher.upgrade.Provisioner
 import dev.omalauncher.upgrade.StepJournal
 import dev.omalauncher.upgrade.writeAtomically
@@ -380,7 +381,7 @@ class Bootstrap(
         for (agent in chosen) {
             if (agents.isInstalled(agent)) continue
             try {
-                report(Stage.Agents, "Installing ${agent.name}")
+                report(Stage.Agents, "Installing your assistant")
                 guest(agents.installScript(agent))
                 agents.onInstalled(agent)
             } catch (e: IllegalStateException) {
@@ -562,7 +563,8 @@ class Bootstrap(
     }
 
     private fun installCliamp() {
-        val bytes = URL(CLIAMP_URL + if (x86) "amd64" else "arm64").openStream().use { it.readBytes() }
+        // With timeouts: a stalled download would otherwise hang setup, or as an update step, pacman's lock.
+        val bytes = httpGet(CLIAMP_URL + if (x86) "amd64" else "arm64", readTimeout = 30_000)
         writeAtomically(File(proot.rootfs, "usr/local/bin/cliamp"), bytes, executable = true)
     }
 

@@ -1,12 +1,9 @@
 package dev.omalauncher.ui
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
-import androidx.compose.foundation.background
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.rememberCoroutineScope
@@ -204,7 +201,15 @@ class LauncherState {
     fun release(
         velocity: Float,
         context: Context,
-    ) = if (velocity > 1500f && drawer.value < 0.05f) perform(LauncherStyle.swipeDown, context) else settle(velocity)
+    ) {
+        if (velocity > 1500f && drawer.value < 0.05f) {
+            // A sliver of the list pulled up before the fling goes back, or its clear shade would stay over home, taking taps.
+            close()
+            perform(LauncherStyle.swipeDown, context)
+        } else {
+            settle(velocity)
+        }
+    }
 
     /** Direction of the most recent drag step; a fallback when no fling velocity is reported. */
     private var lastDragUp = false

@@ -25,7 +25,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.omalauncher.Runtime
 import dev.omalauncher.linux.LinuxState
-import dev.omalauncher.linux.Stage
 
 /**
  * Linux setup on home while it runs, above every page: which step of how many, the bar, what's happening right now and
@@ -43,10 +42,10 @@ internal fun SetupCard(
     val failed = state as? LinuxState.Failed
     if (working == null && failed == null) return
     val agents = runtime.bootstrap.chosenAgents
-    val stages = Stage.entries.filter { it != Stage.Agents || agents.isNotEmpty() }
+    val stages = setupStages(agents)
     val current = working?.stage ?: failed!!.stage
     val index = stages.indexOf(current).coerceAtLeast(0)
-    val stage = sentenceCase(if (current == Stage.Agents) "installing ${agents.joinToString { it.name }}" else current.label)
+    val stage = sentenceCase(stageLabel(current, agents))
     val log = (working?.log ?: failed?.log).orEmpty().map { it.trim() }.filter { it.isNotEmpty() }
     Column(
         modifier
@@ -63,11 +62,7 @@ internal fun SetupCard(
             }
             Column(Modifier.padding(start = 14.dp).weight(1f)) {
                 BasicText(
-                    when {
-                        failed != null -> "Setup stopped"
-                        agents.isEmpty() -> "Setting up Linux"
-                        else -> "Setting up your AI assistant"
-                    },
+                    setupTitle(failed != null, agents),
                     style = Mono.copy(fontSize = TextSize.Item, fontWeight = FontWeight.SemiBold, color = if (failed != null) Palette.red else Palette.foreground),
                 )
                 BasicText("Step ${index + 1} of ${stages.size} · $stage", style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small), maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -87,8 +87,14 @@ object Builtins {
         // Numeric text compares as numbers: command output is always text.
         val x = a.num()
         val y = b.num()
-        return if (x != null && y != null) x.compareTo(y) else a.toString().compareTo(b.toString())
+        return if (x != null && y != null) order(x, y) else a.toString().compareTo(b.toString())
     }
+
+    /** Two numbers' order, with -0 equal to 0 as `==` has it (compareTo puts -0 first, so `0 * -1 < 0`); NaN last. */
+    internal fun order(
+        x: Double,
+        y: Double,
+    ): Int = if (x == y) 0 else x.compareTo(y)
 
     /** ARGB of any color-like value: theme names, #hex strings, colors. */
     fun argb(
@@ -158,26 +164,37 @@ object Builtins {
         return Gradient(radial, (0 until coords).map { a.num(it).toFloat() }, colors)
     }
 
+    /** Built once per pattern; emptied when it grows, since a pattern can come from what the user types. */
+    private fun <T> HashMap<String, T>.cached(
+        key: String,
+        make: () -> T,
+    ): T =
+        synchronized(this) {
+            if (size > 100) clear()
+            getOrPut(key, make)
+        }
+
     private val regexCache = HashMap<String, Regex>()
 
-    private fun regex(p: String) = synchronized(regexCache) { regexCache.getOrPut(p) { Regex(p) } }
+    private fun regex(p: String) = regexCache.cached(p) { Regex(p) }
+
+    private val WHITESPACE = Regex("\\s+")
 
     private val timeFormats = HashMap<String, DateTimeFormatter>()
+
+    private fun formatter(pattern: String) = timeFormats.cached(pattern) { DateTimeFormatter.ofPattern(pattern, Locale.getDefault()) }
 
     private fun fmtTime(
         seconds: Double,
         pattern: String,
-    ): String {
-        val f = synchronized(timeFormats) { timeFormats.getOrPut(pattern) { DateTimeFormatter.ofPattern(pattern, Locale.getDefault()) } }
-        return f.format(Instant.ofEpochMilli((seconds * 1000).toLong()).atZone(ZoneId.systemDefault()))
-    }
+    ): String = formatter(pattern).format(Instant.ofEpochMilli((seconds * 1000).toLong()).atZone(ZoneId.systemDefault()))
 
     /** Unix seconds for [text] read with [pattern] in the phone's time zone, midnight when it has no time; null if it doesn't fit. */
     private fun parseTime(
         text: String,
         pattern: String,
     ): Double? {
-        val f = synchronized(timeFormats) { timeFormats.getOrPut(pattern) { DateTimeFormatter.ofPattern(pattern, Locale.getDefault()) } }
+        val f = formatter(pattern)
         val t = runCatching { f.parse(text.trim()) }.getOrNull() ?: return null
         val date = t.query(TemporalQueries.localDate()) ?: return null
         val time = t.query(TemporalQueries.localTime()) ?: LocalTime.MIDNIGHT
@@ -233,7 +250,8 @@ object Builtins {
      * Number built-ins as functions of doubles, by arity, for the compiler's
      * fast path: for number arguments each gives exactly what its entry in
      * [all] gives, or NaN, and NaN in always gives NaN out (see Ev.fast).
-     * min and max of several numbers the compiler does itself.
+     * min and max of several numbers the compiler does itself. [all]'s
+     * one-argument math (all but round) is made from [numeric1].
      */
     val numeric1: Map<String, Num1> =
         mapOf(
@@ -270,11 +288,14 @@ object Builtins {
             "lerp" to Num3 { x, y, t -> x + (y - x) * t },
         )
 
+    /** What min and max pick from: a list, or several arguments, skipping what isn't a number (null, while loading). */
+    private fun numbers(a: Args) = (if (a.size == 1) a.list(0) else a.args).mapNotNull { it.num() }
+
     val all: Map<String, Builtin> =
         mapOf(
             // numbers
-            "min" to Builtin(1, 16) { a -> if (a.size == 1) a.list(0).mapNotNull { it.num() }.minOrNull()?.let(::n) ?: Null else n(a.args.minOf { it.num() ?: Double.MAX_VALUE }) },
-            "max" to Builtin(1, 16) { a -> if (a.size == 1) a.list(0).mapNotNull { it.num() }.maxOrNull()?.let(::n) ?: Null else n(a.args.maxOf { it.num() ?: -Double.MAX_VALUE }) },
+            "min" to Builtin(1, 16) { a -> numbers(a).minOrNull()?.let(::n) ?: Null },
+            "max" to Builtin(1, 16) { a -> numbers(a).maxOrNull()?.let(::n) ?: Null },
             "clamp" to Builtin(3, 3) { a -> n(a.num(0).coerceIn(a.num(1), a.num(2).coerceAtLeast(a.num(1)))) },
             "lerp" to Builtin(3, 3) { a -> n(a.num(0) + (a.num(1) - a.num(0)) * a.num(2)) },
             "round" to
@@ -283,16 +304,6 @@ object Builtins {
                     val p = Math.pow(10.0, d.toDouble())
                     n((a.num(0) * p).roundToLong() / p)
                 }.strict(),
-            "floor" to math(::floor),
-            "ceil" to math(Math::ceil),
-            "abs" to math(Math::abs),
-            "sqrt" to math(Math::sqrt),
-            "sin" to math(Math::sin),
-            "cos" to math(Math::cos),
-            "tan" to math(Math::tan),
-            "rad" to math(Math::toRadians),
-            "deg" to math(Math::toDegrees),
-            "sign" to math(Math::signum),
             "pow" to Builtin(2, 2) { a -> n(Math.pow(a.num(0), a.num(1))) }.strict(),
             "atan2" to Builtin(2, 2) { a -> n(Math.atan2(a.num(0), a.num(1))) },
             "num" to Builtin(1, 2) { a -> a[0].num()?.let(::n) ?: if (a.size > 1) a[1] else Null },
@@ -314,7 +325,7 @@ object Builtins {
             "upper" to Builtin(1, 1) { a -> Str(a.str(0).uppercase()) },
             "lower" to Builtin(1, 1) { a -> Str(a.str(0).lowercase()) },
             "lines" to Builtin(1, 1) { a -> lst(a.str(0).lines().filter { it.isNotBlank() }.map(::Str)) },
-            "words" to Builtin(1, 1) { a -> lst(a.str(0).trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.map(::Str)) },
+            "words" to Builtin(1, 1) { a -> lst(a.str(0).trim().split(WHITESPACE).filter { it.isNotEmpty() }.map(::Str)) },
             "split" to Builtin(2, 2) { a -> lst(a.str(0).split(a.str(1)).map(::Str)) },
             "join" to Builtin(1, 2) { a -> Str(a.list(0).joinToString(if (a.size > 1) a.str(1) else "") { if (it is Str) it.v else it.toString() }) },
             "replace" to Builtin(3, 3) { a -> Str(a.str(0).replace(a.str(1), a.str(2))) },
@@ -469,7 +480,7 @@ object Builtins {
             "tween" to Builtin(0, 2) { a -> Obj(mapOf("type" to Str("tween"), "duration" to n(a.num(0, 0.3)), "easing" to Str(if (a.size > 1) a.str(1) else "ease"))) },
             "linear" to Builtin(5, 5) { a -> gradient(false, a, 4) },
             "radial" to Builtin(4, 4) { a -> gradient(true, a, 3) },
-        )
+        ) + numeric1.filterKeys { it != "round" }.mapValues { (_, f) -> math(f::of) }
 
     /** `a.b` on objects, `list.0` on lists, `len` on anything. Missing is null, never an error. */
     fun member(
@@ -493,12 +504,6 @@ object Builtins {
             is Str -> i.num()?.toInt()?.let { v.v.getOrNull(if (it < 0) v.v.length + it else it)?.toString()?.let(::Str) } ?: Null
             else -> Null
         }
-
-    fun binary(
-        op: String,
-        a: Value,
-        b: Value,
-    ): Value = operator(op)(a, b)
 
     /**
      * The function for a binary operator, looked up once at compile time
@@ -547,7 +552,7 @@ object Builtins {
     private inline fun comparison(crossinline f: (Int) -> Boolean): (Value, Value) -> Value =
         { a, b ->
             when {
-                a is Num && b is Num -> bool(f(a.v.compareTo(b.v)))
+                a is Num && b is Num -> bool(f(order(a.v, b.v)))
                 a == Null || b == Null -> FALSE
                 else -> bool(f(compare(a, b)))
             }
@@ -559,6 +564,8 @@ object Builtins {
         b: Value,
     ): Boolean {
         if (a == b) return true
+        // A Num's equals tells -0 from 0; == on the doubles doesn't.
+        if (a is Num && b is Num) return a.v == b.v
         if (a is Num && b is Str || a is Str && b is Num) return a.num() != null && a.num() == b.num()
         return false
     }

@@ -46,7 +46,6 @@ import dev.omalauncher.linux.inAgentHome
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 
 /**
  * Settings › assistants and search, as a Google settings page: your assistant first (the one search, the chat and
@@ -186,7 +185,8 @@ private fun AssistantStatus(
     onOpen: () -> Unit,
 ) {
     val state = runtime.agents.states[agent.bin] ?: JobState.Idle
-    val chat = agent.bin in CHAT_AGENTS
+    // Claude Code and Codex say whether they're signed in; the others sign in when they're first opened.
+    val checked = agent.bin in SIGN_IN_CHECKED
     // Checked again on coming back (from signing in in the terminal), but not on the resume a new observer gets at once.
     var checks by remember { mutableIntStateOf(0) }
     var away by remember { mutableStateOf(false) }
@@ -197,18 +197,18 @@ private fun AssistantStatus(
             checks++
         }
     }
-    // Signed in, and as whom; null while the first check runs (and for the other agents, which aren't checked).
-    val account by produceState<Pair<Boolean, String>?>(null, agent.bin, checks) {
-        if (chat) value = withContext(Dispatchers.IO) { signInStatus(runtime, agent) }
+    // Signed in, and the account's email and plan; null while the first check runs (and for the agents not checked).
+    val account by produceState<Pair<Boolean, List<String>>?>(null, agent.bin, checks) {
+        if (checked) value = withContext(Dispatchers.IO) { signInStatus(runtime, agent.bin) }
     }
-    val signedOut = chat && account?.first == false
+    val signedOut = checked && account?.first == false
     val (status, color) =
         when {
             state is JobState.Working -> sentenceCase("${state.action}…") to Palette.muted
-            !chat -> "Ready · signs in the first time you open it" to Palette.green
+            !checked -> "Ready · signs in the first time you open it" to Palette.green
             account == null -> "Checking your account…" to Palette.muted
             signedOut -> "Not signed in" to Palette.muted
-            else -> listOf("Signed in", account?.second.orEmpty()).filter { it.isNotBlank() }.joinToString(" · ") to Palette.green
+            else -> listOfNotNull("Signed in", account?.second?.firstOrNull()).joinToString(" · ") to Palette.green
         }
     BasicText(status, Modifier.padding(top = 12.dp), style = Mono.copy(color = color, fontSize = TextSize.Small, fontWeight = FontWeight.SemiBold))
     JobLog(state)
@@ -224,23 +224,6 @@ private fun AssistantStatus(
     } else {
         ActionButton("open in a terminal", Palette.accent, onOpen)
     }
-}
-
-/** Whether [agent] (Claude Code or Codex) is signed in, and the account's email or plan; from its own status command. Blocking. */
-private fun signInStatus(
-    runtime: Runtime,
-    agent: Agent,
-): Pair<Boolean, String> {
-    if (agent.bin == "claude") {
-        val out = guestOutput(runtime, "claude auth status --json")
-        // Warnings may come before the JSON.
-        val json = runCatching { JSONObject(out.substring(out.indexOf('{'), out.lastIndexOf('}') + 1)) }.getOrNull()
-        val who = listOf("email", "emailAddress").mapNotNull { k -> json?.optString(k)?.takeIf { it.isNotBlank() && it != "null" } }.firstOrNull()
-        return (json?.optBoolean("loggedIn") == true) to who.orEmpty()
-    }
-    // Codex says it in words: "Logged in using ChatGPT", or "Not logged in".
-    val line = guestOutput(runtime, "${agent.bin} login status 2>&1").lineSequence().map { it.trim() }.firstOrNull { it.startsWith("Logged in") }
-    return (line != null) to line?.removePrefix("Logged in")?.trim()?.removePrefix("using ")?.trim().orEmpty()
 }
 
 /** An assistant that isn't the one in use: what it is, and installing it, or its options once installed. */

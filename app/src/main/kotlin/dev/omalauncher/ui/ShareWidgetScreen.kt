@@ -8,7 +8,6 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -159,7 +158,8 @@ fun ShareWidgetScreen(
                         if (code != null) {
                             ActionButton("share QR code", Palette.accent) {
                                 scope.launch {
-                                    val uri = withContext(Dispatchers.IO) { qrImage(context, code, Submit.slug(name)) }
+                                    // Storage full: nothing to share, rather than a crash.
+                                    val uri = withContext(Dispatchers.IO) { runCatching { qrImage(context, code, Submit.slug(name)) }.getOrNull() } ?: return@launch
                                     val send =
                                         Intent(Intent.ACTION_SEND)
                                             .setType("image/png")

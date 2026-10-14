@@ -8,6 +8,8 @@ import dev.omalauncher.widgets.lang.Source
 import dev.omalauncher.widgets.lang.T
 import dev.omalauncher.widgets.lang.Token
 import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
 import java.util.Base64
 import java.util.zip.DataFormatException
 import java.util.zip.Deflater
@@ -240,18 +242,19 @@ object Share {
                 out.write(buf, 0, n)
                 if (out.size() > Review.MAX_BYTES) throw ShareError("the widget is over ${Review.MAX_BYTES / 1024} KB")
             }
-            val decoder = Charsets.UTF_8.newDecoder()
-            val text =
-                try {
-                    decoder.decode(java.nio.ByteBuffer.wrap(out.toByteArray())).toString()
-                } catch (e: java.nio.charset.CharacterCodingException) {
-                    throw ShareError("the widget isn't text")
-                }
-            return received(text)
+            return received(utf8(out.toByteArray()))
         } finally {
             inf.end()
         }
     }
+
+    /** [bytes] as UTF-8 text. Throws [ShareError] if they aren't. */
+    internal fun utf8(bytes: ByteArray): String =
+        try {
+            Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
+        } catch (e: CharacterCodingException) {
+            throw ShareError("the widget isn't text")
+        }
 }
 
 class ShareError(

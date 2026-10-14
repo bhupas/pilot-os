@@ -277,7 +277,8 @@ class Compiler private constructor(
     private fun program(): Program {
         val body = ast.body
         // Checked first: a newer widget likely uses nodes this launcher doesn't know, and would fail confusingly below.
-        val levelField = body.decls.filterIsInstance<Decl.Meta>().flatMap { it.fields }.firstOrNull { it.name == "owl" }
+        val metaFields = body.decls.filterIsInstance<Decl.Meta>().flatMap { it.fields }
+        val levelField = metaFields.firstOrNull { it.name == "owl" }
         val level = levelField?.let { constant(it.value, "meta values").num()?.toInt() ?: fail("owl: takes a number, like owl: 1", it.pos) } ?: 1
         if (level > LEVEL) fail("this widget needs owl $level; the launcher supports up to $LEVEL, so update the launcher", levelField!!.pos)
         if (body.animations.isNotEmpty()) fail("animate belongs inside a node", body.animations[0].pos)
@@ -315,7 +316,7 @@ class Compiler private constructor(
 
         val props = body.props.associateBy { it.name }
         for (p in body.props) if (p.name !in WIDGET_PROPS) fail("unknown widget property '${p.name}' (${WIDGET_PROPS.joinToString()})", p.pos)
-        val meta = body.decls.filterIsInstance<Decl.Meta>().flatMap { it.fields }.associate { it.name to constant(it.value, "meta values") }
+        val meta = metaFields.associate { it.name to constant(it.value, "meta values") }
         val requires = requires(body.decls.filterIsInstance<Decl.Requires>().flatMap { it.fields })
         val screens = body.items.filter { it is Item.Node && it.type == "screen" }.map { it as Item.Node }
         if (screens.size > 1) fail("a widget has one screen { }", screens[1].pos)
@@ -382,6 +383,8 @@ class Compiler private constructor(
         pos: Int,
     ): Int {
         if (name in Builtins.theme || name in Builtins.constants || name == "time") fail("'$name' is a built-in name", pos)
+        // Lets are reserved after the first pass's check, so one named like a later state or another let gets here.
+        if (name in slots) fail("'$name' is already declared", pos)
         slots[name] = globals.size
         globals += null
         return globals.size - 1
@@ -794,17 +797,15 @@ class Compiler private constructor(
                         val arity = Builtins.actions[call.name] ?: fail("'${call.name}' isn't an action (${Builtins.actions.keys.joinToString()})", call.pos)
                         if (call.args.size !in arity) fail("${call.name} takes ${arity.first}-${arity.last} values", call.pos)
                         val args = call.args.map { ex(it, inner) }
-                        if (call.name == "media") {
-                            (args[0].const as? Str)?.v?.let { c -> if (c !in MEDIA) fail("media takes ${MEDIA.joinToString()}", call.pos) }
-                        }
-                        if (call.name == "volume") {
-                            (args[0].const as? Str)?.v?.let { c -> if (c !in VOLUME && c.toDoubleOrNull() == null) fail("volume takes a level in percent, or ${VOLUME.joinToString()}", call.pos) }
-                        }
-                        if (call.name == "torch") {
-                            (args[0].const as? Str)?.v?.let { c -> if (c !in TORCH) fail("torch takes true, false, ${TORCH.joinToString()}", call.pos) }
-                        }
-                        if (call.name == "notification") {
-                            (args[0].const as? Str)?.v?.let { c -> if (c !in NOTIFICATION) fail("notification takes ${NOTIFICATION.joinToString()} and a notification's key", call.pos) }
+                        // A command word written out is checked now, so a typo fails here instead of doing nothing.
+                        val c = (args.firstOrNull()?.const as? Str)?.v
+                        if (c != null) {
+                            when (call.name) {
+                                "media" -> if (c !in MEDIA) fail("media takes ${MEDIA.joinToString()}", call.pos)
+                                "volume" -> if (c !in VOLUME && c.toDoubleOrNull() == null) fail("volume takes a level in percent, or ${VOLUME.joinToString()}", call.pos)
+                                "torch" -> if (c !in TORCH) fail("torch takes true, false, ${TORCH.joinToString()}", call.pos)
+                                "notification" -> if (c !in NOTIFICATION) fail("notification takes ${NOTIFICATION.joinToString()} and a notification's key", call.pos)
+                            }
                         }
                         since(call.name, call.pos)
                         if (call.name == "screen" || call.name == "close") screenAction = screenAction ?: call.pos
@@ -1066,7 +1067,7 @@ class Compiler private constructor(
         return Ev(null) { env ->
             val p = x.of(env)
             val q = y.of(env)
-            if (p.isNaN() || q.isNaN()) slow(env) else bool(test(p.compareTo(q)))
+            if (p.isNaN() || q.isNaN()) slow(env) else bool(test(Builtins.order(p, q)))
         }
     }
 

@@ -44,7 +44,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import dev.omalauncher.linux.GuestEntry
-import java.io.File
 
 @Composable
 internal fun IconButton(

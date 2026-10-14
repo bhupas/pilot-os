@@ -159,13 +159,13 @@ class MainActivity : ComponentActivity() {
         if (intent.getBooleanExtra(ScheduledAsk.OPEN_CHAT, false) || intent.action == Intent.ACTION_ASSIST) runtime.openChat()
     }
 
-    /** Launcher shortcuts (Super+key), then typing into a terminal tile that has the keyboard. Back stays the launcher's. */
     /** Every touch on home goes down somewhere: an app opened next opens from there. */
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) LaunchOrigin.touched(window.decorView, event.rawX, event.rawY)
         return super.dispatchTouchEvent(event)
     }
 
+    /** Launcher shortcuts (Super+key), then typing into a terminal tile that has the keyboard. Back stays the launcher's. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.isMetaPressed && event.action == KeyEvent.ACTION_DOWN && shortcut(event.keyCode)) return true
         if (event.keyCode != KeyEvent.KEYCODE_BACK && runtime.terminals.active != null && runtime.keyboard.handle(event)) return true

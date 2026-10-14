@@ -57,6 +57,33 @@ internal fun guestOutput(
         p.inputStream.bufferedReader().readText().also { p.waitFor() }
     }.getOrDefault("")
 
+/** The agents whose sign-in the launcher can check ([signInStatus]); the others sign in from their own screen. */
+internal val SIGN_IN_CHECKED = setOf("claude", "codex")
+
+/**
+ * Whether agent [bin] is signed in, and its account's email and plan, from its own status command; null for one
+ * without such a command (not in [SIGN_IN_CHECKED]). Blocking.
+ */
+internal fun signInStatus(
+    runtime: Runtime,
+    bin: String,
+): Pair<Boolean, List<String>>? =
+    when (bin) {
+        "claude" -> {
+            val out = guestOutput(runtime, "claude auth status --json")
+            // Warnings may come before the JSON.
+            val json = runCatching { JSONObject(out.substring(out.indexOf('{'), out.lastIndexOf('}') + 1)) }.getOrNull()
+            (json?.optBoolean("loggedIn") == true) to
+                listOf("email", "emailAddress", "subscriptionType").mapNotNull { k -> json?.optString(k)?.takeIf { it.isNotBlank() && it != "null" } }.distinct()
+        }
+        // Codex says it in words: "Logged in using ChatGPT", or "Not logged in".
+        "codex" -> {
+            val line = guestOutput(runtime, "codex login status 2>&1").lineSequence().map { it.trim() }.firstOrNull { it.startsWith("Logged in") }
+            (line != null) to listOfNotNull(line?.removePrefix("Logged in")?.trim()?.removePrefix("using ")?.trim()?.ifEmpty { null })
+        }
+        else -> null
+    }
+
 /** The name on the agent's account (Claude Code keeps it in ~/.claude.json), for greeting the user. Blocking. */
 internal fun accountName(runtime: Runtime): String? =
     runCatching {
@@ -76,42 +103,30 @@ internal fun YouGroup(
     onTerminal: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var status by remember { mutableStateOf<JSONObject?>(null) }
+    // Signed in, and the account's email and plan; null until checked, and for an agent that can't say.
+    var status by remember { mutableStateOf<Pair<Boolean, List<String>>?>(null) }
     var checked by remember { mutableStateOf(false) }
     var asked by remember { mutableIntStateOf(0) }
     var confirm by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     val bin = session.agent.bin
     LaunchedEffect(asked) {
-        status =
-            if (session.isClaude) {
-                val out = withContext(Dispatchers.IO) { guestOutput(runtime, "$bin auth status --json") }
-                // Warnings may come before the JSON.
-                runCatching { JSONObject(out.substring(out.indexOf('{'), out.lastIndexOf('}') + 1)) }.getOrNull()
-            } else {
-                // Codex says it in words: "Logged in using ChatGPT", or "Not logged in".
-                val out = withContext(Dispatchers.IO) { guestOutput(runtime, "$bin login status 2>&1") }
-                val line = out.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("Logged in") || it.startsWith("Not logged in") }.orEmpty()
-                JSONObject().put("loggedIn", line.startsWith("Logged in")).put("email", line.removePrefix("Logged in").trim().removePrefix("using ").ifBlank { "" })
-            }
+        status = withContext(Dispatchers.IO) { signInStatus(runtime, bin) }
         checked = true
         if (runtime.userName.isBlank()) withContext(Dispatchers.IO) { accountName(runtime) }?.let(runtime::userName)
     }
-    val signedIn = status?.optBoolean("loggedIn") == true
-    val account =
-        listOf("email", "emailAddress", "subscriptionType")
-            .mapNotNull { k -> status?.optString(k)?.takeIf { it.isNotBlank() && it != "null" } }
-            .distinct()
-            .joinToString(" · ")
+    val signedIn = status?.first == true
+    // Nothing while it's being checked, or for an agent that can't say.
+    val account = if (signedIn) status?.second.orEmpty().joinToString(" · ") else if (status != null) "not signed in" else ""
     Group(
         "you",
-        { Profile(runtime.userName, if (signedIn) account else "not signed in") { renaming = true } },
+        { Profile(runtime.userName, account) { renaming = true } },
         {
             when {
-                !checked -> StateRow(Icons.Agent, "checking your account…", session.agent.name)
-                signedIn -> NavRow(Icons.Close, "sign out", "of ${session.agent.name} on this phone") { confirm = true }
+                !checked -> StateRow(Icons.Agent, "checking your account…", "")
+                signedIn -> NavRow(Icons.Close, "sign out", "of your account on this phone") { confirm = true }
                 else ->
-                    NavRow(Icons.Agent, "sign in", "to your ${session.agent.name} account, in the browser") {
+                    NavRow(Icons.Agent, "sign in", "to your account, in the browser") {
                         signIn(runtime, session)
                         onTerminal()
                     }
@@ -120,13 +135,13 @@ internal fun YouGroup(
     )
     // The launcher's own dialogs (FileDialogs.kt); blank gives the account's name back.
     if (renaming) {
-        TextDialog("Your name", runtime.userName, "save", hint = "What should ${session.agent.name} call you?", allowBlank = true, onDismiss = { renaming = false }) {
+        TextDialog("Your name", runtime.userName, "save", hint = "What should $ASSISTANT call you?", allowBlank = true, onDismiss = { renaming = false }) {
             runtime.userName(it.take(40))
             renaming = false
         }
     }
     if (confirm) {
-        ConfirmDialog("Sign out of ${session.agent.name}?", "The chat stops working until you sign in again.", "sign out", onDismiss = { confirm = false }) {
+        ConfirmDialog("Sign out?", "The chat stops working until you sign in again.", "sign out", onDismiss = { confirm = false }) {
             confirm = false
             session.close()
             scope.launch {
@@ -207,7 +222,7 @@ internal fun ConnectorsPage(
         "connected",
         *(
             if (list == null) {
-                listOf<@Composable () -> Unit>({ StateRow(Icons.Refresh, "checking…", "asking ${session.agent.name} what it's connected to") })
+                listOf<@Composable () -> Unit>({ StateRow(Icons.Refresh, "checking…", "asking what it's connected to") })
             } else if (connected.isEmpty()) {
                 listOf<@Composable () -> Unit>({ StateRow(Icons.Globe, "nothing yet", "add Gmail, a calendar, Notion and more below") })
             } else {
@@ -236,7 +251,7 @@ internal fun ConnectorsPage(
         )
     }
     BasicText(
-        "Sign-ins open ${session.agent.name}'s own connector menu (/mcp) in a terminal: pick the connector, then Authenticate.",
+        "Sign-ins open the connector menu (/mcp) in a terminal: pick the connector, then Authenticate.",
         Modifier.padding(start = 4.dp, top = 12.dp, end = 4.dp),
         style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
     )
@@ -277,16 +292,21 @@ private fun AddConnector(
     }
 }
 
+/** A framed field to type into, [hint] in it while empty: one line, or [minLines] to [maxLines] that wrap. */
 @Composable
-private fun Field(
+internal fun Field(
     value: String,
     onChange: (String) -> Unit,
     hint: String,
+    minLines: Int = 1,
+    maxLines: Int = 1,
 ) = BasicTextField(
     value = value,
     onValueChange = onChange,
     modifier = Modifier.fillMaxWidth().frame(1.dp, Palette.border, Palette.surface, radius = 16.dp).padding(14.dp),
-    singleLine = true,
+    singleLine = maxLines == 1,
+    minLines = minLines,
+    maxLines = maxLines,
     textStyle = Mono.copy(fontSize = TextSize.Item, color = Palette.foreground),
     cursorBrush = SolidColor(Palette.accent),
     decorationBox = { inner ->

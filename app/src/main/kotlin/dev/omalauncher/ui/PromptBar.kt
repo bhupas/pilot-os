@@ -1,7 +1,6 @@
 package dev.omalauncher.ui
 
 import androidx.compose.ui.layout.positionOnScreen
-import androidx.compose.ui.layout.positionInWindow
 import kotlin.math.abs
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.mutableFloatStateOf
@@ -11,7 +10,6 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.unit.offset
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.graphicsLayer
@@ -23,7 +21,6 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.Image
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -73,12 +70,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.delay
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
@@ -98,14 +91,12 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.PopupProperties
 import dev.omalauncher.Runtime
 import dev.omalauncher.linux.LinuxState
 import dev.omalauncher.linux.agentInvocation
@@ -173,6 +164,14 @@ internal fun PromptBar(
         state.linuxOpen = true
     }
 
+    /** Done with the bar after an action outside it: empty, the keyboard down, the panel closed. */
+    fun finish() {
+        state.query = ""
+        focusManager.clearFocus()
+        keyboard?.hide()
+        state.closeNow()
+    }
+
     fun send(prompt: String) {
         val p = prompt.trim()
         if (p.isEmpty()) return
@@ -192,18 +191,7 @@ internal fun PromptBar(
         } else {
             runtime.terminal(inAgentHome("${agentInvocation(target.bin, p)}; exec bash"), target.name, target)
         }
-        state.query = ""
-        focusManager.clearFocus()
-        keyboard?.hide()
-        state.closeNow()
-    }
-
-    /** Done with the bar after an action outside it: empty, the keyboard down, the panel closed. */
-    fun finish() {
-        state.query = ""
-        focusManager.clearFocus()
-        keyboard?.hide()
-        state.closeNow()
+        finish()
     }
 
     /** Enter: the highlighted app; otherwise something made, a sum's answer copied, the agent asked, or the web searched (see [enterAction]). */
@@ -211,7 +199,7 @@ internal fun PromptBar(
         val hit = search.hits.getOrNull(highlighted)
         if (hit != null) return onLaunch(hit)
         when (val action = enterAction(text, linux)) {
-            is EnterAction.Scope -> state.query = "/${action.scope.word} "
+            is EnterAction.Scope -> state.query = "/${action.scope.short} "
             EnterAction.Stay -> {}
             is EnterAction.Make -> {
                 make(runtime, state, action.making, action.description)
@@ -474,7 +462,7 @@ internal fun PromptBar(
                                     listening -> "Listening…"
                                     speech.error != null -> speech.error.orEmpty()
                                     toWeb || agent == null -> "Search"
-                                    else -> "Ask ${agent.name}"
+                                    else -> "Ask $ASSISTANT"
                                 }
                             BasicText(hint, style = Mono.copy(color = Palette.muted, fontSize = Mono.fontSize * 1.3f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -794,7 +782,7 @@ private fun AgentPicker(
             // The picked one's own mark, so the icon says which it is; gray, as the bar's other icons.
             when {
                 engine != null -> TargetIcon(engine.label, tint = Palette.muted)
-                agent != null -> TargetIcon(agent.name, tint = Palette.muted)
+                agent != null -> TargetIcon(ASSISTANT, tint = Palette.muted)
                 else -> Image(if (linux) Icons.Agent else Icons.Search, null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(Palette.muted))
             }
             // Down while closed, up while the menu is open above the bar.
@@ -835,7 +823,9 @@ private fun AgentPicker(
                     } else if (agents.isNotEmpty()) {
                         PickerLabel("Agents")
                         for (a in agents) {
-                            PickerRow(a.name, engine == null && a.bin == agent?.bin, lead = { TargetIcon(a.name, size = 20.dp) }) {
+                            // One agent is just the assistant; with more, each by its name, as they're what's picked.
+                            val label = if (agents.size == 1) ASSISTANT else a.name
+                            PickerRow(label, engine == null && a.bin == agent?.bin, lead = { TargetIcon(label, size = 20.dp) }) {
                                 pick {
                                     store.choose(a)
                                     runtime.themes.setSearchEngine(null)

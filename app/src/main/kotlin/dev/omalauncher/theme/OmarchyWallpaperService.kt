@@ -48,6 +48,9 @@ class OmarchyWallpaperService : WallpaperService() {
         override fun onDestroy() {
             ThemeStore.changeListeners.remove(onThemeChanged)
             decoder.shutdownNow()
+            // A screenful of pixels, freed as the engine goes (a preview's often does) rather than at the next GC.
+            bitmap?.recycle()
+            bitmap = null
             super.onDestroy()
         }
 

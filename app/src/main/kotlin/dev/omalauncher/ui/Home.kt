@@ -1,6 +1,5 @@
 package dev.omalauncher.ui
 
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.width
@@ -12,6 +11,7 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.runtime.getValue
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -28,32 +28,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imeAnimationTarget
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,20 +46,15 @@ import androidx.compose.runtime.collectAsState
 import dev.omalauncher.Runtime
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.clickable
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.Image
-import dev.omalauncher.widgets.WidgetServices
 import androidx.compose.ui.platform.LocalContext
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.activity.compose.rememberLauncherForActivityResult
-import android.content.pm.PackageManager
-import android.content.Intent
-import android.Manifest
 import kotlinx.coroutines.launch
 import dev.omalauncher.widgets.dependencyProblem
 
@@ -105,7 +80,8 @@ fun HomeScreen(
     val fixed = LauncherStyle.pageCount
     val carrying = arrange.carry != null
     val pageNumbers =
-        (if (fixed > 0) (1..maxOf(fixed, engine.pages.max())).toList() else engine.pages.let { if (carrying && engine.itemsOn(it.last()).isNotEmpty()) it + (it.last() + 1) else it })
+        shownPages(engine)
+            .let { if (fixed <= 0 && carrying && engine.itemsOn(it.last()).isNotEmpty()) it + (it.last() + 1) else it }
             .let { if (it.size % per == 0) it else it + (it.last() + 1) }
     val pager = rememberPagerState { pageNumbers.size / per }
     // A tile dropped on another page: show that page once the page list has caught up.
@@ -119,37 +95,6 @@ fun HomeScreen(
     val terminals = runtime.terminals
     BackHandler(enabled = state.editing != null) { state.editing = null }
     BackHandler(enabled = arrange.folder != null) { arrange.folder = null }
-    // launcher("calendar"): the phone's calendar app once events may be read; before that, Android's question.
-    val askCalendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) WidgetServices.calendarAccess.value++ }
-    val activity = LocalContext.current
-    val askCalendarWrite = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> WidgetServices.calendarWritable(activity, granted) }
-    LaunchedEffect(engine) {
-        engine.launcherAction = { action ->
-            when (action) {
-                // "themes" from before the screen was style; widgets still send it.
-                "style", "themes" -> state.styleOpen = true
-                "agents" -> state.agentsOpen = true
-                "store" -> state.storeOpen = true
-                "linux" -> state.linuxOpen = true
-                "drawer" -> state.open()
-                "chat" -> runtime.openChat()
-                // The Cal tool once events may be read (it shows them); before that, Android's question.
-                "calendar" ->
-                    if (activity.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED) {
-                        openCalendar(runtime, activity)
-                    } else {
-                        askCalendar.launch(Manifest.permission.READ_CALENDAR)
-                    }
-                // Leave to add events to the phone's calendar: asked by a widget picking one to sync with, or by addEvent.
-                WidgetServices.CALENDAR_WRITE -> askCalendarWrite.launch(Manifest.permission.WRITE_CALENDAR)
-                // A tool by its file name: launcher("tool:pomo").
-                else ->
-                    if (action.startsWith("tool:")) {
-                        engine.tools.firstOrNull { it.file.nameWithoutExtension == action.removePrefix("tool:") }?.let(engine::openTool)
-                    }
-            }
-        }
-    }
     // Folding or unfolding keeps the page that was showing: unfolded, the pair it's in; folded, the left one of the pair.
     var shownPer by remember { mutableIntStateOf(per) }
     LaunchedEffect(per) {
@@ -165,10 +110,6 @@ fun HomeScreen(
     }
     // The background slides with the pages, like stock launchers. Our live wallpaper gets it through Android.
     val view = LocalView.current
-    DisposableEffect(engine, view) {
-        engine.view = view
-        onDispose { if (engine.view === view) engine.view = null }
-    }
     LaunchedEffect(pager, view) {
         val wallpapers = WallpaperManager.getInstance(view.context)
         snapshotFlow {
@@ -229,7 +170,7 @@ fun HomeScreen(
     // Searcho's card sits between the pages and the bar.
     val dashRoom = with(density) { state.cardHeight.toDp() }
     val screenHeight = with(density) { LocalWindowInfo.current.containerSize.height.toFloat() }
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
     Box(
         modifier
             // A swipe up opens the apps.
@@ -262,7 +203,9 @@ fun HomeScreen(
             ) {
                 repeat(pager.pageCount) { i ->
                     val shown = i == pager.currentPage
-                    Box(Modifier.height(6.dp).width(if (shown) 22.dp else 6.dp).clip(CircleShape).background(Palette.wallpaperText.copy(alpha = if (shown) 0.9f else 0.45f)))
+                    // Stretching from one page's pill to the next, as the glance card's dots do.
+                    val width by animateDpAsState(if (shown) 22.dp else 6.dp, Motion.fastSpatial(), label = "page dot")
+                    Box(Modifier.height(6.dp).width(width).clip(CircleShape).background(Palette.wallpaperText.copy(alpha = if (shown) 0.9f else 0.45f)))
                 }
             }
         }
@@ -303,7 +246,8 @@ fun HomeScreen(
                             // Each as it will look, so the pick isn't a guess.
                             for (path in engine.bundled.filterNot(engine::hasBundled)) {
                                 val preview by produceState<ImageBitmap?>(null, path) { value = engine.shippedPreview(path) }
-                                PreviewOption(builtInName(path), preview) { replace(item, path) }
+                                val name by produceState(builtInName(path), path) { value = withContext(Dispatchers.IO) { declaredName(engine.bundledText(path)) } ?: builtInName(path) }
+                                PreviewOption(name, preview) { replace(item, path) }
                             }
                             SheetRow(Icons.Apps, "More in the widget store") {
                                 done()

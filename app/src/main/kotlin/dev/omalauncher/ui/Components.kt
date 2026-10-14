@@ -36,7 +36,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -100,25 +99,8 @@ fun OverlayPanel(
     }
 }
 
-/** [OverlayPanel]'s padding at the sides of its content; rows that scroll sideways [bleed] through it to the screen's edge. */
+/** [OverlayPanel]'s padding at the sides of its content. */
 val PanelPadding = 16.dp
-
-/** Widens the element by [gutter] on both sides, drawing over its parent's padding. */
-fun Modifier.bleed(gutter: Dp) =
-    layout { measurable, constraints ->
-        val extra = gutter.roundToPx() * 2
-        val placeable = measurable.measure(constraints.copy(minWidth = constraints.minWidth + extra, maxWidth = constraints.maxWidth + extra))
-        layout(placeable.width - extra, placeable.height) { placeable.place(-extra / 2, 0) }
-    }
-
-/** A [Glyph] from the launcher's Nerd Font subset, sized like text. */
-@Composable
-fun Symbol(
-    glyph: String,
-    color: Color,
-    modifier: Modifier = Modifier,
-    fontSize: TextUnit = TextSize.Body,
-) = BasicText(glyph, modifier, style = Mono.copy(color = color, fontSize = fontSize, fontFamily = NerdSymbols))
 
 /** A round, flat button with a symbolic icon, as GNOME's header bars have. */
 @Composable

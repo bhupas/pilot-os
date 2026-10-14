@@ -6,7 +6,6 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -16,8 +15,6 @@ import androidx.compose.ui.unit.sp
 import dev.omalauncher.Runtime
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 
@@ -51,11 +48,12 @@ internal fun BarHome(
 internal fun Modifier.homeGestures(state: LauncherState): Modifier {
     val haptics = LocalHapticFeedback.current
     val context = androidx.compose.ui.platform.LocalContext.current
-    val screenHeight = with(LocalDensity.current) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
-    return pointerInput(state) {
+    // Without a double tap set, a tap types at once rather than after the wait for a second one.
+    val doubleTap = LauncherStyle.doubleTap != Gesture.None
+    return pointerInput(state, doubleTap) {
         detectTapGestures(
             onTap = { state.promptRequest = PromptRequest.Type },
-            onDoubleTap = { state.perform(LauncherStyle.doubleTap, context) },
+            onDoubleTap = if (doubleTap) ({ state.perform(LauncherStyle.doubleTap, context) }) else null,
             onLongPress = {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 state.perform(LauncherStyle.longPress, context)
@@ -63,7 +61,7 @@ internal fun Modifier.homeGestures(state: LauncherState): Modifier {
         )
     }.draggable(
         orientation = Orientation.Vertical,
-        state = rememberDraggableState { dy -> state.dragBy(-dy / screenHeight) },
+        state = rememberDraggableState { dy -> state.dragBy(-dy / state.heightPx) },
         onDragStopped = { velocity -> state.release(velocity, context) },
     )
 }

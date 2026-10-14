@@ -51,12 +51,15 @@ class ScheduledAsk : BroadcastReceiver() {
                 main.postDelayed(::run, 500)
                 return
             }
-            if (session.send(task.text)) {
-                notify(context, "${session.agent.name} started a scheduled task", task.text)
+            // Started cold, the chat's agent is only known once the agents are read (before Linux is up): that one runs it.
+            val chat = runtime.chatSession().also { it.keepAwake() }
+            if (chat.send(task.text)) {
+                notify(context, "${dev.omalauncher.ui.ASSISTANT} started a scheduled task", task.text)
             } else {
-                // A question is waiting: the task waits in the bar, sent once it's answered.
-                session.draft = listOf(session.draft, task.text).filter { it.isNotBlank() }.joinToString("\n")
-                notify(context, "A scheduled task is waiting", "${session.agent.name} has a question for you in the chat first: ${task.text}")
+                // A question is waiting, or an agent that takes one message at a time is busy: the task waits in the bar.
+                chat.draft = listOf(chat.draft, task.text).filter { it.isNotBlank() }.joinToString("\n")
+                val why = if (chat.ask != null) "has a question for you in the chat first" else "is still busy; send it from the chat"
+                notify(context, "A scheduled task is waiting", "${dev.omalauncher.ui.ASSISTANT} $why: ${task.text}")
             }
         }
         run()

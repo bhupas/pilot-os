@@ -86,8 +86,9 @@ class Streams(
             // Destroying the process closes its output, which ends the reader.
             awaitClose { process.destroy() }
         }.flowOn(Dispatchers.IO)
-            // The sharing coroutine lives in the engine's scope; if it failed, the app would crash.
-            .catch { }
+            // The sharing coroutine lives in the engine's scope; if it failed, the app would crash. A command that can't
+            // start ends as an exit does, so its widgets try it again later rather than waiting for a line forever.
+            .catch { emit(null) }
             .shareIn(scope, SharingStarted.WhileSubscribed(LINGER, 0), replay = 1)
 
     companion object {

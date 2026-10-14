@@ -85,6 +85,8 @@ class AppSearchTest {
         assertEquals(listOf("Webull", "Groceries"), ranked("web"))
         // One letter is a name to start, not a type.
         assertEquals(listOf("Webull"), ranked("w"))
+        // Punctuation alone names no type.
+        assertTrue(ranked("??").isEmpty())
     }
 
     @Test fun descriptionsFindBelowNamesAndKeywords() {

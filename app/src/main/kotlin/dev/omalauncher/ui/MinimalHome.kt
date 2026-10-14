@@ -1,19 +1,9 @@
 package dev.omalauncher.ui
 
 import android.content.Context
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.Image
-import android.os.BatteryManager
-import android.net.NetworkCapabilities
-import android.net.Network
-import android.net.ConnectivityManager
-import android.content.IntentFilter
-import android.content.BroadcastReceiver
 import kotlin.math.sin
 import kotlin.math.cos
 import androidx.compose.ui.platform.LocalDensity
@@ -54,7 +44,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalContext
@@ -67,12 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import dev.omalauncher.R
 import dev.omalauncher.Runtime
@@ -81,23 +65,9 @@ import dev.omalauncher.widgets.lang.Obj
 import dev.omalauncher.widgets.lang.text
 import dev.omalauncher.widgets.runtime.Media
 import kotlinx.coroutines.delay
-import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
-import java.time.format.TextStyle
-import java.time.temporal.WeekFields
 import java.util.Locale
-
-/** The pages home: pages full of widgets and pinned apps; the time and date are the glance card's. */
-@Composable
-internal fun PagesHome(
-    runtime: Runtime,
-    state: LauncherState,
-    modifier: Modifier = Modifier,
-) {
-    // Nothing stays put over the pages: each is its widgets alone.
-    HomeScreen(runtime, state, modifier)
-}
 
 /**
  * Home as minimal launchers have it, no widgets: Linux's terminal (or the clock in its place, see [HomeHero]) and the
@@ -112,7 +82,8 @@ internal fun MinimalHome(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val apps = remember(runtime.androidApps.apps.size, runtime.usage.recent) { favourites(runtime, context) }
+    // Keyed on the apps themselves, not how many: a renamed app keeps the count and must show its new name.
+    val apps = remember(runtime.androidApps.apps.toList(), runtime.usage.recent) { favourites(runtime, context) }
     // The terminal lines up with the glance card and the bar; the names sit further in.
     Column(modifier.fillMaxSize().homeGestures(state).padding(horizontal = 12.dp)) {
         val low = LauncherStyle.heroLow
@@ -324,7 +295,7 @@ internal fun SelectableClock(
 
 /** The time now, ticking on the minute so a clock never shows a minute late. */
 @Composable
-private fun rememberNow(): LocalDateTime {
+internal fun rememberNow(): LocalDateTime {
     val now by produceState(LocalDateTime.now()) {
         while (true) {
             value = LocalDateTime.now()
@@ -436,49 +407,16 @@ private fun AnalogClock(
  */
 @Composable
 private fun StatusPills() {
-    val context = LocalContext.current
-    var battery by remember { mutableStateOf<Pair<Int, Boolean>?>(null) }
-    var wifi by remember { mutableStateOf(false) }
-    DisposableEffect(context) {
-        val receiver =
-            object : BroadcastReceiver() {
-                override fun onReceive(
-                    c: Context,
-                    intent: Intent,
-                ) {
-                    val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-                    val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
-                    val charging = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
-                    if (level >= 0) battery = (level * 100 / scale.coerceAtLeast(1)) to charging
-                }
-            }
-        context.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val network = context.getSystemService(ConnectivityManager::class.java)
-        val callback =
-            object : ConnectivityManager.NetworkCallback() {
-                override fun onCapabilitiesChanged(
-                    n: Network,
-                    caps: NetworkCapabilities,
-                ) {
-                    wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-                }
-
-                override fun onLost(n: Network) {
-                    wifi = false
-                }
-            }
-        runCatching { network.registerDefaultNetworkCallback(callback) }
-        onDispose {
-            context.unregisterReceiver(receiver)
-            runCatching { network.unregisterNetworkCallback(callback) }
-        }
-    }
+    // The glance card's own: the battery from its broadcast, and how the phone is online.
+    val battery by rememberBattery()
+    val wifi = rememberConnection().value == ON_WIFI
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         if (wifi) Pill { Image(Icons.Wifi, "wifi", Modifier.size(12.dp), colorFilter = ColorFilter.tint(Palette.wallpaperText)) }
-        battery?.let { (level, charging) ->
+        // 0 until the battery is known.
+        if (battery.level > 0) {
             Pill {
-                if (charging) Image(Icons.Bolt, "charging", Modifier.size(12.dp), colorFilter = ColorFilter.tint(Palette.wallpaperText))
-                BasicText("$level%", style = Mono.copy(color = Palette.wallpaperText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold))
+                if (battery.charging) Image(Icons.Bolt, "charging", Modifier.size(12.dp), colorFilter = ColorFilter.tint(Palette.wallpaperText))
+                BasicText("${battery.level}%", style = Mono.copy(color = Palette.wallpaperText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold))
             }
         }
     }

@@ -305,10 +305,18 @@ class WebAppActivity : ComponentActivity() {
     /** Runs [command] in the app's directory in Linux: its exit code and output (both streams, the first megabyte). */
     private fun execute(command: String): Pair<Int, String> =
         runCatching {
-            val p = runtime.proot.process("cd ${shellQuote(guestDir)} && $command").redirectErrorStream(true).start()
+            val p = runtime.proot.process("cd ${shellQuote(guestDir)} && $command").start()
             p.outputStream.close()
-            val out = p.inputStream.bufferedReader().use { it.readText() }.take(1 shl 20)
-            p.waitFor() to out
+            // Kept to 1 MiB as it's read, so endless output can't run the launcher out of memory; the rest is drained.
+            val out = StringBuilder()
+            p.inputStream.bufferedReader().use { r ->
+                val buf = CharArray(8192)
+                while (true) {
+                    val n = r.read(buf).takeIf { it >= 0 } ?: break
+                    if (out.length < OUTPUT_LIMIT) out.append(buf, 0, minOf(n, OUTPUT_LIMIT - out.length))
+                }
+            }
+            p.waitFor() to out.toString()
         }.getOrElse { 127 to (it.message ?: "couldn't run it") }
 
     /** Asks once per app whether it may run Linux commands, remembering a yes. */
@@ -329,6 +337,8 @@ class WebAppActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val OUTPUT_LIMIT = 1 shl 20
+
         private const val NAME = "name"
 
         /** Opens the web app in [guestDir] (such as /root/apps/tips), in its own task, or brings it back. */

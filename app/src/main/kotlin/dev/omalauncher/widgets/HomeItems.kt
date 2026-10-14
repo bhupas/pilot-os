@@ -184,7 +184,6 @@ class Shortcuts(
         for (f in folderEntries.toList()) {
             val apps = items.filter { it.folder == f.key }
             if (apps.size >= 2) continue
-            layout.save()
             apps.firstOrNull()?.let { app ->
                 if (layout.cell(app.key) == null) layout.cell(f.key)?.let { layout.set(app.key, it) }
                 setFolder(app.key, null, f.page)

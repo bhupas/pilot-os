@@ -132,8 +132,6 @@ internal fun ConfirmDialog(
     message: String,
     confirm: String,
     onDismiss: () -> Unit,
-    /** Red by default: most confirmations are for something that can't be undone. */
-    confirmColor: Color = Palette.red,
     onConfirm: () -> Unit,
 ) {
     DialogFrame(onDismiss) {
@@ -141,7 +139,8 @@ internal fun ConfirmDialog(
         DialogBody(message)
         DialogResponses {
             TextButton("cancel", Palette.muted, Modifier.weight(1f), onDismiss)
-            TextButton(confirm, confirmColor, Modifier.weight(1f), onConfirm)
+            // Red: confirmations are for something that can't be undone.
+            TextButton(confirm, Palette.red, Modifier.weight(1f), onConfirm)
         }
     }
 }

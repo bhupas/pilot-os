@@ -14,8 +14,6 @@ class Parser private constructor(
     companion object {
         fun parse(src: String): WidgetAst = Parser(src, Lexer(src).run()).widget()
 
-        fun parseExpr(src: String): Expr = Parser(src, Lexer(src).run()).run { expr().also { expect(T.Eof) } }
-
         /** Declarations written as a block: `meta { ... }`, `requires { ... }`. */
         private val BLOCK_DECLS = setOf("meta", "requires")
 
@@ -36,8 +34,11 @@ class Parser private constructor(
         at: Token = t,
     ): Nothing = throw CompileError(msg, at.pos)
 
-    private fun expect(type: T) {
-        if (t.type != type) fail("expected ${type.name.lowercase()}, found $t")
+    private fun expect(
+        type: T,
+        what: String,
+    ) {
+        if (t.type != type) fail("expected $what, found $t")
     }
 
     private fun punct(s: String): Token {
@@ -62,7 +63,7 @@ class Parser private constructor(
         punct("{")
         val body = body(top = true)
         punct("}")
-        expect(T.Eof)
+        expect(T.Eof, "end of file")
         return WidgetAst(name, body)
     }
 
@@ -224,7 +225,7 @@ class Parser private constructor(
                     "asset" -> {
                         if (!t.isId("base64")) fail("expected base64\"...\"")
                         next()
-                        expect(T.Str)
+                        expect(T.Str, "a string")
                         Decl.Asset(name, literalString(next()).filterNot { it.isWhitespace() }, kw.pos)
                     }
                     else -> {
@@ -358,13 +359,17 @@ class Parser private constructor(
                     t.isP(".") -> {
                         next()
                         val nameTok = t
-                        // list.0 as well as obj.field
-                        val name = if (t.type == T.Num) next().text else ident("field name")
-                        if (t.isP("(") && !t.nl) {
-                            val (args, named) = args()
-                            Expr.Call(name, listOf(e) + args, named, nameTok.pos)
+                        if (t.type == T.Num) {
+                            // list.0 as well as obj.field; list.0.1 lexes as the number 0.1, so it's two steps.
+                            next().text.split('.').fold(e) { o, step -> Expr.Member(o, step, nameTok.pos) }
                         } else {
-                            Expr.Member(e, name, nameTok.pos)
+                            val name = ident("field name")
+                            if (t.isP("(") && !t.nl) {
+                                val (args, named) = args()
+                                Expr.Call(name, listOf(e) + args, named, nameTok.pos)
+                            } else {
+                                Expr.Member(e, name, nameTok.pos)
+                            }
                         }
                     }
                     t.isP("[") && !t.nl -> {
@@ -502,7 +507,7 @@ class Parser private constructor(
                     is StrPart.Lit -> Expr.Lit(Str(part.text), tok.pos)
                     is StrPart.Code -> {
                         val sub = Parser(src, Lexer(src, part.start, part.end).run())
-                        sub.expr().also { sub.expect(T.Eof) }
+                        sub.expr().also { sub.expect(T.Eof, "'}'") }
                     }
                 }
             }

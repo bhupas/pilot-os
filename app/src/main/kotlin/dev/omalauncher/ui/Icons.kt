@@ -123,9 +123,6 @@ object Icons {
 
     val DoNotDisturb by lazy { icon("dnd", "M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM17,13H7v-2h10v2z") }
 
-    /** A tile that opens a full view. */
-    val Expand by lazy { icon("expand", "M21,11V3h-8l3.29,3.29l-10,10L3,13v8h8l-3.29,-3.29l10,-10L21,11z") }
-
     /** A tool: a small app written in the widget language. */
     val Tool by lazy {
         icon(

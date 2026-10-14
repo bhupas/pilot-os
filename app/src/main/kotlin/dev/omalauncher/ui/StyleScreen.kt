@@ -10,23 +10,16 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
@@ -52,7 +45,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.omalauncher.Runtime
 import dev.omalauncher.linux.LinuxState
 import dev.omalauncher.linux.TerminalFont
@@ -254,7 +246,7 @@ private fun BackgroundSection(
 @Composable
 private fun DeviceBackground() {
     val context = LocalContext.current
-    SectionLabel("background")
+    GroupTitle("background")
     BasicText("Your phone's wallpaper", Modifier.padding(start = 8.dp), style = Mono.copy(color = Palette.muted))
     Row(Modifier.padding(vertical = 8.dp)) {
         ActionButton("change wallpaper", Palette.accent) {
@@ -271,7 +263,7 @@ private fun TerminalSection(
     style: StyleStore,
 ) {
     LaunchedEffect(Unit) { font.refreshFamilies() }
-    SectionLabel("terminal")
+    GroupTitle("terminal")
     // As settings' groups: the fonts on one card, a radio dot each, then the text size.
     Column(Modifier.fillMaxWidth().clip(LauncherStyle.shape(28.dp)).background(Palette.surface).padding(horizontal = 12.dp, vertical = 8.dp)) {
         BasicText("Font", Modifier.padding(start = 8.dp, top = 6.dp, bottom = 2.dp), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small, fontWeight = FontWeight.SemiBold))
@@ -333,10 +325,6 @@ private val PREVIEW =
     exec sleep infinity
     """.trimIndent()
 
-/** A section's label, as settings' (GroupTitle): accent, sentence case. */
-@Composable
-private fun SectionLabel(text: String) = GroupTitle(text)
-
 /** A choice of views as tabs (../docs/DESIGN_SYSTEM.md): [options] side by side on a rounded track, the picked one tonal. */
 @Composable
 internal fun ToggleGroup(
@@ -345,6 +333,7 @@ internal fun ToggleGroup(
     modifier: Modifier = Modifier,
     onSelect: (Int) -> Unit,
 ) {
+    val haptics = rememberHaptics()
     Row(modifier.clip(CircleShape).background(Palette.surface).padding(3.dp)) {
         options.forEachIndexed { i, option ->
             val active = i == selected
@@ -353,7 +342,11 @@ internal fun ToggleGroup(
                 Modifier
                     .clip(CircleShape)
                     .background(if (active) Palette.tonal else Color.Transparent)
-                    .clickable { onSelect(i) }
+                    .clickable {
+                        // A small step, as a tab's: felt only when it changes.
+                        if (!active) haptics.tick()
+                        onSelect(i)
+                    }
                     .padding(horizontal = 16.dp, vertical = 11.dp),
                 style = Mono.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal),
                 softWrap = false,

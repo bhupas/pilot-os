@@ -243,7 +243,8 @@ Shader apply at draw time. Changing them, even every frame, costs no layout.
 
 Handlers assign state and run actions, separated by `;` or newlines. An action whose first
 value hasn't loaded yet (`…`) does nothing. After an action,
-the widget that ran it refreshes its sources; other widgets keep their own intervals:
+the widget that ran it refreshes its sources (except after `haptic`, `copy`, `notify` and `share`,
+which change nothing); other widgets keep their own intervals:
 `onTap: { count = count + 1; run("notify-send hi") }`. From owl 9 they branch too:
 `onTap: { if done { count = 0 } else if count < 8 { count = count + 1; haptic() } else { notify("Done!") } }`.
 

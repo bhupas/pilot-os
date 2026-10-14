@@ -179,9 +179,6 @@ object LauncherStyle {
     /** How thick tiles' outlines are; 0 for none. [frame] draws any but the accent's as a hairline at most. */
     val borderWidth: Dp get() = style[Style.TILE_BORDER_WIDTH].toFloat().dp
 
-    /** How thick full-screen panels' outlines are; 0 for none. */
-    val panelBorderWidth: Dp get() = style[Style.SCREEN_BORDER_WIDTH].toFloat().dp
-
     /** How thick the focused tile's outline is: never so thin it can't be told apart. */
     val focusWidth: Dp get() = maxOf(borderWidth, 2.dp)
 
@@ -519,28 +516,10 @@ fun sentenceCase(text: String): String = if (text.firstOrNull()?.isLowerCase() =
 
 /**
  * The few Nerd Font glyphs omarchy uses that Android lacks: weather (U+E300–E3E3, see
- * weatherIcon()) plus the launcher's own [Glyph]s. A subset of Symbols Nerd Font 3.5.1, made
+ * weatherIcon()) plus a few Material Design Icons. A subset of Symbols Nerd Font 3.5.1, made
  * with pyftsubset; Weather Icons by Erik Flowers, SIL OFL 1.1; Material Design Icons, Apache 2.0.
  */
 val NerdSymbols = FontFamily(Font(R.font.nerd_symbols))
-
-/** The Material Design Icons in [NerdSymbols] the launcher draws with [Symbol]. */
-object Glyph {
-    /** nf-md-check 󰄬 */
-    const val Check = "\uDB80\uDD2C"
-
-    /** nf-md-close 󰅖 */
-    const val Close = "\uDB80\uDD56"
-
-    /** nf-md-chevron_down 󰅀 */
-    const val ChevronDown = "\uDB80\uDD40"
-
-    /** nf-md-chevron_right 󰅂 */
-    const val ChevronRight = "\uDB80\uDD42"
-
-    /** nf-md-chevron_up 󰅃 */
-    const val ChevronUp = "\uDB80\uDD43"
-}
 
 /** Status/navigation bar icons follow the theme's light or dark mode. */
 fun applySystemBars(

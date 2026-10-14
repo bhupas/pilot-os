@@ -260,7 +260,14 @@ class ThemeStore(
         // Pages added later than the saved order go at its end.
         val order = prefs.getString(GLANCE_ORDER, null)?.split(',')?.mapNotNull(GlancePage::of).orEmpty()
         LauncherStyle.glanceOrder = (order + GlancePage.entries).distinct()
-        LauncherStyle.glanceHidden = prefs.getString(GLANCE_HIDDEN, null)?.split(',')?.mapNotNull(GlancePage::of)?.toSet().orEmpty()
+        // Never changed: the pages that start off. Changed: as saved, and pages added since that start off stay off.
+        val hidden = prefs.getString(GLANCE_HIDDEN, null)
+        LauncherStyle.glanceHidden =
+            if (hidden == null) {
+                GlancePage.OFF_BY_DEFAULT
+            } else {
+                hidden.split(',').mapNotNull(GlancePage::of).toSet() + GlancePage.OFF_BY_DEFAULT.filter { it !in order }
+            }
         LauncherStyle.shortcuts = prefs.getBoolean(SHORTCUTS, true)
         LauncherStyle.shortcutOrder = (prefs.getString(SHORTCUT_ORDER, null)?.split(',')?.mapNotNull(BarShortcut::of).orEmpty() + BarShortcut.entries).distinct()
         LauncherStyle.shortcutHidden = prefs.getString(SHORTCUT_HIDDEN, null)?.split(',')?.mapNotNull(BarShortcut::of)?.toSet().orEmpty()
@@ -440,7 +447,12 @@ class ThemeStore(
     }
 
     private suspend fun restoreSaved() {
-        themes = withContext(Dispatchers.IO) { scan() }
+        themes =
+            withContext(Dispatchers.IO) {
+                // Loaded here first: the theme pickers read it, through [choices], on the main thread.
+                bundled
+                scan()
+            }
         val theme = themes.firstOrNull { it.name == style.style[Style.THEME] } ?: return
         current = theme
         if (!usesDevice) Palette.apply(theme.colors)
@@ -734,6 +746,8 @@ class ThemeStore(
                 } else {
                     val bmp = input.use(BitmapFactory::decodeStream) ?: error("can't decode $type")
                     out.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                    // A photo at full size, tens of MB: gone now rather than at the next GC.
+                    bmp.recycle()
                 }
                 out
             }.onFailure {

@@ -52,8 +52,9 @@ internal fun keywordScore(
     query: String,
 ): Int {
     val q = query.trim().lowercase()
-    if (q.length < 2) return 0
     val queryWords = words(q)
+    // Punctuation alone ("??") has no words, and every keyword has all of none.
+    if (q.length < 2 || queryWords.isEmpty()) return 0
     return if (keywords.any { k -> k.startsWith(q) || q.removeSuffix("s") == k || queryWords.all { w -> words(k).any { it.startsWith(w) } } }) KEYWORD else 0
 }
 

@@ -346,12 +346,11 @@ open class StubResource(
     id: Int,
     version: Int,
     override val iface: String,
-    private val destructorOpcode: Int = 0,
 ) : Resource(client, id, version) {
     override fun request(
         opcode: Int,
         args: Args,
     ) {
-        if (opcode == destructorOpcode) destroy()
+        if (opcode == 0) destroy()
     }
 }

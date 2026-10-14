@@ -16,8 +16,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.LocalIndication
 import android.Manifest
 import android.app.TimePickerDialog
 import android.content.pm.PackageManager
@@ -36,8 +34,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -53,8 +49,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -115,7 +109,6 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
@@ -267,9 +260,14 @@ fun AgentChatScreen(
     LaunchedEffect(Unit) { if (runtime.userName.isBlank()) withContext(Dispatchers.IO) { accountName(runtime) }?.let(runtime::userName) }
     // Newest at the bottom: the list is laid out from there, so it stays in view as the space above the bar changes.
     // Follows new lines only while the newest is in view (or the user just wrote), so scrolling back to read stays put.
-    LaunchedEffect(session.entries.size, session.ask, session.entries.lastOrNull()) {
-        if (list.firstVisibleItemIndex <= 1 || session.entries.lastOrNull() is ChatEntry.User) list.animateScrollToItem(0)
+    // Watched rather than read here, as are the two below, so a reply streaming in doesn't recompose the whole screen.
+    LaunchedEffect(session) {
+        snapshotFlow { Triple(session.entries.size, session.ask, session.entries.lastOrNull()) }.collectLatest {
+            if (list.firstVisibleItemIndex <= 1 || session.entries.lastOrNull() is ChatEntry.User) list.animateScrollToItem(0)
+        }
     }
+    val empty by remember(session) { derivedStateOf { session.entries.isEmpty() } }
+    val longChat by remember(session) { derivedStateOf { session.contextTokens > session.contextWindow * 0.6 } }
     val border = Palette.border
     // The glance stays on the bar's card until the chat comes up and is back as it goes down, as with the app list.
     val glanceOn = LauncherStyle.glanceCard && LauncherStyle.glancePages.isNotEmpty()
@@ -316,14 +314,14 @@ fun AgentChatScreen(
                                 val first = runtime.userName.trim().substringBefore(' ')
                                 BasicText(if (first.isEmpty()) "Hi" else "Hi, $first", style = Mono.copy(fontSize = 24.sp, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Row(
-                                    Modifier.clip(CircleShape).clickable(onClickLabel = "Chat with another agent") { picking = true }.padding(end = 6.dp, top = 2.dp, bottom = 2.dp),
+                                    Modifier.clip(CircleShape).clickable(onClickLabel = "Pick the agent it runs on") { picking = true }.padding(end = 6.dp, top = 2.dp, bottom = 2.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    BasicText("with ${session.agent.name}", style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small), maxLines = 1)
+                                    BasicText(ASSISTANT, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small), maxLines = 1)
                                     Image(Icons.Chevron, null, Modifier.padding(start = 2.dp).size(14.dp).graphicsLayer { rotationZ = 180f }, colorFilter = ColorFilter.tint(Palette.muted))
                                 }
                             }
-                            IconButton(Icons.NewChat, "new chat", Modifier.size(48.dp), tint = if (session.entries.isEmpty()) Palette.muted else Palette.foreground) {
+                            IconButton(Icons.NewChat, "new chat", Modifier.size(48.dp), tint = if (empty) Palette.muted else Palette.foreground) {
                                 if (session.entries.isNotEmpty()) session.clear()
                             }
                             IconButton(Icons.More, "more", Modifier.size(48.dp)) {
@@ -334,7 +332,7 @@ fun AgentChatScreen(
                     }
                     ScheduledStrip(session, onEdit = { editing = it }, onAll = { open("scheduled") })
                     Box(Modifier.fillMaxWidth().weight(1f).fadeTop(12.dp)) {
-                        if (session.entries.isEmpty() && !working && session.ask == null) {
+                        if (empty && !working && session.ask == null) {
                             Greeting(
                                 // Scrolls when the keyboard leaves little room; pulling it down takes the chat down, as the messages do.
                                 Modifier.fillMaxSize().nestedScroll(pullToClose).verticalScroll(rememberScrollState()),
@@ -375,7 +373,7 @@ fun AgentChatScreen(
                     AnimatedVisibility(working, enter = expandVertically(Motion.spatial()) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.exit()) + fadeOut(Motion.fade())) { Working(session) }
                     // Signed out, or the sign-in expired: one tap to sign in again.
                     if (session.needsSignIn && !working) {
-                        Banner("Sign in to ${session.agent.name} to keep chatting") {
+                        Banner("Sign in to keep chatting") {
                             TextButton("sign in", Palette.accent) {
                                 signIn(runtime, session)
                                 onDismiss()
@@ -383,7 +381,7 @@ fun AgentChatScreen(
                         }
                     }
                     // A long conversation makes answers slower and less sharp: say so, with the two ways out.
-                    if (session.isClaude && !working && session.ask == null && session.contextTokens > session.contextWindow * 0.6) LongChat(session)
+                    if (session.isClaude && !working && session.ask == null && longChat) LongChat(session)
                     // The games while it works; one that's open stays, after the reply too, until it's closed.
                     AnimatedVisibility(working || game != null, enter = expandVertically(Motion.spatial()) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.exit()) + fadeOut(Motion.fade())) {
                         Games(game, onGame = { game = if (game == it) null else it }, onClose = { game = null })
@@ -446,7 +444,7 @@ fun AgentChatScreen(
         if (menu) ChatMenu(runtime, session, onClose = { menu = false }, onPage = ::open)
         // Any agent installed in Linux can chat; one picked here is the launcher's agent from then on.
         if (picking) {
-            TileSheet("Chat with", null, onDismiss = { picking = false }) {
+            TileSheet("Runs on", null, onDismiss = { picking = false }) {
                 for (a in runtime.agents.installed) {
                     Row(
                         Modifier.fillMaxWidth().clip(LauncherStyle.shape(16.dp)).clickable {
@@ -489,7 +487,7 @@ fun AgentChatScreen(
                         }
                     "scheduled" -> ChatPage("Scheduled", back) { Scheduler(session, onEdit = { editing = it }) }
                     "history" -> ChatPage("Past chats", back) { PastChats(session, onOpen = { pages.clear() }) }
-                    "memory" -> ChatPage("Memory", back) { MemoryPage(runtime, session.agent.name) }
+                    "memory" -> ChatPage("Memory", back) { MemoryPage(runtime, ASSISTANT) }
                     "connectors" -> ChatPage("Connectors", back) { ConnectorsPage(runtime, session, onTerminal = onDismiss) }
                 }
             }
@@ -543,7 +541,7 @@ private fun ChatMenu(
     onPage: (String) -> Unit,
 ) {
     val user = runtime.userName
-    TileSheet(session.agent.name, user.ifBlank { null }, onDismiss = onClose) {
+    TileSheet(ASSISTANT, user.ifBlank { null }, onDismiss = onClose) {
         SheetRow(Icons.NewChat, "New chat") {
             session.clear()
             onClose()
@@ -570,7 +568,7 @@ private fun ChatSettings(
     onPage: (String) -> Unit,
 ) {
     val context = LocalContext.current
-    val name = session.agent.name
+    val name = ASSISTANT
     YouGroup(runtime, session, onTerminal)
     val memory: @Composable () -> Unit = { NavRow(Icons.TextFile, "memory", "what $name remembers about you, to see and change", onClick = { onPage("memory") }) }
     // Connectors are Claude Code's; other agents share the memory only.
@@ -581,7 +579,7 @@ private fun ChatSettings(
     }
     val newChat: @Composable () -> Unit = { NavRow(Icons.NewChat, "new chat", "start over; this conversation is put away", onNewChat) }
     val terminal: @Composable () -> Unit = {
-        NavRow(Icons.Terminal, "open in terminal", "this conversation in $name itself, with all its commands") {
+        NavRow(Icons.Terminal, "open in terminal", "this conversation in the agent's own terminal, with all its commands") {
             openInTerminal(runtime, session)
             onTerminal()
         }
@@ -597,14 +595,7 @@ private fun ChatSettings(
         { SwitchRow(Icons.Phone, "come back to the chat after using apps", session.returnWhenDone, session::returnWhenDone) },
         { SwitchRow(Icons.Bolt, "tell me when it's done or asks something", session.notifyDone, session::notifyDone) },
     )
-    // The phone's assistant: its gesture (a corner swipe, holding home or the power button) opens this chat.
-    val assistant = remember { context.getSystemService(android.app.role.RoleManager::class.java)?.isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT) == true }
-    val asAssistant: @Composable () -> Unit = {
-        NavRow(Icons.Bolt, "your phone's assistant", if (assistant) "on · the assistant gesture opens this chat" else "off · pick Pilot OS as the digital assistant app, and its gesture opens this chat") {
-            val page = Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching { context.startActivity(page) }.onFailure { runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
-        }
-    }
+    val asAssistant: @Composable () -> Unit = { PhoneAssistantRow() }
     // Only builds that aren't for Play let agents use the phone (see AndroidBridge).
     if (BuildConfig.FULL_CONTROL) {
         val on by AndroidBridge.controlOn
@@ -623,10 +614,26 @@ private fun ChatSettings(
     BasicText(
         "$name runs commands in Linux without asking" +
             (if (BuildConfig.FULL_CONTROL) "; taps that send, pay or delete ask you on the phone first. " else ". ") +
-            "The menu at the top left has ${if (session.isClaude) "your chats, " else ""}scheduled tasks and memory; typing /clear starts over.",
+            "The menu at the top right has ${if (session.isClaude) "your chats, " else ""}scheduled tasks and memory; typing /clear starts over.",
         Modifier.padding(start = 4.dp, top = 12.dp, end = 4.dp),
         style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
     )
+}
+
+/**
+ * Makes Pilot OS the phone's assistant, whose gesture (a corner swipe, holding home or the power button) opens the chat:
+ * Android's page for it, which only the user can change, and whether it is already, read again on coming back.
+ */
+@Composable
+internal fun PhoneAssistantRow() {
+    val context = LocalContext.current
+    fun held() = context.getSystemService(android.app.role.RoleManager::class.java)?.isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT) == true
+    var assistant by remember { mutableStateOf(held()) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { assistant = held() }
+    NavRow(Icons.Bolt, "your phone's assistant", if (assistant) "on · the assistant gesture opens the chat" else "off · pick Pilot OS as the digital assistant app, and its gesture opens the chat") {
+        val page = Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(page) }.onFailure { runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+    }
 }
 
 /**
@@ -706,7 +713,7 @@ private fun Scheduler(
         *(
             session.scheduled.sortedBy { it.at }.map { s ->
                 @Composable { NavRow(Icons.Timer, whenText(context, s), s.text) { onEdit(s) } }
-            } + listOf<@Composable () -> Unit>({ NavRow(Icons.Plus, "new task", "${session.agent.name} starts it at a time you pick, once or every day") { onEdit(NEW_TASK) } })
+            } + listOf<@Composable () -> Unit>({ NavRow(Icons.Plus, "new task", "$ASSISTANT starts it at a time you pick, once or every day") { onEdit(NEW_TASK) } })
         ).toTypedArray(),
     )
 }
@@ -761,19 +768,7 @@ private fun TaskEditor(
             }
         },
     ) {
-        BasicTextField(
-            value = text,
-            onValueChange = { text = it },
-            modifier = Modifier.fillMaxWidth().frame(1.dp, Palette.border, Palette.surface, radius = 16.dp).padding(14.dp),
-            minLines = 3,
-            maxLines = 6,
-            textStyle = Mono.copy(fontSize = TextSize.Item, color = Palette.foreground),
-            cursorBrush = SolidColor(Palette.accent),
-            decorationBox = { inner ->
-                if (text.isEmpty()) BasicText("What should ${session.agent.name} do? For example: summarize my notifications", style = Mono.copy(color = Palette.muted, fontSize = TextSize.Item))
-                inner()
-            },
-        )
+        Field(text, { text = it }, "What should $ASSISTANT do? For example: summarize my notifications", minLines = 3, maxLines = 6)
         // When and how often, as a settings card.
         GroupCard(
             {
@@ -1173,8 +1168,7 @@ private fun ChatBar(
     // Followed here and read only when drawing the mic's halo, as the search bar does.
     val level = remember { Animatable(0f) }
     LaunchedEffect(speech) { snapshotFlow { if (speech.listening) speech.level else 0f }.collectLatest { level.animateTo(it) } }
-    // Why voice input stopped (no recognizer, no network); a tap dismisses it.
-    // Why voice didn't work, for a moment, muted.
+    // Why voice didn't work (no recognizer, no network), for a moment, muted; a tap dismisses it.
     LaunchedEffect(speech.error) {
         if (speech.error != null) {
             kotlinx.coroutines.delay(3000)
@@ -1204,7 +1198,7 @@ private fun ChatBar(
     if (slash != null) {
         val launcher = LAUNCHER_COMMANDS.filter { session.isClaude || it.name !in CLAUDE_ONLY }
         val own = launcher.map { it.name }.toSet()
-        val all = launcher + session.commands.filter { it.first !in own }.map { (name, what) -> SlashCommand(name, what.ifBlank { "${session.agent.name} command" }) }
+        val all = launcher + session.commands.filter { it.first !in own }.map { (name, what) -> SlashCommand(name, what.ifBlank { "the agent's own command" }) }
         val shown = all.filter { it.name.startsWith(slash) }
         if (shown.isNotEmpty()) {
             Column(Modifier.fillMaxWidth().padding(top = 6.dp).heightIn(max = 280.dp).clip(RoundedCornerShape(28.dp)).background(Palette.surface).verticalScroll(rememberScrollState()).padding(vertical = 6.dp)) {
@@ -1241,9 +1235,9 @@ private fun ChatBar(
     Box(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().heightIn(min = PromptBarHeight).padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             // Photos and files for the agent to look at.
-            RoundButton(Icons.Plus, "attach", androidx.compose.ui.graphics.Color.Transparent, Palette.foreground) { pick.launch("*/*") }
+            RoundButton(Icons.Plus, "attach", Color.Transparent, Palette.foreground) { pick.launch("*/*") }
             // Every command, the launcher's and the agent's, without typing "/" (a second tap closes them).
-            RoundButton(Icons.Slash, "commands", if (slash != null) Palette.tonal else androidx.compose.ui.graphics.Color.Transparent, Palette.foreground) {
+            RoundButton(Icons.Slash, "commands", if (slash != null) Palette.tonal else Color.Transparent, Palette.foreground) {
                 text = if (slash != null) "" else "/"
                 input.requestFocus()
             }
@@ -1288,7 +1282,7 @@ private fun ChatBar(
                         BasicText(
                             when {
                                 !enabled -> "Pick an option above"
-                                session.entries.isEmpty() -> "Ask ${session.agent.name}"
+                                session.entries.isEmpty() -> "Ask $ASSISTANT"
                                 else -> "Reply"
                             },
                             style = Mono.copy(color = Palette.muted, fontSize = Mono.fontSize * 1.3f),

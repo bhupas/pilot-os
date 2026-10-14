@@ -9,6 +9,9 @@ class MakeShortcutTest {
         assertEquals(Making.Widget to "water tracker, 8 glasses", makeShortcut("/widget water tracker, 8 glasses"))
         assertEquals(Making.App to "a markdown notes app", makeShortcut("  /APP a markdown notes app "))
         assertEquals(Making.Widget to "", makeShortcut("/widget"))
+        // Two letters do it too.
+        assertEquals(Making.Widget to "water tracker", makeShortcut("/wi water tracker"))
+        assertEquals(Making.App to "", makeShortcut("/AP"))
     }
 
     @Test fun createMakeAndNewToo() {
@@ -30,6 +33,8 @@ class MakeShortcutTest {
         assertEquals(SearchScope.Linux to "", searchScope("/linux"))
         assertEquals(SearchScope.Contacts to "anna b", searchScope(" /Contacts  anna b "))
         assertEquals(SearchScope.Mini to "po", searchScope("/mini po"))
+        assertEquals(SearchScope.Linux to "cl", searchScope("/li cl"))
+        assertEquals(SearchScope.Contacts to "", searchScope("/co"))
         assertNull(searchScope("/lin"))
         assertNull(searchScope("linux"))
         // Making one wins: "/mini app" is a mini app to make.
@@ -38,11 +43,13 @@ class MakeShortcutTest {
 
     @Test fun searchCommandsNarrowAsYouType() {
         assertEquals(SearchScope.entries, scopeCommands("/"))
-        assertEquals(listOf(SearchScope.Contacts), scopeCommands("/co"))
-        assertEquals(listOf(SearchScope.Linux), scopeCommands("/LI"))
+        assertEquals(listOf(SearchScope.Contacts), scopeCommands("/c"))
+        assertEquals(listOf(SearchScope.Linux), scopeCommands("/L"))
+        assertEquals(emptyList<SearchScope>(), scopeCommands("/co"))
         assertEquals(emptyList<SearchScope>(), scopeCommands("/linux"))
         assertEquals(emptyList<SearchScope>(), scopeCommands("/x"))
-        assertEquals(EnterAction.Scope(SearchScope.Mini), enterAction("/mi", linux = true))
+        assertEquals(EnterAction.Scope(SearchScope.Mini), enterAction("/m", linux = true))
+        assertEquals(EnterAction.Stay, enterAction("/mi", linux = true))
         assertEquals(EnterAction.Stay, enterAction("/mini po", linux = true))
     }
 

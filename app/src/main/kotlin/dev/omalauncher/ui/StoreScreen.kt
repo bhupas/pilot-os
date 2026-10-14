@@ -122,14 +122,19 @@ fun StoreScreen(
     val removed by produceState(emptyList<File>(), engine.specs.size, deletions) { value = engine.removedOwn() }
     val apps by produceState<List<AndroidApp>?>(null) { value = withContext(Dispatchers.IO) { androidApps(engine.appWidgets, context.packageManager) } }
     val addAndroid = rememberAndroidAdder(engine.appWidgets, page, onAdded)
-    // What the built-in widgets say they do, from their files, for their cards and for search.
+    // What the built-in widgets call themselves and say they do, from their files, for their cards and for search.
     // Read off the main thread: about 30 files, which would make the screen hitch as it opens.
-    val descriptions by produceState(mapOf<String, String?>()) {
-        value +=
+    val shipped by produceState(mapOf<String, Pair<String?, String?>>()) {
+        value =
             withContext(Dispatchers.IO) {
-                (engine.bundledTools + engine.bundled).associateWith { Regex("description:\\s*\"([^\"]*)\"").find(engine.bundledText(it))?.groupValues?.get(1) }
+                (engine.bundledTools + engine.bundled).associateWith { path ->
+                    val text = engine.bundledText(path)
+                    declaredName(text) to DESCRIPTION.find(text)?.groupValues?.get(1)
+                }
             }
     }
+    fun label(path: String) = builtInLabel(path, shipped[path]?.first, engine)
+    fun about(path: String) = shipped[path]?.second
     deleting?.let { (name, delete) ->
         ConfirmDialog(
             "Delete $name?",
@@ -192,7 +197,7 @@ fun StoreScreen(
         fun description(spec: WidgetSpec) = spec.program?.meta?.get("description")?.text()
         val own = engine.specs.filter { engine.isOwnWidget(it) && !engine.isShippedTool(it) && matches(it.name, description(it)) }
         val ownRemoved = removed.filter { matches(it.nameWithoutExtension) }
-        val builtIn = (engine.bundled + engine.bundledTools).filter { matches(builtInLabel(it, engine), descriptions[it]) }
+        val builtIn = (engine.bundled + engine.bundledTools).filter { matches(label(it), about(it)) }
 
         val installed = market.entries.filter { market.installedVersion(it) != null }
         val updates = installed.count { market.hasUpdate(it) }
@@ -228,7 +233,7 @@ fun StoreScreen(
                 SearchField(query, { query = it }, onGo = { keyboard?.hide() }, placeholder = "Search widgets")
                 LazyColumn(Modifier.fillMaxSize(), listState, contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp)) {
                     // Making one comes first: describe it, and the assistant builds a tile with its own screen.
-                    if (q.isEmpty()) item(key = "make") { MakeCard(agents.singleOrNull()?.name, onMake) }
+                    if (q.isEmpty()) item(key = "make") { MakeCard(ASSISTANT.takeIf { agents.isNotEmpty() }, onMake) }
 
                     // What the user (or their agent) made: tools and widgets, on home or taken off it and kept.
                     if (q.isEmpty() || own.isNotEmpty() || ownRemoved.isNotEmpty()) {
@@ -237,7 +242,7 @@ fun StoreScreen(
                         items(own, key = { "own:" + it.file.name }) { spec ->
                             // A tool can go on home, or already is; a widget is there by being one.
                             WidgetCard(
-                                spec.name,
+                                sentenceCase(spec.name),
                                 description(spec),
                                 onHome = engine.isOnHome(spec),
                                 preview = null,
@@ -273,13 +278,12 @@ fun StoreScreen(
                         item(key = "builtin") { GroupTitle("built in") }
                         val few = q.isEmpty() && BUILT_IN !in showAll
                         items(if (few) builtIn.take(FEW) else builtIn, key = { "builtin:$it" }) { path ->
-                            val label = builtInLabel(path, engine)
+                            val preview by produceState<ImageBitmap?>(null, path) { value = engine.shippedPreview(path) }
                             when {
                                 // Added (and on home) in one tap, or put on home if it's only in the app list.
                                 path in engine.bundledTools -> {
                                     val tool = engine.tools.firstOrNull { it.file.name == path.substringAfterLast('/') }
-                                    val preview by produceState<ImageBitmap?>(null, path) { value = engine.shippedPreview(path) }
-                                    WidgetCard(label, descriptions[path], tool != null && engine.isOnHome(tool), preview, icon = Icons.Tool) {
+                                    WidgetCard(label(path), about(path), tool != null && engine.isOnHome(tool), preview, icon = Icons.Tool) {
                                         scope.launch {
                                             if (tool != null) engine.pinTool(tool, page) else engine.addTool(path, page)
                                             onAdded()
@@ -287,8 +291,7 @@ fun StoreScreen(
                                     }
                                 }
                                 else -> {
-                                    val preview by produceState<ImageBitmap?>(null, path) { value = engine.shippedPreview(path) }
-                                    WidgetCard(label, descriptions[path], engine.hasBundled(path), preview) {
+                                    WidgetCard(label(path), about(path), engine.hasBundled(path), preview) {
                                         scope.launch {
                                             engine.addBundled(path, page)
                                             onAdded()
@@ -428,11 +431,22 @@ private const val FEW = 6
 private const val BUILT_IN = "builtin"
 private const val STORE = "store"
 
-/** A built-in entry's name: a tool ("cal.owl" → "Cal") or a widget ("80-system-info.owl" → "System info"). */
+private val DECLARED_NAME = Regex("^\\s*widget\\s+\"([^\"]+)\"", RegexOption.MULTILINE)
+private val DESCRIPTION = Regex("description:\\s*\"([^\"]*)\"")
+
+/** The name a widget's [text] declares, as the app list shows it (`widget "weather" {` → "Weather"); null without one. */
+internal fun declaredName(text: String) = DECLARED_NAME.find(text)?.groupValues?.get(1)?.let(::sentenceCase)
+
+/**
+ * A built-in entry's name: the one its file [declared] ("10-today.owl" says `widget "weather"`); until that's
+ * read, from the file name: a tool ("cal.owl" → "Cal") or a widget ("80-system-info.owl" → "System info").
+ */
 private fun builtInLabel(
     path: String,
+    declared: String?,
     engine: WidgetEngine,
 ) = when {
+    declared != null -> declared
     path in engine.bundledTools -> builtInName(path.replaceAfterLast('/', "x-" + path.substringAfterLast('/')))
     else -> builtInName(path)
 }
@@ -646,11 +660,15 @@ private fun AndroidWidgetCard(
 ) {
     val context = LocalContext.current
     val max = with(LocalDensity.current) { 320.dp.roundToPx() }
-    val preview by produceState<ImageBitmap?>(null, info) {
-        value = withContext(Dispatchers.IO) { runCatching { (info.loadPreviewImage(context, 0) ?: info.loadIcon(context, 0))?.toImage(max) }.getOrNull() }
+    // Both read the app's resources, which can take a while the first time: off the main thread, so opening an app doesn't hitch.
+    val loaded by produceState<Pair<ImageBitmap?, String?>>(null to null, info) {
+        value =
+            withContext(Dispatchers.IO) {
+                runCatching { (info.loadPreviewImage(context, 0) ?: info.loadIcon(context, 0))?.toImage(max) }.getOrNull() to
+                    if (Build.VERSION.SDK_INT >= 31) runCatching { info.loadDescription(context)?.toString() }.getOrNull() else null
+            }
     }
-    val line = remember(info) { if (Build.VERSION.SDK_INT >= 31) runCatching { info.loadDescription(context)?.toString() }.getOrNull() else null }
-    WidgetCard(label, line, onHome = false, preview, onAdd = onAdd)
+    WidgetCard(label, loaded.second, onHome = false, loaded.first, onAdd = onAdd)
 }
 
 /**

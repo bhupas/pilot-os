@@ -25,6 +25,7 @@ class AudioBridge(
 ) {
     private val fifo = File(proot.runtimeDir, "audio.fifo")
     private val runtimeDir = Proot.GUEST_RUNTIME_DIR
+    private val pulseaudio = proot.hostFile("/usr/bin/pulseaudio")
 
     /** PulseAudio config: only the socket clients use and the pipe sink we read. */
     private val config =
@@ -97,6 +98,11 @@ class AudioBridge(
                         Log.i(TAG, "[pulseaudio] $it")
                     }
                 }.getOrElse { -1 }
+            // 127: not installed (the user removed it). Restarting can't help until a package install brings it back.
+            if (code == 127 && !pulseaudio.isFile) {
+                Log.w(TAG, "pulseaudio isn't installed; audio waits for it")
+                while (!pulseaudio.isFile) Thread.sleep(5000)
+            }
             if (SystemClock.elapsedRealtime() - started > MAX_BACKOFF_MS) backoff = 1000L
             Log.w(TAG, "pulseaudio exited $code; restarting in ${backoff / 1000} s")
             Thread.sleep(backoff)

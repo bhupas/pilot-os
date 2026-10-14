@@ -3,7 +3,6 @@ package dev.omalauncher.ui
 import android.content.Context
 import android.text.format.DateFormat
 import android.webkit.MimeTypeMap
-import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -36,7 +35,8 @@ internal fun isText(
     val ext = extension(name)
     if (ext in TEXT_EXTENSIONS || mimeOf(name)?.startsWith("text/") == true) return true
     if (ext.isNotEmpty() && !name.startsWith('.')) return false
-    if (file.length() > 1 shl 20) return false
+    // Only regular files are read: a FIFO's read would wait for a writer forever.
+    if (!file.isFile || file.length() > 1 shl 20) return false
     return runCatching { file.inputStream().use { s -> ByteArray(4096).let { b -> val n = s.read(b); n <= 0 || (0 until n).none { b[it] == 0.toByte() } } } }
         .getOrDefault(false)
 }

@@ -44,6 +44,8 @@ import dev.omalauncher.widgets.lang.bool
 import dev.omalauncher.widgets.lang.num
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -163,7 +165,6 @@ class WidgetInstance(
 
     /** Bumped whenever a source updates; album art follows it. */
     val updates = mutableIntStateOf(0)
-    private val jobs = ArrayList<Job>()
     private val reported = HashSet<String>()
 
     /** The tile's grid cells and size in dp, set by the home screen as it lays the tile out or it's resized. */
@@ -211,7 +212,8 @@ class WidgetInstance(
         lastSaved = persisted.map { read(it) }
     }
 
-    /** Writes the persisted values if they changed since the last write. */
+    /** Writes the persisted values if they changed since the last write. Locked: stop() may save while the save job is mid-write. */
+    @Synchronized
     private fun save(values: List<Value>) {
         val file = savedFile ?: return
         if (values == lastSaved) return
@@ -375,7 +377,8 @@ class WidgetInstance(
     }
 
     override fun report(message: String) {
-        if (reported.add(message) && reported.size < 50) {
+        // Full, it stops growing: an error that quotes a changing value would otherwise add to it all day.
+        if (reported.size < 50 && reported.add(message)) {
             Log.w("widgets", "${program.name}: $message")
             onError(message)
         }
@@ -439,7 +442,8 @@ class WidgetInstance(
                     }.getOrNull()?.takeIf { it.byteCount <= MAX_IMAGE_BYTES }.let { Result.success(it) }
                 } ?: return@launch
             val bitmap = decoded.getOrNull()
-            if (bitmap == null) report("image '$src' couldn't be loaded")
+            // A wrong path is the usual cause; saying so spares an agent guessing at the format.
+            if (bitmap == null) report("image '$src' couldn't be loaded" + if (file != null && !file.exists()) ": there's no such file" else "")
             images[src] = bitmap?.asImageBitmap()
         }
     }
@@ -472,52 +476,50 @@ class WidgetInstance(
      * a neighbour); otherwise they wait without polling.
      */
     fun start(
-        scope: CoroutineScope,
+        parent: CoroutineScope,
         active: () -> Boolean,
     ) {
+        // A scope of its own, so stop() ends everything the widget started, image decodes included.
+        val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
         this.scope = scope
         if (persisted.isNotEmpty() && savedFile != null) {
             // At most one write every few seconds, however fast the sources sample.
-            jobs +=
-                scope.launch {
-                    snapshotFlow { persisted.map { read(it) } }.conflate().collect { values ->
-                        withContext(Dispatchers.IO) { save(values) }
-                        delay(5000)
-                    }
+            scope.launch {
+                snapshotFlow { persisted.map { read(it) } }.conflate().collect { values ->
+                    withContext(Dispatchers.IO) { save(values) }
+                    delay(5000)
                 }
+            }
         }
         startTriggers(scope, active)
         program.globals.forEachIndexed { slot, g ->
             if (g !is Global.Source) return@forEachIndexed
-            jobs +=
-                scope.launch {
-                    while (isActive) {
-                        snapshotFlow { active() }.first { it }
-                        if (g.optional && !linux()) {
-                            // Waits for Linux, without a value; the widget reads `linux` to say why.
-                            write(slot, Null)
-                            snapshotFlow { linux() }.first { it }
-                            continue
-                        }
-                        val pushed = if (g.kind.startsWith("android.")) services.androidUpdates(g.kind.removePrefix("android.")) else null
-                        if (pushed != null) {
+            scope.launch {
+                while (isActive) {
+                    snapshotFlow { active() }.first { it }
+                    if (g.optional && !linux()) {
+                        // Waits for Linux, without a value; the widget reads `linux` to say why.
+                        write(slot, Null)
+                        snapshotFlow { linux() }.first { it }
+                        continue
+                    }
+                    val pushed = if (g.kind.startsWith("android.")) services.androidUpdates(g.kind.removePrefix("android.")) else null
+                    val ended =
+                        when {
                             // Listens while on screen, like a stream, instead of polling.
-                            untilPaused(active, g) {
-                                pushed.collect { v ->
-                                    write(slot, v)
-                                    sample(g)
+                            pushed != null ->
+                                untilPaused(active, g) {
+                                    pushed.collect { v ->
+                                        write(slot, v)
+                                        sample(g)
+                                    }
                                 }
-                            }
-                            continue
-                        }
-                        when (g.kind) {
-                            "stream" -> {
+                            g.kind == "stream" -> {
                                 val command = eval(g.arg!!, root, g.name).toString()
                                 // Off screen: stop listening (the process stops once nobody listens).
-                                val ended = untilPaused(active, g) { services.stream(command) { line -> set(slot, g, line) } }
-                                if (ended) delay(5000) // the command exited: restart it, but not in a tight loop
+                                untilPaused(active, g) { services.stream(command) { line -> set(slot, g, line) } }
                             }
-                            "file" ->
+                            g.kind == "file" ->
                                 untilPaused(active, g) {
                                     // A path built from state is watched anew when it changes.
                                     snapshotFlow { eval(g.arg!!, root, g.name) }.collectLatest { path ->
@@ -546,10 +548,13 @@ class WidgetInstance(
                                         }
                                     }
                                 if (moved == true) delay(URL_SETTLE_MS)
+                                false
                             }
                         }
-                    }
+                    // A command that exited, or a listener that failed, starts again, but not in a tight loop on the main thread.
+                    if (ended) delay(5000)
                 }
+            }
         }
     }
 
@@ -602,47 +607,46 @@ class WidgetInstance(
         active: () -> Boolean,
     ) {
         program.triggers.forEachIndexed { i, t ->
-            jobs +=
-                scope.launch {
-                    when (t.kind) {
-                        "every" -> {
-                            // At least a second, as the compiler means it to be: a NaN interval would spin the main thread.
-                            val ms = (t.expr.const!!.num()!! * 1000).toLong().coerceAtLeast(1000)
-                            while (isActive) {
-                                snapshotFlow { active() }.first { it }
-                                delay(ms)
-                                if (active()) fire(i, t)
-                            }
+            scope.launch {
+                when (t.kind) {
+                    "every" -> {
+                        // At least a second, as the compiler means it to be: a NaN interval would spin the main thread.
+                        val ms = (t.expr.const!!.num()!! * 1000).toLong().coerceAtLeast(1000)
+                        while (isActive) {
+                            snapshotFlow { active() }.first { it }
+                            delay(ms)
+                            if (active()) fire(i, t)
                         }
-                        "at" ->
-                            snapshotFlow { eval(t.expr, root, "at") }.collectLatest { v ->
-                                val at = v.num()?.takeIf { it > 0 } ?: return@collectLatest
-                                if (seen[i] == Num(at)) return@collectLatest
-                                // In steps: the clock behind delay stops while the phone sleeps, so one long wait would end late.
-                                while (true) {
-                                    val left = (at * 1000).toLong() - System.currentTimeMillis()
-                                    if (left <= 0) break
-                                    delay(left.coerceAtMost(30_000))
-                                }
-                                seen[i] = Num(at)
-                                fire(i, t)
-                            }
-                        "when" ->
-                            snapshotFlow { eval(t.expr, root, "when").truthy }.collect { now ->
-                                val was = seen[i]?.truthy ?: false
-                                seen[i] = bool(now)
-                                if (now && !was) fire(i, t)
-                            }
-                        "on" ->
-                            snapshotFlow { eval(t.expr, root, "on") }.collect { v ->
-                                // Null is "still loading": neither a change nor something to compare with.
-                                if (v == Null) return@collect
-                                val old = seen[i]
-                                seen[i] = v
-                                if (old != null && old != v) fire(i, t, listOf(v, old))
-                            }
                     }
+                    "at" ->
+                        snapshotFlow { eval(t.expr, root, "at") }.collectLatest { v ->
+                            val at = v.num()?.takeIf { it > 0 } ?: return@collectLatest
+                            if (seen[i] == Num(at)) return@collectLatest
+                            // In steps: the clock behind delay stops while the phone sleeps, so one long wait would end late.
+                            while (true) {
+                                val left = (at * 1000).toLong() - System.currentTimeMillis()
+                                if (left <= 0) break
+                                delay(left.coerceAtMost(30_000))
+                            }
+                            seen[i] = Num(at)
+                            fire(i, t)
+                        }
+                    "when" ->
+                        snapshotFlow { eval(t.expr, root, "when").truthy }.collect { now ->
+                            val was = seen[i]?.truthy ?: false
+                            seen[i] = bool(now)
+                            if (now && !was) fire(i, t)
+                        }
+                    "on" ->
+                        snapshotFlow { eval(t.expr, root, "on") }.collect { v ->
+                            // Null is "still loading": neither a change nor something to compare with.
+                            if (v == Null) return@collect
+                            val old = seen[i]
+                            seen[i] = v
+                            if (old != null && old != v) fire(i, t, listOf(v, old))
+                        }
                 }
+            }
         }
     }
 
@@ -701,8 +705,7 @@ class WidgetInstance(
     fun owns(term: EmbeddedTerminal?) = term != null && term in terminals.values
 
     fun stop() {
-        jobs.forEach { it.cancel() }
-        jobs.clear()
+        scope?.cancel()
         terminals.values.forEach { it.close() }
         terminals.clear()
         // A change made during the write interval would otherwise be lost.

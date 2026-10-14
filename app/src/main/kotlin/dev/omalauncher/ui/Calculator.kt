@@ -4,6 +4,7 @@ import java.math.BigDecimal
 import java.math.MathContext
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.log10
 import kotlin.math.pow
 
 /**
@@ -26,12 +27,16 @@ internal object Calculator {
         return runCatching { Parser(input.trim()).parse() }.getOrNull()?.takeIf { it.isFinite() }
     }
 
-    /** [value] the way a calculator shows it: no trailing zeros, ten significant digits, scientific when huge or tiny. */
+    /**
+     * [value] the way a calculator shows it: no trailing zeros, ten significant digits (or every digit of a longer whole
+     * part, so 123457 × 98765 isn't rounded to 12193230610), scientific when huge or tiny.
+     */
     fun format(value: Double): String {
         if (value == 0.0) return "0"
         val a = abs(value)
         if (a >= 1e15 || a < 1e-9) return String.format(Locale.ROOT, "%.6e", value).replace(Regex("\\.?0+e"), "e")
-        return BigDecimal(value).round(MathContext(10)).stripTrailingZeros().toPlainString()
+        val whole = if (a >= 1) log10(a).toInt() + 1 else 0
+        return BigDecimal(value).round(MathContext(maxOf(10, whole))).stripTrailingZeros().toPlainString()
     }
 
     /** [input] with typed operators as they're printed: `42 x 18` → `42 × 18`. */

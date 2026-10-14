@@ -217,9 +217,8 @@ class XdgToplevel(
         width: Int,
         height: Int,
         active: Boolean,
-        force: Boolean = false,
     ) {
-        if (!force && width == configuredWidth && height == configuredHeight && active == configuredActive) return
+        if (width == configuredWidth && height == configuredHeight && active == configuredActive) return
         configuredWidth = width
         configuredHeight = height
         configuredActive = active

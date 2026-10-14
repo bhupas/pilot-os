@@ -42,16 +42,20 @@ internal fun unpackTarball(
                 }
         }
     val root = into.canonicalFile
-    TarArchiveInputStream(GZIPInputStream(counting.buffered(1 shl 16))).use { tar ->
-        while (true) {
-            val entry = tar.nextEntry ?: break
-            // Entries look like <repo>-<ref>/path...
-            val path = entry.name.substringAfter('/')
-            if (!entry.isFile || path.isEmpty() || !keep(path)) continue
-            val out = File(root, path)
-            if (!out.canonicalPath.startsWith(root.path + File.separator)) continue
-            out.parentFile?.mkdirs()
-            out.outputStream().use { tar.copyTo(it) }
+    // Closed on its own too: a body that isn't gzip fails GZIPInputStream before the tar stream could close it.
+    counting.buffered(1 shl 16).use { body ->
+        TarArchiveInputStream(GZIPInputStream(body)).use { tar ->
+            while (true) {
+                val entry = tar.nextEntry ?: break
+                // Entries look like <repo>-<ref>/path...
+                val path = entry.name.substringAfter('/')
+                // isFile holds for links too, which would come out as empty files.
+                if (!entry.isFile || entry.isSymbolicLink || entry.isLink || path.isEmpty() || !keep(path)) continue
+                val out = File(root, path)
+                if (!out.canonicalPath.startsWith(root.path + File.separator)) continue
+                out.parentFile?.mkdirs()
+                out.outputStream().use { tar.copyTo(it) }
+            }
         }
     }
 }

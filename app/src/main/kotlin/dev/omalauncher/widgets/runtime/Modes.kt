@@ -1,14 +1,11 @@
 package dev.omalauncher.widgets.runtime
 
 import android.app.NotificationManager
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -96,22 +93,13 @@ class Modes(
     /** Emits whenever one of the modes changes, from anywhere: quick settings, a schedule, another app. */
     fun updates(): Flow<Value> =
         callbackFlow {
-            val receiver =
-                object : BroadcastReceiver() {
-                    override fun onReceive(
-                        c: Context,
-                        intent: Intent,
-                    ) {
-                        trySend(Unit)
-                    }
-                }
             val filter =
                 IntentFilter().apply {
                     addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
                     addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
                     addAction(AudioManager.RINGER_MODE_CHANGED_ACTION)
                 }
-            if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED) else context.registerReceiver(receiver, filter)
+            val receiver = context.onBroadcast(filter) { trySend(Unit) }
             val onTorch: () -> Unit = { trySend(Unit) }
             synchronized(torchListeners) { torchListeners += onTorch }
             watchTorch()

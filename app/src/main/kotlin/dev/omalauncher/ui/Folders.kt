@@ -179,7 +179,8 @@ internal fun FolderPanel(
     carried: String? = null,
 ) {
     val density = LocalDensity.current
-    Box(Modifier.fillMaxSize().zIndex(4f).background(Palette.overlay.copy(alpha = 0.6f))) {
+    // It opens growing out of the middle, as sheets and dialogs arrive (Motion).
+    Box(Modifier.fillMaxSize().zIndex(4f).entrance().background(Palette.overlay.copy(alpha = 0.6f))) {
         val p = geometry.panel
         Box(
             Modifier

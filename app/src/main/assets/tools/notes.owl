@@ -1,5 +1,5 @@
 widget "notes" {
-  meta { owl: 9; icon: "notes"; description: "Your daily loop: a journal, to-dos with priorities, habits with streaks, and search across them."; version: "4.0"; license: "MIT"; category: "productivity" }
+  meta { owl: 9; icon: "notes"; description: "Your daily loop: a journal, to-dos with priorities, habits with streaks, and search across them."; version: "4.1"; license: "MIT"; category: "productivity" }
 
   // All kept by the launcher across restarts; no file, no shell.
   source now = clock every 60s
@@ -87,43 +87,46 @@ widget "notes" {
       Box {
         weight: 1
         fill: width
-        align: bottomEnd
         if tab == "todo" {
           Column {
             gap: 0
-            fill: true
+            fill: width
             scroll: true
-            background: surface; radius: 28; clip: true
-            for t, n in ordered {
-              let i = todos.indexOf(t)
-              Spacer { height: 1; fill: width; background: border; visible: n > 0 }
-              Row {
-                gap: 0
-                align: center
-                padding: [8, 4]
-                // The check box, with a 48 dp target around it.
-                Box {
-                  size: 48; align: center
-                  onTap: todos = todos.take(i) + [{text: t.text, done: !t.done, prio: t.prio}] + todos.drop(i + 1)
+            // As tall as what it lists, as Google's lists are; the room after it keeps the add button off the last one.
+            Column {
+              gap: 0
+              fill: width
+              background: surface; radius: 28; clip: true
+              for t, n in ordered {
+                let i = todos.indexOf(t)
+                Spacer { height: 1; fill: width; background: border; visible: n > 0 }
+                Row {
+                  gap: 0
+                  align: center
+                  padding: [8, 4]
+                  // The check box, with a 48 dp target around it.
                   Box {
-                    size: 24; radius: 12; border: 2; borderColor: t.done ? accent : muted; background: t.done ? accent : transparent; align: center
-                    Text { text: t.done ? "✓" : ""; style: small; color: background; align: center }
+                    size: 48; align: center
+                    onTap: todos = todos.take(i) + [{text: t.text, done: !t.done, prio: t.prio}] + todos.drop(i + 1)
+                    Box {
+                      size: 24; radius: 12; border: 2; borderColor: t.done ? accent : muted; background: t.done ? accent : transparent; align: center
+                      Text { text: t.done ? "✓" : ""; style: small; color: background; align: center }
+                    }
+                  }
+                  // The rest opens it in the sheet, to change or delete it.
+                  Row {
+                    gap: 8
+                    align: center
+                    weight: 1
+                    padding: [8, 12, 12, 12]
+                    onTap: { sheet = "todo"; editing = i; draft = t.text; prio = t.prio ?? 0 }
+                    Text { text: t.text; fontSize: 16; weight: 1; color: t.done ? muted : foreground }
+                    Text { text: t.prio == 2 ? "!!" : t.prio == 1 ? "!" : ""; fontSize: 16; color: t.prio == 2 ? red : accent; bold: true }
                   }
                 }
-                // The rest opens it in the sheet, to change or delete it.
-                Row {
-                  gap: 8
-                  align: center
-                  weight: 1
-                  padding: [8, 12, 12, 12]
-                  onTap: { sheet = "todo"; editing = i; draft = t.text; prio = t.prio ?? 0 }
-                  Text { text: t.text; fontSize: 16; weight: 1; color: t.done ? muted : foreground }
-                  Text { text: t.prio == 2 ? "!!" : t.prio == 1 ? "!" : ""; fontSize: 16; color: t.prio == 2 ? red : accent; bold: true }
-                }
               }
+              if len(todos) == 0 { Text { text: "Your plate is clear."; fontSize: 16; color: muted; padding: [20, 16] } }
             }
-            if len(todos) == 0 { Text { text: "Your plate is clear."; fontSize: 16; color: muted; padding: [20, 16] } }
-            // Room at the end, so the add button never covers the last one.
             Spacer { height: 80 }
           }
         } else if tab == "habits" {
@@ -171,26 +174,31 @@ widget "notes" {
         } else if tab == "journal" {
           Column {
             gap: 0
-            fill: true
+            fill: width
             scroll: true
-            background: surface; radius: 28; clip: true
-            for e, i in journal {
-              Spacer { height: 1; fill: width; background: border; visible: i > 0 }
-              Column {
-                gap: 2
-                padding: [20, 14]
-                onTap: { sheet = "journal"; editing = i; draft = e.text }
-                Text { text: fmtTime(e.at, "EEE d MMM · HH:mm"); fontSize: 13; color: muted; maxLines: 1 }
-                Text { text: e.text; fontSize: 16; maxLines: 3 }
+            // As tall as what it lists, as Google's lists are; the room after it keeps the add button off the last one.
+            Column {
+              gap: 0
+              fill: width
+              background: surface; radius: 28; clip: true
+              for e, i in journal {
+                Spacer { height: 1; fill: width; background: border; visible: i > 0 }
+                Column {
+                  gap: 2
+                  padding: [20, 14]
+                  onTap: { sheet = "journal"; editing = i; draft = e.text }
+                  Text { text: fmtTime(e.at, "EEE d MMM · HH:mm"); fontSize: 13; color: muted; maxLines: 1 }
+                  Text { text: e.text; fontSize: 16; maxLines: 3 }
+                }
               }
+              if len(journal) == 0 { Text { text: "Jot down a quick thought."; fontSize: 16; color: muted; padding: [20, 16] } }
             }
-            if len(journal) == 0 { Text { text: "Jot down a quick thought."; fontSize: 16; color: muted; padding: [20, 16] } }
             Spacer { height: 80 }
           }
         } else {
           Column {
             gap: 0
-            fill: true
+            fill: width
             scroll: true
             background: surface; radius: 28; clip: true; visible: q != ""
             for f, n in found {
@@ -206,10 +214,10 @@ widget "notes" {
             if len(found) == 0 { Text { text: "Nothing matches."; fontSize: 16; color: muted; padding: [20, 16] } }
           }
         }
-        // Adding, as Google's apps do: a button over the list's corner, opening the sheet.
+        // Adding, as Google's apps do: a button in the corner, over the list, opening the sheet.
         if tab != "search" {
           Box {
-            padding: 16
+            fill: true; align: bottomEnd; padding: 16
             Box {
               size: 56; radius: 16; align: center; background: accent
               onTap: { sheet = tab; editing = -1; draft = ""; prio = 0 }

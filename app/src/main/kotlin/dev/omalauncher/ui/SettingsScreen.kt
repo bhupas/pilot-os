@@ -12,10 +12,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableFloatStateOf
 import dev.omalauncher.IconPack
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.foundation.Canvas
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
@@ -24,8 +21,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.offset
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.ui.window.PopupProperties
-import androidx.compose.ui.window.Popup
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,17 +44,19 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -172,8 +169,8 @@ fun SettingsScreen(
                     var editingPlace by remember { mutableStateOf<Int?>(null) }
                     val places = LauncherStyle.weatherPlaces
                     if (weatherSettings) {
-                        TileSheet("Clock", "Two places, each with its time and weather", onDismiss = { weatherSettings = false }) {
-                            SheetRow(Icons.Globe, "First · " + places[0].ifBlank { "where you are" }) {
+                        TileSheet("Places", "Yours for the weather, and a second beside it on the world clock", onDismiss = { weatherSettings = false }) {
+                            SheetRow(Icons.Globe, "Yours · " + places[0].ifBlank { "where you are" }) {
                                 weatherSettings = false
                                 editingPlace = 0
                             }
@@ -185,10 +182,10 @@ fun SettingsScreen(
                     }
                     editingPlace?.let { i ->
                         TextDialog(
-                            if (i == 0) "First place" else "Second place",
+                            if (i == 0) "Your place" else "Second place",
                             places[i],
                             "save",
-                            hint = if (i == 0) "A city, or empty for where you are" else "A city to show beside the first, or empty for none",
+                            hint = if (i == 0) "A city, or empty for where you are" else "A city for the world clock, or empty for none",
                             allowBlank = true,
                             onDismiss = { editingPlace = null },
                         ) { place ->
@@ -210,7 +207,7 @@ fun SettingsScreen(
                             on = page !in LauncherStyle.glanceHidden,
                             onToggle = { on -> store.setGlancePages(order, if (on) LauncherStyle.glanceHidden - page else LauncherStyle.glanceHidden + page) },
                             handle = handle,
-                            onSettings = if (page == GlancePage.Weather) ({ weatherSettings = true }) else null,
+                            onSettings = if (page == GlancePage.Weather || page == GlancePage.Clock) ({ weatherSettings = true }) else null,
                         )
                     }
                     // The bar's shortcuts while searching, as the glance card's pages: which, and in what order.
@@ -270,7 +267,10 @@ fun SettingsScreen(
                     )
                 }
                 SettingsPage.Style -> {
-                    val packs = remember { listOf<Pair<String?, String>>(null to "none") + IconPack.installed(context) }
+                    // Asked of the package manager off the main thread, so the page opens without a stall; blank until then.
+                    val packs by produceState(emptyList<Pair<String?, String>>()) {
+                        value = listOf<Pair<String?, String>>(null to "none") + withContext(Dispatchers.IO) { IconPack.installed(context) }
+                    }
                     Group("theme", { NavRow(Icons.Appearance, "wallpaper and themes", "$theme · launcher, widgets, Linux and Android", onStyle) })
                     Group(
                         "icons",
@@ -310,8 +310,8 @@ fun SettingsScreen(
                 SettingsPage.Making -> {
                     Group(
                         "make",
-                        { NavRow(Icons.Agent, "make a widget", "a widget for home that opens as a mini app; or type /create widget in search", onNewWidget) },
-                        { NavRow(Icons.Terminal, "make an app", "a web app your agent builds; or type /create app in search", onNewApp) },
+                        { NavRow(Icons.Agent, "make a widget", "a widget for home that opens as a mini app; or type /wi in search", onNewWidget) },
+                        { NavRow(Icons.Terminal, "make an app", "a web app your agent builds; or type /ap in search", onNewApp) },
                     )
                     Group(
                         "stores",
@@ -319,7 +319,7 @@ fun SettingsScreen(
                         { NavRow(Icons.Folder, "Linux apps", if (installed) "install apps and tools from Arch Linux and the AUR" else "needs Linux: set it up first", if (installed) onPackages else onLinux) },
                     )
                     // Letting agents use the phone is in Permissions, with the rest of what Android has to allow.
-                    Group("assistants", { NavRow(Icons.Search, "assistants and search", "install assistants, and pick what the search bar asks", onAgents) })
+                    Group("assistants", { NavRow(Icons.Search, "assistants and search", "install assistants, and pick what the search bar asks", onAgents) }, { PhoneAssistantRow() })
                 }
                 SettingsPage.Linux -> {
                     if (installed) {
@@ -394,7 +394,7 @@ private fun TopPageRows(
     )
     Spacer(Modifier.height(12.dp))
     GroupCard(
-        { CategoryRow(Icons.Agent, SettingsPage.Making, listOfNotNull(runtime.agents.default?.name, "make widgets and apps, stores").joinToString(), onPage) },
+        { CategoryRow(Icons.Agent, SettingsPage.Making, listOfNotNull(runtime.agents.default?.let { ASSISTANT }, "make widgets and apps, stores").joinToString(), onPage) },
         { CategoryRow(Icons.Terminal, SettingsPage.Linux, if (installed) "installed, system updates" else linuxStatus, onPage) },
     )
     Spacer(Modifier.height(12.dp))
@@ -435,8 +435,6 @@ private val GESTURES = listOf(Gesture.None, Gesture.Notifications, Gesture.Lock,
 
 /** A long press opens these settings unless set otherwise. */
 private val LONG_PRESS = listOf(Gesture.Menu, Gesture.Settings) + GESTURES
-
-/** How many tools the app list's row can hold; five fit a phone's width, as MINIMAA's do. */
 
 /** How much darker the wallpaper can be drawn, in percent. */
 private val DIM_LEVELS = listOf(0, 20, 35, 50)
@@ -519,13 +517,18 @@ internal fun DragGroupCard(
     var dragging by remember { mutableStateOf<Int?>(null) }
     var offset by remember { mutableFloatStateOf(0f) }
     val heights = remember { mutableStateMapOf<Int, Int>() }
+    // The latest of these, for a drag outliving the composition it started in: after a move, the next one moves the
+    // list as it is now, not as it was.
+    val currentCount by rememberUpdatedState(count)
+    val currentMovable by rememberUpdatedState(movable)
+    val currentOnMove by rememberUpdatedState(onMove)
     // Where it would go now: past half of a neighbour, it takes that one's place.
     val target by remember {
         derivedStateOf {
             val from = dragging ?: return@derivedStateOf null
             var t = from
             var left = offset
-            while (left > 0 && t + 1 < count && movable(t + 1)) {
+            while (left > 0 && t + 1 < currentCount && currentMovable(t + 1)) {
                 val h = heights[t + 1] ?: break
                 if (left > h / 2f) {
                     left -= h
@@ -534,7 +537,7 @@ internal fun DragGroupCard(
                     break
                 }
             }
-            while (left < 0 && t - 1 >= 0 && movable(t - 1)) {
+            while (left < 0 && t - 1 >= 0 && currentMovable(t - 1)) {
                 val h = heights[t - 1] ?: break
                 if (-left > h / 2f) {
                     left += h
@@ -593,7 +596,7 @@ internal fun DragGroupCard(
                                         offset = 0f
                                         if (t != null && t != i) {
                                             haptics.drop()
-                                            onMove(i, t)
+                                            currentOnMove(i, t)
                                         }
                                     },
                                     onDragCancel = {
@@ -752,23 +755,13 @@ private fun SetupUpdates(runtime: Runtime) {
     val failed = state as? JobState.Failed
     val working = state as? JobState.Working
     if (failed == null && working == null) return
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(bottom = 8.dp)
-            .clip(LauncherStyle.shape(28.dp))
-            .background(Palette.surface)
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            BasicText(
-                if (working != null) "Updating the system: ${working.action.lowercase()}…" else "A system update didn't finish",
-                Modifier.weight(1f),
-                style = Mono.copy(color = if (failed != null) Palette.red else Palette.muted),
-            )
-            if (failed != null) ActionButton("retry", Palette.accent, runtime::retryUpdates)
-        }
-        JobLog(state)
+    UpdateCard(state) {
+        BasicText(
+            if (working != null) "Updating the system: ${working.action.lowercase()}…" else "A system update didn't finish",
+            Modifier.weight(1f),
+            style = Mono.copy(color = if (failed != null) Palette.red else Palette.muted),
+        )
+        if (failed != null) ActionButton("retry", Palette.accent, runtime::retryUpdates)
     }
 }
 
@@ -792,34 +785,41 @@ private fun UpdatesRow(runtime: Runtime) {
                     pending.tools.takeIf { it.isNotEmpty() }?.joinToString { "${it.name} ${it.current} → ${it.latest}" },
                 ).joinToString(" · ")
         }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(bottom = 8.dp)
-            .clip(LauncherStyle.shape(28.dp))
-            .background(Palette.surface)
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                BasicText("System updates", style = Mono.copy(fontSize = TextSize.Item))
-                BasicText(
-                    sentenceCase(status),
-                    style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
-                    maxLines = 3,
-                )
-            }
-            when {
-                working || updates.checking -> {}
-                (pending?.count ?: 0) > 0 -> ActionButton("update all", Palette.accent, runtime::updateSystem)
-                else -> {
-                    val scope = rememberCoroutineScope()
-                    ActionButton("check", Palette.muted) { scope.launch { updates.check(force = true) } }
-                }
+    UpdateCard(job) {
+        Column(Modifier.weight(1f)) {
+            BasicText("System updates", style = Mono.copy(fontSize = TextSize.Item))
+            BasicText(
+                sentenceCase(status),
+                style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
+                maxLines = 3,
+            )
+        }
+        when {
+            working || updates.checking -> {}
+            (pending?.count ?: 0) > 0 -> ActionButton("update all", Palette.accent, runtime::updateSystem)
+            else -> {
+                val scope = rememberCoroutineScope()
+                ActionButton("check", Palette.muted) { scope.launch { updates.check(force = true) } }
             }
         }
-        JobLog(job)
     }
+}
+
+/** An update's card, above a page's rows: [content] (what's going on, then its button) over the last lines of [job]. */
+@Composable
+private fun UpdateCard(
+    job: JobState,
+    content: @Composable RowScope.() -> Unit,
+) = Column(
+    Modifier
+        .fillMaxWidth()
+        .padding(bottom = 8.dp)
+        .clip(LauncherStyle.shape(28.dp))
+        .background(Palette.surface)
+        .padding(horizontal = 20.dp, vertical = 16.dp),
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, content = content)
+    JobLog(job)
 }
 
 private fun ago(millis: Long): String {

@@ -1,5 +1,6 @@
 package dev.omalauncher.theme
 
+import dev.omalauncher.LauncherData
 import dev.omalauncher.httpGet
 import dev.omalauncher.upgrade.writeAtomically
 import java.io.File
@@ -56,7 +57,8 @@ class OmarchyRelease(
             KEEP_PATHS.any { path.startsWith(it) } && !path.endsWith("unlock.png")
         }
         File(staging, marker.name).writeText(ThemeStore.OMARCHY_REF + "\n")
-        dir.deleteRecursively()
+        // Without following links: Linux sees this as ~/.local/share/omarchy, and one made there may lead out of it.
+        LauncherData.deleteTree(dir)
         check(staging.renameTo(dir)) { "can't move the themes into place" }
     }
 }

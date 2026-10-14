@@ -4,7 +4,6 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -58,6 +57,8 @@ import dev.omalauncher.widgets.runtime.Notifications
 import dev.omalauncher.widgets.runtime.Services
 import dev.omalauncher.widgets.runtime.Streams
 import dev.omalauncher.widgets.runtime.Volume
+import dev.omalauncher.widgets.runtime.onBroadcast
+import dev.omalauncher.widgets.runtime.readAtMost
 import dev.omalauncher.widgets.runtime.watchFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -68,16 +69,22 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
-import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
 private const val MAX_HTTP_BYTES = 1 shl 20
 private const val NOTIFY_CHANNEL = "widgets"
+
+/** Actions that leave the widget's sources as they were, so no refresh follows them. */
+private val UNCHANGING = setOf("haptic", "copy", "notify", "share")
+
+/** The phone's calendars an event can be added to. */
+private val WRITABLE = "${CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL} >= ${CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR} AND ${CalendarContract.Calendars.VISIBLE} = 1"
 
 /**
  * What widgets can reach: guest commands (in shared shells, never with
@@ -175,21 +182,14 @@ class WidgetServices(
                         poll.cancel()
                         context.contentResolver.unregisterContentObserver(observer)
                     }
-                }.distinctUntilChanged()
+                }
+                    // Two months of events is too slow a query for the main thread: the page would stutter as it comes on screen.
+                    .flowOn(Dispatchers.IO)
+                    .distinctUntilChanged()
             "battery" ->
                 callbackFlow {
-                    val receiver =
-                        object : BroadcastReceiver() {
-                            override fun onReceive(
-                                c: Context,
-                                intent: Intent,
-                            ) {
-                                trySend(battery())
-                            }
-                        }
-                    val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
                     // The broadcast is sticky: registering delivers the current state at once.
-                    if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED) else context.registerReceiver(receiver, filter)
+                    val receiver = context.onBroadcast(IntentFilter(Intent.ACTION_BATTERY_CHANGED)) { trySend(battery()) }
                     awaitClose { context.unregisterReceiver(receiver) }
                 }.distinctUntilChanged()
             else -> null
@@ -299,7 +299,6 @@ class WidgetServices(
         )
     }
 
-    /** Android hides the battery from the guest (/sys/class/power_supply), so expose it here. */
     /**
      * The next two months of events from the phone's calendars, soonest first, and the calendars an event can be added
      * to: `{allowed, canWrite, events: [{id, title, start, end, allDay, location, calendar, calendarId, recurring}], calendars:
@@ -351,9 +350,8 @@ class WidgetServices(
         }.onFailure { Log.w("widgets", "cannot read the calendar", it) }
         val calendars = ArrayList<Value>()
         runCatching {
-            val writable = "${CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL} >= ${CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR} AND ${CalendarContract.Calendars.VISIBLE} = 1"
             val cols = arrayOf(CalendarContract.Calendars._ID, CalendarContract.Calendars.CALENDAR_DISPLAY_NAME, CalendarContract.Calendars.ACCOUNT_NAME, CalendarContract.Calendars.ACCOUNT_TYPE)
-            context.contentResolver.query(CalendarContract.Calendars.CONTENT_URI, cols, writable, null, "${CalendarContract.Calendars.ACCOUNT_NAME} ASC")?.use { c ->
+            context.contentResolver.query(CalendarContract.Calendars.CONTENT_URI, cols, WRITABLE, null, "${CalendarContract.Calendars.ACCOUNT_NAME} ASC")?.use { c ->
                 while (c.moveToNext()) {
                     val kind =
                         when (c.getString(3)) {
@@ -419,6 +417,7 @@ class WidgetServices(
         }
     }
 
+    /** Android hides the battery from the guest (/sys/class/power_supply), so expose it here. */
     private fun battery(): Value {
         val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
@@ -497,7 +496,9 @@ class WidgetServices(
             // A widget's own taps are small steps (settings › gestures › haptics).
             "haptic" -> if (dev.omalauncher.ui.Haptics.allowed(small = true)) view?.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         }
-        // Anything the action changed should show up without waiting for the next interval.
+        // Anything the action changed should show up without waiting for the next interval. These change nothing a
+        // source reads: a tap that only buzzes or copies mustn't run every command and request of the widget again.
+        if (name in UNCHANGING) return
         scope.launch {
             delay(500)
             done()
@@ -629,9 +630,8 @@ class WidgetServices(
                     return
                 }
                 val calendars = CalendarContract.Calendars.CONTENT_URI
-                val writable = "${CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL} >= ${CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR} AND ${CalendarContract.Calendars.VISIBLE} = 1"
                 val id =
-                    context.contentResolver.query(calendars, arrayOf(CalendarContract.Calendars._ID), writable, null, "${CalendarContract.Calendars.IS_PRIMARY} DESC")?.use { c ->
+                    context.contentResolver.query(calendars, arrayOf(CalendarContract.Calendars._ID), WRITABLE, null, "${CalendarContract.Calendars.IS_PRIMARY} DESC")?.use { c ->
                         if (c.moveToFirst()) c.getLong(0) else null
                     }
                 if (id == null) {
@@ -642,18 +642,4 @@ class WidgetServices(
             }.onFailure { Log.w("widgets", "cannot add to the calendar", it) }
         }
     }
-}
-
-private fun readAtMost(
-    input: InputStream,
-    limit: Int,
-): ByteArray {
-    val out = java.io.ByteArrayOutputStream()
-    val buf = ByteArray(8192)
-    while (out.size() < limit) {
-        val n = input.read(buf, 0, minOf(buf.size, limit - out.size()))
-        if (n < 0) break
-        out.write(buf, 0, n)
-    }
-    return out.toByteArray()
 }

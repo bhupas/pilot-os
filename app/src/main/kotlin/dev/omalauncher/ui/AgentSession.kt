@@ -19,7 +19,9 @@ import dev.omalauncher.linux.shellQuote
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.Writer
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 private const val TAG = "agent-session"
@@ -34,6 +36,12 @@ private val SIGN_IN =
  * Agents the launcher's own chat can run: all of them. Claude Code over its protocol, Codex over its event stream, the
  * others once per message in their own headless mode ([AgentSession.runPlain]).
  */
+/**
+ * What the assistant is called wherever the user meets it (the chat, the bar, notifications, the overlay), whichever
+ * agent runs it: Pilot OS's own. Agents keep their names only where one is picked or installed.
+ */
+internal const val ASSISTANT = "Pilot OS"
+
 val CHAT_AGENTS = AGENTS.map { it.bin }.toSet()
 
 /** Agents that carry a conversation on by themselves in their headless mode; the others are given it with each message. */
@@ -172,7 +180,8 @@ class AgentSession(
         }
 
     private val main = Handler(Looper.getMainLooper())
-    private val io = Executors.newSingleThreadExecutor { Thread(it, "agent-stdin") }
+    // One thread, so writes keep their order; it ends when idle, so a session put away (another agent picked) leaves none.
+    private val io = ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS, LinkedBlockingQueue<Runnable>()) { r: Runnable -> Thread(r, "agent-stdin") }
     private var writer: Writer? = null
     private var process: Process? = null
     private var nextId = 1L
@@ -312,7 +321,7 @@ class AgentSession(
     var watched = false
         set(value) {
             field = value
-            if (value) AndroidBridge.screen?.reply(agent.name, null, done = false)
+            if (value) AndroidBridge.screen?.reply(ASSISTANT, null, done = false)
         }
 
     private val prefs = runtime.context.getSharedPreferences("launcher", android.content.Context.MODE_PRIVATE)
@@ -417,7 +426,8 @@ class AgentSession(
     private fun startTurn() {
         if (!thinking) {
             since = SystemClock.elapsedRealtime()
-            before = runCatching { watchedFiles() }.getOrDefault(emptyMap())
+            // An answered question goes on with the same turn: what it made before the question still counts.
+            if (ask == null) before = runCatching { watchedFiles() }.getOrDefault(emptyMap())
         }
         thinking = true
         step = null
@@ -447,12 +457,9 @@ class AgentSession(
      * since), and if so drops the banner and restarts it, since a process started before the sign-in keeps failing.
      */
     fun checkSignIn() {
-        if (!needsSignIn) return
-        val command = if (isClaude) "claude auth status --json" else "${agent.bin} login status"
+        if (!needsSignIn || agent.bin !in SIGN_IN_CHECKED) return
         thread(name = "sign-in-check", isDaemon = true) {
-            val out = guestOutput(runtime, inAgentHome(command))
-            val signedIn = if (isClaude) Regex("\"loggedIn\"\\s*:\\s*true").containsMatchIn(out) else out.lineSequence().any { it.trim().startsWith("Logged in") }
-            if (!signedIn) return@thread
+            if (signInStatus(runtime, agent.bin)?.first != true) return@thread
             main.post {
                 if (!needsSignIn) return@post
                 needsSignIn = false
@@ -481,41 +488,43 @@ class AgentSession(
 
     /** Starts over: a new conversation, with nothing on screen. Scheduled messages stay. */
     fun clear() {
-        AndroidBridge.screen?.dismissAsk()
-        AndroidBridge.screen?.reply(agent.name, null, done = false)
+        AndroidBridge.screen?.reply(ASSISTANT, null, done = false)
         close()
         entries.clear()
-        ask = null
         sessionId = null
         lastTool = null
         contextTokens = 0
         needsSignIn = false
         looked.clear()
-        turnEnded()
     }
 
     /** Answers the agent's question with the picked option labels per question. */
     fun answer(selections: List<List<String>>) {
         val a = ask ?: return
+        startTurn()
         ask = null
         AndroidBridge.screen?.dismissAsk()
-        startTurn()
         val answers = JSONObject()
         a.questions.forEachIndexed { i, q -> answers.put(q.text, selections.getOrElse(i) { emptyList() }.joinToString(", ")) }
         val updated = JSONObject(a.input.toString()).put("answers", answers)
         control(a.requestId, JSONObject().put("behavior", "allow").put("updatedInput", updated))
     }
 
-    /** Ends the agent's process; the conversation goes on with the next message (resumed). A turn in flight ends. */
+    /**
+     * Ends the agent's process; the conversation goes on with the next message (resumed). A turn in flight ends, one
+     * waiting on a question included.
+     */
     fun close() {
         val w = writer
         io.execute { runCatching { w?.close() } }
         process?.destroy()
         process = null
         writer = null
+        val waiting = ask != null
+        if (waiting) AndroidBridge.screen?.dismissAsk()
         ask = null
         pending = 0
-        if (thinking) turnEnded()
+        if (thinking || waiting) turnEnded() else letSleep()
     }
 
     private fun start() {
@@ -573,12 +582,8 @@ class AgentSession(
         main.post {
             // Closed on purpose (a new chat) or already replaced: nothing to say.
             if (process !== p) return@post
-            process = null
-            writer = null
-            if (thinking || ask != null) entries += ChatEntry.Problem(nextId++, "${agent.name} stopped unexpectedly. Send a message to pick up where it left off.")
-            ask = null
-            AndroidBridge.screen?.dismissAsk()
-            turnEnded()
+            if (thinking || ask != null) entries += ChatEntry.Problem(nextId++, "$ASSISTANT stopped unexpectedly. Send a message to pick up where it left off.")
+            close()
         }
     }
 
@@ -613,9 +618,12 @@ class AgentSession(
                 needsSignIn = o.optBoolean("is_error") && SIGN_IN.containsMatchIn(o.optString("result") + " " + (entries.lastOrNull() as? ChatEntry.Assistant)?.text.orEmpty())
                 // The sign-in banner says it plainly; the raw auth error would only repeat it.
                 if (needsSignIn && (entries.lastOrNull() as? ChatEntry.Assistant)?.text?.let { SIGN_IN.containsMatchIn(it) } == true) entries.removeAt(entries.lastIndex)
-                // More messages were sent during this turn: it goes on with them.
+                // More messages were sent during this turn: it goes on with them, the next reply on a line of its own.
                 pending = (pending - 1).coerceAtLeast(0)
-                if (pending > 0) return
+                if (pending > 0) {
+                    streaming = null
+                    return
+                }
                 finishTurn()
             }
             "user" -> toolResult(o.optJSONObject("message"))
@@ -624,29 +632,29 @@ class AgentSession(
 
     /** A turn's end: its previews, then back to the chat, or a notification while the user is elsewhere. */
     private fun finishTurn() {
-                val phone = phoneUsed()
-                if (looked.isNotEmpty()) entries += ChatEntry.Preview(nextId++, looked.toList().takeLast(4))
-                looked.clear()
-                turnEnded()
-                // Saved files take the launcher a moment to load: look once they have.
-                main.postDelayed({ noteMade() }, MADE_DELAY)
-                val said = (entries.lastOrNull { it is ChatEntry.Assistant } as ChatEntry.Assistant?)?.text
-                val reply = said?.lineSequence()?.firstOrNull { it.isNotBlank() }
-                when {
-                    watched -> {}
-                    // It was in another app for the user: back to the chat, where its reply is.
-                    phone && returnWhenDone ->
-                        runCatching {
-                            runtime.context.startActivity(
-                                android.content.Intent(runtime.context, dev.omalauncher.MainActivity::class.java)
-                                    .putExtra(ScheduledAsk.OPEN_CHAT, true)
-                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-                            )
-                        }
-                    // Or its reply over the app they're in, with the way back to the chat.
-                    phone && AndroidBridge.screen?.reply(agent.name, plainText(said ?: "Done."), done = true) == true -> {}
-                    notifyDone -> ScheduledAsk.notify(runtime.context, "${agent.name} is done", reply ?: "Open the chat to see what it did")
+        val phone = phoneUsed()
+        if (looked.isNotEmpty()) entries += ChatEntry.Preview(nextId++, looked.toList().takeLast(4))
+        looked.clear()
+        turnEnded()
+        // Saved files take the launcher a moment to load: look once they have.
+        main.postDelayed({ noteMade() }, MADE_DELAY)
+        val said = (entries.lastOrNull { it is ChatEntry.Assistant } as ChatEntry.Assistant?)?.text
+        val reply = said?.lineSequence()?.firstOrNull { it.isNotBlank() }
+        when {
+            watched -> {}
+            // It was in another app for the user: back to the chat, where its reply is.
+            phone && returnWhenDone ->
+                runCatching {
+                    runtime.context.startActivity(
+                        android.content.Intent(runtime.context, dev.omalauncher.MainActivity::class.java)
+                            .putExtra(ScheduledAsk.OPEN_CHAT, true)
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
                 }
+            // Or its reply over the app they're in, with the way back to the chat.
+            phone && AndroidBridge.screen?.reply(ASSISTANT, plainText(said ?: "Done."), done = true) == true -> {}
+            notifyDone -> ScheduledAsk.notify(runtime.context, "$ASSISTANT is done", reply ?: "Open the chat to see what it did")
+        }
     }
 
     /** Whether this turn used the phone: by its own steps (Claude, Codex) or the bridge (any agent). */
@@ -654,7 +662,7 @@ class AgentSession(
 
     /** What the agent says mid-turn, over the app it's working in while the user isn't in the chat. */
     private fun sayOverPhone(text: String) {
-        if (!watched && phoneUsed()) AndroidBridge.screen?.reply(agent.name, plainText(text), done = false)
+        if (!watched && phoneUsed()) AndroidBridge.screen?.reply(ASSISTANT, plainText(text), done = false)
     }
 
     /** Your name and what the chat remembers, for the agents that take instructions only in their messages. */
@@ -703,29 +711,20 @@ class AgentSession(
         val more = entries.count { it is ChatEntry.User } > 1
         val first = if (more) "" else instructions().takeIf { it.isNotBlank() }?.let { "$it\n\n" }.orEmpty()
         val message = first + if (more && agent.bin !in CONTINUES) withHistory(prompt) else prompt
-        val p =
-            runCatching { runtime.proot.process(inAgentHome(headless(message, more))).start() }.getOrElse {
-                entries += ChatEntry.Problem(nextId++, "${agent.name} couldn't start: ${it.message}")
-                turnEnded()
-                return
-            }
-        process = p
-        streaming = null
+        val p = launch(inAgentHome(headless(message, more))) ?: return
         step = "thinking"
         thread(name = "${agent.bin}-chat", isDaemon = true) {
-            val err = StringBuilder()
-            val errors = thread(name = "${agent.bin}-stderr", isDaemon = true) { runCatching { p.errorStream.bufferedReader().forEachLine { synchronized(err) { if (err.length < 8000) err.append(it).append('\n') } } } }
+            // Its errors come on the same stream (Proot.process merges them), so they read as its reply.
             val out = StringBuilder()
             runCatching {
                 p.inputStream.bufferedReader().forEachLine { line ->
                     out.append(line.replace(TERMINAL_CODES, "")).append('\n')
                     // Cursor's answer is one JSON object at the end; the others' text shows as it comes.
                     val so = out.toString().trim()
-                    if (agent.bin != "cursor-agent" && so.isNotEmpty()) main.post { if (process === p) plainReply(so) }
+                    if (agent.bin != "cursor-agent" && so.isNotEmpty()) main.post { if (process === p) stream(so) }
                 }
             }.onFailure { Log.w(TAG, "${agent.bin} read stopped", it) }
             val code = runCatching { p.waitFor() }.getOrDefault(-1)
-            errors.join(1000)
             main.post {
                 if (process !== p) return@post
                 process = null
@@ -736,33 +735,34 @@ class AgentSession(
                         text = o.optString("result", text).trim()
                     }
                 }
-                val problem = synchronized(err) { err.toString() }.replace(TERMINAL_CODES, "").trim()
-                needsSignIn = SIGN_IN.containsMatchIn(text + "\n" + problem)
-                when {
-                    text.isNotEmpty() -> plainReply(text)
-                    !needsSignIn -> entries += ChatEntry.Problem(nextId++, problem.lines().takeLast(6).joinToString("\n").ifBlank { "${agent.name} gave no answer (exit $code)" })
-                }
-                streaming = null
+                needsSignIn = SIGN_IN.containsMatchIn(text)
+                if (text.isNotEmpty()) stream(text) else entries += ChatEntry.Problem(nextId++, "$ASSISTANT gave no answer (exit $code)")
                 finishTurn()
             }
         }
     }
 
-    /** The reply so far of a [runPlain] turn, in one line of the chat that grows. */
-    private fun plainReply(text: String) {
-        val s = streaming
-        if (s == null) {
-            val entry = ChatEntry.Assistant(nextId++, text)
-            streaming = entry
-            entries += entry
-        } else {
-            val idx = entries.indexOf(s)
-            if (idx < 0) return
-            entries[idx] = ChatEntry.Assistant(s.id, text)
-            streaming = entries[idx] as ChatEntry.Assistant
-        }
+    /**
+     * The reply so far, in one line of the chat that grows: re-sent whole each time, it replaces the line this turn is
+     * writing (a new entry, so Compose sees it), or starts one.
+     */
+    private fun stream(text: String) {
+        val idx = streaming?.let { entries.indexOf(it) } ?: -1
+        val entry = ChatEntry.Assistant(if (idx >= 0) entries[idx].id else nextId++, text)
+        if (idx >= 0) entries[idx] = entry else entries += entry
+        streaming = entry
         sayOverPhone(text)
     }
+
+    /** Starts this turn's process for [command]; null, said in the chat and the turn over, if it can't. */
+    private fun launch(command: String): Process? =
+        runCatching { runtime.proot.process(command).start() }
+            .onSuccess { process = it }
+            .getOrElse {
+                entries += ChatEntry.Problem(nextId++, "$ASSISTANT couldn't start: ${it.message}")
+                turnEnded()
+                null
+            }
 
     /** Runs one Codex turn on [prompt], resuming the conversation; its events come back through [codex]. */
     private fun runCodex(prompt: String) {
@@ -775,13 +775,7 @@ class AgentSession(
                 "--dangerously-bypass-approvals-and-sandbox -c " + shellQuote("developer_instructions=$toml") +
                 (sessionId?.let { " resume " + shellQuote(it) } ?: "") +
                 " " + shellQuote(if (prompt.startsWith("-")) " $prompt" else prompt) + " < /dev/null"
-        val p =
-            runCatching { runtime.proot.process(cmd).start() }.getOrElse {
-                entries += ChatEntry.Problem(nextId++, "${agent.name} couldn't start: ${it.message}")
-                turnEnded()
-                return
-            }
-        process = p
+        val p = launch(cmd) ?: return
         codexSteps.clear()
         thread(name = "codex-stdout", isDaemon = true) {
             var lastError: String? = null
@@ -800,7 +794,7 @@ class AgentSession(
                 if (process !== p) return@post
                 process = null
                 // Gone without saying the turn is over: what it said last is the best why.
-                if (thinking) codex(CodexEvent.Failed(error ?: "${agent.name} stopped unexpectedly. Send a message to try again."))
+                if (thinking) codex(CodexEvent.Failed(error ?: "$ASSISTANT stopped unexpectedly. Send a message to try again."))
             }
         }
     }
@@ -857,9 +851,14 @@ class AgentSession(
         }
     }
 
-    private fun turnEnded() {
+    /** Lets go of [keepAwake]'s hold: at the end of a turn, or when a session that was kept awake closes before one. */
+    private fun letSleep() {
         awake?.takeIf { it.isHeld }?.release()
         awake = null
+    }
+
+    private fun turnEnded() {
+        letSleep()
         thinking = false
         streaming = null
         phoneAction = null
@@ -877,22 +876,7 @@ class AgentSession(
         for (i in 0 until content.length()) {
             val b = content.optJSONObject(i) ?: continue
             when (b.optString("type")) {
-                "text" -> {
-                    val text = b.optString("text")
-                    if (text.isBlank()) continue
-                    val s = streaming
-                    if (s == null) {
-                        val entry = ChatEntry.Assistant(nextId++, text)
-                        streaming = entry
-                        entries += entry
-                    } else {
-                        // Re-emitted whole each chunk; replace, and refresh the list so Compose sees it.
-                        val idx = entries.indexOf(s)
-                        if (idx >= 0) entries[idx] = ChatEntry.Assistant(s.id, text)
-                        streaming = entries[idx] as ChatEntry.Assistant
-                    }
-                    sayOverPhone(text)
-                }
+                "text" -> b.optString("text").takeIf { it.isNotBlank() }?.let(::stream)
                 "tool_use" -> tool(b)
             }
         }
@@ -989,10 +973,10 @@ class AgentSession(
         val simple = a.questions.size == 1 && !q.multi
         if (usedPhone) AndroidBridge.screen?.status("waiting for your answer…")
         val shown =
-            AndroidBridge.screen?.ask("${agent.name} asks", q.text.ifBlank { q.header }, if (simple) q.options else emptyList()) { pick ->
+            AndroidBridge.screen?.ask("$ASSISTANT asks", q.text.ifBlank { q.header }, if (simple) q.options else emptyList()) { pick ->
                 main.post { if (pick != null && ask === a) answer(listOf(listOf(pick))) }
             } == true
-        if (!shown && notifyDone) ScheduledAsk.notify(runtime.context, "${agent.name} has a question", q.text.ifBlank { "Open the chat to answer it" })
+        if (!shown && notifyDone) ScheduledAsk.notify(runtime.context, "$ASSISTANT has a question", q.text.ifBlank { "Open the chat to answer it" })
     }
 
     private fun parseAsk(

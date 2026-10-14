@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -13,7 +12,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.dp
 import dev.omalauncher.Runtime
 import java.io.File
@@ -128,18 +126,6 @@ private fun MemoryEditor(
             TextButton("save", if (text.isNotBlank()) Palette.accent else Palette.muted, Modifier.weight(1f)) { if (text.isNotBlank()) onSave(text) }
         },
     ) {
-        BasicTextField(
-            value = text,
-            onValueChange = { text = it },
-            modifier = Modifier.fillMaxWidth().frame(1.dp, Palette.border, Palette.surface, radius = 16.dp).padding(14.dp),
-            minLines = 2,
-            maxLines = 5,
-            textStyle = Mono.copy(fontSize = TextSize.Item, color = Palette.foreground),
-            cursorBrush = SolidColor(Palette.accent),
-            decorationBox = { inner ->
-                if (text.isEmpty()) BasicText("For example: I'm vegetarian, my partner is Sam", style = Mono.copy(color = Palette.muted, fontSize = TextSize.Item))
-                inner()
-            },
-        )
+        Field(text, { text = it }, "For example: I'm vegetarian, my partner is Sam", minLines = 2, maxLines = 5)
     }
 }

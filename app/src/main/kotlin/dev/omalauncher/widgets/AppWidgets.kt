@@ -75,9 +75,12 @@ class AppWidgets(
     /** The widgets the phone's apps offer, by app and then name. */
     fun providers(): List<AppWidgetProviderInfo> {
         val pm = context.packageManager
+        // Each label looked up once: a comparator would ask the system again on every comparison.
         return manager.installedProviders
             .filter { it.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_HIDE_FROM_PICKER == 0 }
-            .sortedWith(compareBy({ appLabel(it).lowercase() }, { it.loadLabel(pm).lowercase() }))
+            .map { Triple(it, appLabel(it).lowercase(), it.loadLabel(pm).lowercase()) }
+            .sortedWith(compareBy({ it.second }, { it.third }))
+            .map { it.first }
     }
 
     /** The name of the app [info]'s widget comes from. */

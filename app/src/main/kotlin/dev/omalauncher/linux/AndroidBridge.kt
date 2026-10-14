@@ -189,9 +189,7 @@ class AndroidBridge(
                 ?: return 1 to "android: no app called \"$name\"; see android apps"
         screen?.status("opening ${app.label}…")
         apps.open(app)
-        // With full control on, show what opened, as the actions do.
-        val shown = screen?.run("screen", emptyList())?.second
-        return 0 to "opened ${app.label}" + (shown?.let { "\n$it" } ?: "")
+        return withScreen("opened ${app.label}")
     }
 
     /** Opens the web app in [path] (a directory with an index.html), as the app list does. */
@@ -203,33 +201,31 @@ class AndroidBridge(
         val dir = if (path.startsWith("/")) path else "${cwd.trimEnd('/')}/$path"
         if (!proot.hostFile("$dir/index.html").isFile) return 1 to "android: no index.html in $dir"
         dev.omalauncher.WebAppActivity.open(context, dir.trimEnd('/'))
-        val shown = screen?.run("screen", emptyList())?.second
-        return 0 to "opened $dir" + (shown?.let { "\n$it" } ?: "")
+        return withScreen("opened $dir")
     }
 
     /** Sets an alarm in the clock app, as its own "set an alarm" does: `alarm 7:30 [label]`. */
     private fun alarm(args: List<String>): Pair<Int, String> {
         val (h, m) = clockOf(args.firstOrNull()) ?: return 2 to "usage: android alarm <HH:MM> [label]"
-        val label = args.drop(1).joinToString(" ")
-        val intent =
-            Intent(AlarmClock.ACTION_SET_ALARM)
-                .putExtra(AlarmClock.EXTRA_HOUR, h)
-                .putExtra(AlarmClock.EXTRA_MINUTES, m)
-                .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
-                .apply { if (label.isNotBlank()) putExtra(AlarmClock.EXTRA_MESSAGE, label) }
-        return start(intent, "alarm set for %02d:%02d".format(h, m) + label.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty())
+        val intent = Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, h).putExtra(AlarmClock.EXTRA_MINUTES, m)
+        return clockApp(intent, args, "alarm set for %02d:%02d".format(h, m))
     }
 
     /** Starts a timer in the clock app: `timer 5m [label]`, `timer 1h30m`, `timer 90` (seconds). */
     private fun timer(args: List<String>): Pair<Int, String> {
         val seconds = durationOf(args.firstOrNull()) ?: return 2 to "usage: android timer <90 | 5m | 1h30m> [label]"
+        return clockApp(Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, seconds), args, "timer started for ${seconds / 60}m ${seconds % 60}s")
+    }
+
+    /** Hands [intent] to the clock app without its UI, labelled with [args] after the first. */
+    private fun clockApp(
+        intent: Intent,
+        args: List<String>,
+        done: String,
+    ): Pair<Int, String> {
         val label = args.drop(1).joinToString(" ")
-        val intent =
-            Intent(AlarmClock.ACTION_SET_TIMER)
-                .putExtra(AlarmClock.EXTRA_LENGTH, seconds)
-                .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
-                .apply { if (label.isNotBlank()) putExtra(AlarmClock.EXTRA_MESSAGE, label) }
-        return start(intent, "timer started for ${seconds / 60}m ${seconds % 60}s" + label.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty())
+        if (label.isNotBlank()) intent.putExtra(AlarmClock.EXTRA_MESSAGE, label)
+        return start(intent.putExtra(AlarmClock.EXTRA_SKIP_UI, true), done + if (label.isNotBlank()) " ($label)" else "")
     }
 
     /** The dialer with [who]'s number in it (a number, or a contact's name): one tap on Call calls, as the user would. */
@@ -364,11 +360,11 @@ class AndroidBridge(
             media.control(command)
             SystemClock.sleep(400)
         }
-        val now = media.value() as? Obj
-        val f = now?.fields.orEmpty()
-        val title = f["title"]?.toString()?.takeIf { it.isNotBlank() && it != "null" } ?: return 0 to "nothing is playing"
-        val artist = f["artist"]?.toString()?.takeIf { it.isNotBlank() && it != "null" }
-        val app = f["app"]?.toString()?.takeIf { it.isNotBlank() && it != "null" }
+        val f = (media.value() as? Obj)?.fields.orEmpty()
+        fun text(key: String) = f[key]?.toString()?.takeIf { it.isNotBlank() && it != "null" }
+        val title = text("title") ?: return 0 to "nothing is playing"
+        val artist = text("artist")
+        val app = text("app")
         return 0 to (if (f["playing"]?.truthy == true) "playing: " else "paused: ") + title + (artist?.let { " · $it" } ?: "") + (app?.let { " ($it)" } ?: "")
     }
 
@@ -470,7 +466,12 @@ class AndroidBridge(
     ): Pair<Int, String> {
         val started = runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         if (started.isFailure) return 1 to "android: no app on the phone does that (${started.exceptionOrNull()?.message})"
-        val shown = if (show) screen?.run("screen", emptyList())?.second else null
+        return if (show) withScreen(done) else 0 to done
+    }
+
+    /** [done], then what's on screen after it when full control is on, as actions print. */
+    private fun withScreen(done: String): Pair<Int, String> {
+        val shown = screen?.run("screen", emptyList())?.second
         return 0 to done + (shown?.let { "\n$it" } ?: "")
     }
 
@@ -609,17 +610,15 @@ fun openAccessibilitySettings(
     context: Context,
     service: String,
 ) {
+    fun open(intent: Intent) = runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
     val component = ComponentName(context.packageName, service)
-    val details =
-        Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS").putExtra(Intent.EXTRA_COMPONENT_NAME, component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    if (runCatching { context.startActivity(details) }.isSuccess) return
+    if (open(Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS").putExtra(Intent.EXTRA_COMPONENT_NAME, component))) return
     val key = component.flattenToString()
-    val list =
+    open(
         Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
             .putExtra(":settings:fragment_args_key", key)
-            .putExtra(":settings:show_fragment_args", Bundle().apply { putString(":settings:fragment_args_key", key) })
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    runCatching { context.startActivity(list) }
+            .putExtra(":settings:show_fragment_args", Bundle().apply { putString(":settings:fragment_args_key", key) }),
+    )
 }
 
 private const val SCHEDULE_USAGE = "usage: android schedule [daily] <HH:MM | \"yyyy-MM-dd HH:MM\" | 20m | 1h30m> <task>"

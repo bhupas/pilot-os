@@ -121,9 +121,6 @@ class Style(
         value: (S) -> T,
     ) = settings.fold(this) { acc, s -> acc.with(s, value(s)) }
 
-    /** The value [settings] share, or null where style.toml sets them apart. */
-    fun <T : Any> common(settings: List<Setting<T>>): T? = settings.map { this[it] }.distinct().singleOrNull()
-
     override fun equals(other: Any?) = other is Style && StyleFile.ALL.all { this[it] == other[it] }
 
     override fun hashCode() = StyleFile.ALL.map { this[it] }.hashCode()

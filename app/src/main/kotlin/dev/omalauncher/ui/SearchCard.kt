@@ -34,7 +34,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
-import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.Manifest
 import android.content.ContentUris
@@ -69,6 +68,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -128,9 +128,14 @@ internal fun SearchCard(
             battery.level in 1..LOW_BATTERY && !battery.charging -> GlancePage.Battery
             else -> null
         }
-    // It opens on what matters now (music while something plays), each time it shows, and turns to it when that changes.
-    val pager = rememberPagerState(initialPage = front?.let(pages::indexOf)?.coerceAtLeast(0) ?: 0) { pages.size }
-    LaunchedEffect(front) { front?.let(pages::indexOf)?.takeIf { it >= 0 && it != pager.currentPage }?.let { pager.animateScrollToPage(it, animationSpec = Motion.spatial()) } }
+    // Back in the bar (after the app list or the chat), it's on the page it was on; it turns by itself only when what
+    // matters now changes (music starting), not each time it comes back.
+    val pager = rememberPagerState(initialPage = (lastGlance?.takeIf(pages::contains) ?: front)?.let(pages::indexOf)?.coerceAtLeast(0) ?: 0) { pages.size }
+    LaunchedEffect(front) {
+        if (front == lastFront) return@LaunchedEffect
+        lastFront = front
+        front?.let(pages::indexOf)?.takeIf { it >= 0 && it != pager.currentPage }?.let { pager.animateScrollToPage(it, animationSpec = Motion.spatial()) }
+    }
     // A light tick as a swipe turns the page, none when the card turns by itself.
     val haptics = rememberHaptics()
     val dragged by pager.interactionSource.collectIsDraggedAsState()
@@ -139,6 +144,7 @@ internal fun SearchCard(
     // the weather the next hours, the battery its saver and health. Up is the app list's, from anywhere on the card.
     var flipped by remember { mutableStateOf(false) }
     val showing = pages.getOrNull(pager.currentPage)
+    SideEffect { showing?.let { lastGlance = it } }
     LaunchedEffect(pager.currentPage) { flipped = false }
     val flip = with(LocalDensity.current) { FLIP_DISTANCE.toPx() }
     // Glass, as home's other cards.
@@ -177,10 +183,13 @@ internal fun SearchCard(
                     GlancePage.Date -> DatePage(runtime, upcoming = back)
                     GlancePage.Agent -> AgentPage(runtime, chat)
                     GlancePage.Weather ->
-                        WeatherPage(runtime, back) {
+                        WeatherPage(back) {
                             flipped = !flipped
                             haptics.tick()
                         }
+                    GlancePage.Clock -> ClockPage(runtime)
+                    GlancePage.Dino -> DinoGame()
+                    GlancePage.Reaction -> ReactionGame()
                     GlancePage.Battery -> BatteryPage(battery, back)
                     GlancePage.Music -> MusicPage(media, music)
                     GlancePage.Toggles -> QuickToggles(framed = false) {}
@@ -199,6 +208,10 @@ internal fun SearchCard(
         }
     }
 }
+
+/** The page the glance card showed last, and what mattered most then: kept while the bar shows something else. */
+private var lastGlance: GlancePage? = null
+private var lastFront: GlancePage? = null
 
 /** The pages with a second side, a swipe down away. */
 private val TwoSided = setOf(GlancePage.Date, GlancePage.Weather, GlancePage.Battery)
@@ -227,14 +240,20 @@ enum class GlancePage(
 ) {
     Date("date", "date, next event and alarm", Icons.Calendar),
     Agent("agent", "what the agent is doing", Icons.Agent),
-    Weather("weather", "clock", Icons.Timer),
+    Weather("weather", "weather", Icons.Globe),
+    Clock("clock", "world clock", Icons.Timer),
     Battery("battery", "battery", Icons.Bolt),
     Music("music", "what's playing", Icons.Play),
     Toggles("toggles", "quick toggles", Icons.Wifi),
+    Dino("dino", "dino game", Icons.Play),
+    Reaction("reaction", "reaction game", Icons.Touch),
     ;
 
     companion object {
         fun of(id: String) = entries.firstOrNull { it.id == id }
+
+        /** Off until turned on in settings: the card starts with the date, the assistant, weather, music and toggles. */
+        val OFF_BY_DEFAULT = setOf(Battery, Clock, Dino, Reaction)
     }
 }
 
@@ -317,12 +336,7 @@ private fun DatePage(
 ) {
     val context = LocalContext.current
     val haptics = rememberHaptics()
-    val now by produceState(LocalDateTime.now()) {
-        while (true) {
-            value = LocalDateTime.now()
-            delay(60_000 - System.currentTimeMillis() % 60_000)
-        }
-    }
+    val now = rememberNow()
     val locale = Locale.getDefault()
     val days = now.toLocalDate().lengthOfYear()
     // The next event in the coming week, when the calendar may be read (settings › permissions).
@@ -350,15 +364,9 @@ private fun DatePage(
             )
         }
     }
-    AnimatedContent(
+    Sides(
         upcoming,
-        transitionSpec = {
-            val up = if (targetState) 1 else -1
-            (slideInVertically(Motion.spatial()) { -it * up } + fadeIn(Motion.fade())) togetherWith (slideOutVertically(Motion.spatial()) { it * up } + fadeOut(Motion.fade()))
-        },
-        label = "date",
-    ) { coming ->
-        if (coming) {
+        other = {
             val e = event
             Glance(
                 Icons.Calendar,
@@ -367,7 +375,8 @@ private fun DatePage(
                 onClick = { openCalendar(runtime, context) },
                 end = end,
             )
-        } else {
+        },
+        front = {
             Glance(
                 Icons.Calendar,
                 sentenceCase(now.format(DateTimeFormatter.ofPattern("EEEE", locale))),
@@ -382,8 +391,8 @@ private fun DatePage(
                 progress = now.dayOfYear / days.toFloat(),
                 end = end,
             )
-        }
-    }
+        },
+    )
 }
 
 /** When an event starts, said shortly: the time today, "Tomorrow 09:00", or the weekday and time. */
@@ -430,7 +439,7 @@ private fun nextEvent(context: Context): Pair<String, Long>? {
 }
 
 /** The battery as the glance card shows it, from Android's sticky battery broadcast. */
-private data class BatteryInfo(
+internal data class BatteryInfo(
     /** 0 until known. */
     val level: Int = 0,
     val charging: Boolean = false,
@@ -445,7 +454,7 @@ private data class BatteryInfo(
 
 /** The battery, kept up to date. */
 @Composable
-private fun rememberBattery(): androidx.compose.runtime.State<BatteryInfo> {
+internal fun rememberBattery(): androidx.compose.runtime.State<BatteryInfo> {
     val context = LocalContext.current
     val battery = remember { mutableStateOf(BatteryInfo()) }
     DisposableEffect(context) {
@@ -493,7 +502,7 @@ private fun AgentPage(
     runtime: Runtime,
     session: AgentSession?,
 ) {
-    val name = runtime.chatAgent().name
+    val name = ASSISTANT
     val working = session?.thinking == true
     val now by produceState(SystemClock.elapsedRealtime(), working) {
         while (working) {
@@ -552,26 +561,14 @@ private val Fahrenheit = setOf("united states", "united states of america", "lib
 /** The weather at [place] (a city, or "" for where the phone is, located by its IP as the widget does); null offline. */
 private fun fetchWeather(place: String): Weather? =
     runCatching {
-        val url = "https://wttr.in/" + java.net.URLEncoder.encode(place, "UTF-8").replace("+", "%20") + "?format=j1"
-        val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-        conn.connectTimeout = 8000
-        conn.readTimeout = 8000
-        conn.setRequestProperty("User-Agent", "curl")
-        val json = org.json.JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+        val json = org.json.JSONObject(wttr(place, "j1"))
         val now = json.getJSONArray("current_condition").getJSONObject(0)
         val days = json.getJSONArray("weather")
         val area = json.getJSONArray("nearest_area").getJSONObject(0)
         val f = area.getJSONArray("country").getJSONObject(0).getString("value").trim().lowercase() in Fahrenheit
         val unit = if (f) "F" else "C"
         // The place's time zone, which wttr says on its own ("Asia/Kathmandu"), for its clock.
-        val zone =
-            runCatching {
-                val z = java.net.URL("https://wttr.in/" + java.net.URLEncoder.encode(place, "UTF-8").replace("+", "%20") + "?format=%25Z").openConnection() as java.net.HttpURLConnection
-                z.connectTimeout = 8000
-                z.readTimeout = 8000
-                z.setRequestProperty("User-Agent", "curl")
-                z.inputStream.bufferedReader().use { it.readText() }.trim().also { java.time.ZoneId.of(it) }
-            }.getOrNull()
+        val zone = runCatching { wttr(place, "%25Z").trim().also { java.time.ZoneId.of(it) } }.getOrNull()
         val localHour = zone?.let { java.time.ZonedDateTime.now(java.time.ZoneId.of(it)).hour } ?: java.time.LocalTime.now().hour
         // The coming 3-hour steps from today's and tomorrow's, from the one after now there.
         val steps =
@@ -594,18 +591,31 @@ private fun fetchWeather(place: String): Weather? =
         )
     }.getOrNull()
 
+/** wttr.in's answer for [place] in [format] ("j1", or "%25Z" for its time zone). Blocking. */
+private fun wttr(
+    place: String,
+    format: String,
+): String {
+    val conn = java.net.URL("https://wttr.in/" + java.net.URLEncoder.encode(place, "UTF-8").replace("+", "%20") + "?format=" + format).openConnection() as java.net.HttpURLConnection
+    conn.connectTimeout = 8000
+    conn.readTimeout = 8000
+    conn.setRequestProperty("User-Agent", "curl")
+    return conn.inputStream.bufferedReader().use { it.readText() }
+}
+
 /** [place]'s weather, fetched now and every half hour while shown, the last one at once. */
 @Composable
 private fun rememberWeather(place: String): androidx.compose.runtime.State<Weather?> =
     produceState(lastWeather[place]?.second, place) {
         while (true) {
             val last = lastWeather[place]
-            if (last == null || System.currentTimeMillis() - last.first > WEATHER_EVERY) {
-                withContext(Dispatchers.IO) { fetchWeather(place) }?.let {
-                    lastWeather[place] = System.currentTimeMillis() to it
-                    value = it
+            // Set each time, cached or not: the place may have changed since the last value, which was another's.
+            value =
+                if (last != null && System.currentTimeMillis() - last.first <= WEATHER_EVERY) {
+                    last.second
+                } else {
+                    withContext(Dispatchers.IO) { fetchWeather(place) }?.also { lastWeather[place] = System.currentTimeMillis() to it } ?: last?.second
                 }
-            }
             delay(WEATHER_EVERY)
         }
     }
@@ -615,95 +625,51 @@ private fun rememberWeather(place: String): androidx.compose.runtime.State<Weath
 private fun placeTime(zone: String?): String? {
     zone ?: return null
     val context = LocalContext.current
-    val minute by produceState(System.currentTimeMillis()) {
-        while (true) {
-            delay(60_000 - System.currentTimeMillis() % 60_000)
-            value = System.currentTimeMillis()
-        }
-    }
-    val time = java.time.Instant.ofEpochMilli(minute).atZone(java.time.ZoneId.of(zone))
+    val time = rememberNow().atZone(java.time.ZoneId.systemDefault()).withZoneSameInstant(java.time.ZoneId.of(zone))
     return time.format(DateTimeFormatter.ofPattern(if (android.text.format.DateFormat.is24HourFormat(context)) "HH:mm" else "h:mm a"))
 }
 
-/**
- * The clock page: up to two places (where the phone is, or those picked in settings), each its time, large, over its
- * name and temperature; one place, its weather in full. A tap on a place turns the page to that place's weather and
- * next hours ([onTurn]); a tap there turns it back.
- */
+/** The weather where the phone is (or the place picked): its sky and temperature; tapped or swiped down, its next hours. */
 @Composable
 private fun WeatherPage(
-    runtime: Runtime,
     later: Boolean,
     onTurn: () -> Unit,
 ) {
-    val places = LauncherStyle.weatherPlaces
-    val first by rememberWeather(places[0])
-    val second = places[1].takeIf { it.isNotBlank() }?.let { rememberWeather(it).value }
-    // The place the other side is about: the one tapped.
-    var focus by remember { mutableIntStateOf(0) }
-    val w = first
+    val weather by rememberWeather(LauncherStyle.weatherPlaces[0])
+    val w = weather
     if (w == null) {
         Glance(Icons.Globe, "Weather", "Finding the weather…")
         return
     }
-    val shown = if (focus == 1 && second != null) second else w
     Sides(
         later,
         front = {
-            if (second != null) {
-                // Two places, side by side: each its time large, its sky, name and temperature small under it.
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    listOf(w, second).forEachIndexed { i, place ->
-                        val press = remember { MutableInteractionSource() }
-                        Row(
-                            Modifier.weight(1f).pressScale(press, to = 0.96f).clip(LauncherStyle.shape(16.dp)).clickable(press, null) {
-                                focus = i
-                                onTurn()
-                            },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(Modifier.size(38.dp).clip(CircleShape).background(Palette.accent.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                                WeatherGlyph(place.code, place.night, Modifier.size(22.dp))
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                BasicText(placeTime(place.zone) ?: "${place.temp}°", style = Mono.copy(fontSize = 20.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold), maxLines = 1)
-                                BasicText("${place.place} · ${place.temp}°", style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                }
-            } else {
-                Glance(
-                    Icons.Globe,
-                    w.sky,
-                    listOfNotNull(w.place, "feels ${w.feels}°", if (w.rain >= 20) "rain ${w.rain}%" else null).joinToString(" · "),
-                    onClick = {
-                        focus = 0
-                        onTurn()
-                    },
-                    lead = { WeatherGlyph(w.code, w.night, Modifier.size(26.dp)) },
-                ) {
-                    Column(horizontalAlignment = Alignment.End) {
-                        BasicText("${w.temp}°", style = Mono.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold))
-                        BasicText("↑${w.high}° ↓${w.low}°", style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
-                    }
+            Glance(
+                Icons.Globe,
+                w.sky,
+                listOfNotNull(w.place, "feels ${w.feels}°", if (w.rain >= 20) "rain ${w.rain}%" else null).joinToString(" · "),
+                onClick = onTurn,
+                lead = { WeatherGlyph(w.code, w.night, Modifier.size(26.dp)) },
+            ) {
+                Column(horizontalAlignment = Alignment.End) {
+                    BasicText("${w.temp}°", style = Mono.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold))
+                    BasicText("↑${w.high}° ↓${w.low}°", style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
                 }
             }
         },
         other = {
-            // The tapped place's weather: how it is and feels, then its next hours across.
+            // How it is and feels, then the next hours across.
             Row(Modifier.fillMaxWidth().clickable(onClick = onTurn), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    BasicText("${shown.place} · ${shown.temp}°", style = Mono.copy(fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    BasicText("${w.place} · ${w.temp}°", style = Mono.copy(fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     BasicText(
-                        listOfNotNull(shown.sky, "feels ${shown.feels}°", if (shown.rain >= 20) "rain ${shown.rain}%" else null).joinToString(" · "),
+                        listOfNotNull(w.sky, "feels ${w.feels}°", if (w.rain >= 20) "rain ${w.rain}%" else null).joinToString(" · "),
                         style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                for (h in shown.next.take(3)) {
+                for (h in w.next.take(3)) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         BasicText(h.hour, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
                         WeatherGlyph(h.code, night = h.hour.toInt() !in 6..20, Modifier.padding(vertical = 2.dp).size(18.dp))
@@ -713,6 +679,72 @@ private fun WeatherPage(
             }
         },
     )
+}
+
+/**
+ * The world clock: where the phone is (or the place picked) beside a second place, each its time large over its name
+ * and temperature. A tap on a place changes it; with no second place yet, that half adds one, for someone far away.
+ */
+@Composable
+private fun ClockPage(runtime: Runtime) {
+    val places = LauncherStyle.weatherPlaces
+    val here by rememberWeather(places[0])
+    val there = places[1].takeIf { it.isNotBlank() }?.let { rememberWeather(it).value }
+    var editing by remember { mutableStateOf<Int?>(null) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Where the phone is keeps the phone's own time, before and without the weather.
+        PlaceClock(here, if (places[0].isBlank()) java.time.ZoneId.systemDefault().id else here?.zone, places[0].ifBlank { "Here" }, Modifier.weight(1f)) { editing = 0 }
+        if (places[1].isBlank()) {
+            PlaceClock(null, null, "Add a place", Modifier.weight(1f), add = true) { editing = 1 }
+        } else {
+            PlaceClock(there, there?.zone, places[1], Modifier.weight(1f)) { editing = 1 }
+        }
+    }
+    editing?.let { i ->
+        TextDialog(
+            if (i == 0) "Your place" else "Second place",
+            places[i],
+            "save",
+            hint = if (i == 0) "A city, or empty for where you are" else "A city, or empty for none",
+            allowBlank = true,
+            onDismiss = { editing = null },
+        ) { place ->
+            editing = null
+            runtime.themes.setWeatherPlace(i, place)
+        }
+    }
+}
+
+/** One place on the world clock: its sky in a circle, its time large ("…" until known), its name and temperature. */
+@Composable
+private fun PlaceClock(
+    weather: Weather?,
+    zone: String?,
+    name: String,
+    modifier: Modifier,
+    add: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val press = remember { MutableInteractionSource() }
+    Row(modifier.pressScale(press).clip(LauncherStyle.shape(16.dp)).clickable(press, null, onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(38.dp).clip(CircleShape).background(Palette.accent.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+            when {
+                add -> Image(Icons.Plus, null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(Palette.accent))
+                weather != null -> WeatherGlyph(weather.code, weather.night, Modifier.size(22.dp))
+                else -> Image(Icons.Globe, null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(Palette.accent))
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            BasicText(if (add) name else placeTime(zone) ?: "…", style = Mono.copy(fontSize = if (add) Mono.fontSize else 20.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold), maxLines = 1)
+            BasicText(
+                if (add) "its time and weather" else listOfNotNull(weather?.place ?: name, weather?.let { "${it.temp}°" }).joinToString(" · "),
+                style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
 }
 
 /** wttr's weather codes, by the sky they draw. */
@@ -873,7 +905,7 @@ private fun BatteryPage(
 
 /** How the phone is online, said shortly, kept up to date. */
 @Composable
-private fun rememberConnection(): androidx.compose.runtime.State<String> {
+internal fun rememberConnection(): androidx.compose.runtime.State<String> {
     val context = LocalContext.current
     val state = remember { mutableStateOf("Offline") }
     DisposableEffect(context) {
@@ -882,7 +914,7 @@ private fun rememberConnection(): androidx.compose.runtime.State<String> {
             state.value =
                 when {
                     caps == null -> "Offline"
-                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi connected"
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> ON_WIFI
                     caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "Mobile data"
                     caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
                     else -> "Online"
@@ -903,6 +935,9 @@ private fun rememberConnection(): androidx.compose.runtime.State<String> {
     }
     return state
 }
+
+/** What [rememberConnection] says on Wi-Fi. */
+internal const val ON_WIFI = "Wi-Fi connected"
 
 /**
  * What's playing: its cover in the circle, the track's progress under its artist, and back, play or pause and next.

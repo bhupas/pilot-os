@@ -41,18 +41,24 @@ class Alarm(
     /** Emits whenever an alarm is set, changed, dismissed or goes off. */
     fun updates(): Flow<Value> =
         callbackFlow {
-            val receiver =
-                object : BroadcastReceiver() {
-                    override fun onReceive(
-                        c: Context,
-                        intent: Intent,
-                    ) {
-                        trySend(Unit)
-                    }
-                }
-            val filter = IntentFilter(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED)
-            if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED) else context.registerReceiver(receiver, filter)
+            val receiver = context.onBroadcast(IntentFilter(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED)) { trySend(Unit) }
             trySend(Unit)
             awaitClose { context.unregisterReceiver(receiver) }
         }.conflate().map { value() }.distinctUntilChanged()
+}
+
+/** Calls [changed] on each of [filter]'s broadcasts, from Android only, until the returned receiver is unregistered. */
+internal fun Context.onBroadcast(
+    filter: IntentFilter,
+    changed: () -> Unit,
+): BroadcastReceiver {
+    val receiver =
+        object : BroadcastReceiver() {
+            override fun onReceive(
+                c: Context,
+                intent: Intent,
+            ) = changed()
+        }
+    if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(receiver, filter)
+    return receiver
 }

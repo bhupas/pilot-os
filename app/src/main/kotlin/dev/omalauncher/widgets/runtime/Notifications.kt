@@ -1,9 +1,7 @@
 package dev.omalauncher.widgets.runtime
 
-import android.app.ActivityOptions
 import android.app.Notification
 import android.content.Context
-import android.os.Build
 import android.os.UserHandle
 import android.service.notification.StatusBarNotification
 import dev.omalauncher.widgets.lang.Lst
@@ -29,9 +27,6 @@ class Notifications(
     /** "work" or "clone" for a profile beside the launcher's own, null for its own. */
     private val profile: (UserHandle) -> String?,
 ) {
-    /** App labels by package; the lookup is a binder call. */
-    private val labels = HashMap<String, String>()
-
     /** What a widget lists: not ongoing ones (music, downloads, the launcher's own service) or group headers. */
     private fun shown(): List<StatusBarNotification> {
         val listener = MediaListener.connected ?: return emptyList()
@@ -44,14 +39,6 @@ class Notifications(
 
     private fun text(sbn: StatusBarNotification) = sbn.notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() }
 
-    private fun label(pkg: String) =
-        labels.getOrPut(pkg) {
-            runCatching {
-                val pm = context.packageManager
-                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
-            }.getOrDefault(pkg)
-        }
-
     fun value(): Value {
         val available = media.granted && MediaListener.connected != null
         val shown = if (available) shown() else emptyList()
@@ -61,7 +48,7 @@ class Notifications(
                 Obj(
                     mapOf(
                         "key" to Str(sbn.key),
-                        "app" to Str(label(sbn.packageName)),
+                        "app" to Str(media.label(sbn.packageName)),
                         "package" to Str(sbn.packageName),
                         // From a work profile or a cloned app; icon is the app's icon from that profile, badge included.
                         "profile" to (kind?.let(::Str) ?: Null),
@@ -91,14 +78,7 @@ class Notifications(
             "open" -> {
                 val intent = sbn.notification.contentIntent ?: return
                 // The launcher is in front, so it may start the app; since Android 14 it has to say so.
-                val options =
-                    if (Build.VERSION.SDK_INT >= 34) {
-                        @Suppress("DEPRECATION")
-                        ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle()
-                    } else {
-                        null
-                    }
-                runCatching { intent.send(context, 0, null, null, null, null, options) }
+                runCatching { intent.send(context, 0, null, null, null, null, media.startFromForeground()) }
                 if (sbn.notification.flags and Notification.FLAG_AUTO_CANCEL != 0) listener.cancelNotification(key)
             }
             "dismiss" -> listener.cancelNotification(key)

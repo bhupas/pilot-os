@@ -5,15 +5,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.border
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.animation.core.animateFloatAsState
 import dev.omalauncher.linux.LinuxState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.foundation.layout.RowScope
 import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
@@ -29,11 +26,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -55,9 +50,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.omalauncher.AndroidApp
 import dev.omalauncher.Runtime
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
 
 /** A page of Android's settings that search finds by its name or what's on it. */
 internal class SystemSetting(
@@ -184,6 +176,16 @@ internal fun BarShortcuts(
         state.query = ""
         state.closeNow()
     }
+
+    // The web's or the agent's shortcut: what's typed is sent there, or before typing it becomes where Enter goes ([to], null
+    // for the agent). In "/" mode it becomes so too, and takes the bar back out of it to what was typed after "/".
+    fun target(
+        to: SearchEngine?,
+        send: () -> Unit,
+    ) {
+        if (slash) state.query = query.trimStart().removePrefix("/").trimStart()
+        if (typing && !slash) send() else runtime.themes.setSearchEngine(to)
+    }
     // Across the card, as wide as the field under it: the first over its agent's mark, the last over the mic.
     Box(Modifier.fillMaxWidth()) {
         Row(
@@ -193,33 +195,16 @@ internal fun BarShortcuts(
         ) {
             for (shortcut in LauncherStyle.barShortcuts) {
                 when (shortcut) {
-                    // In "/" mode, either takes the bar back out of it to what was typed after "/", and becomes where Enter goes.
                     BarShortcut.Search ->
                         Chip("Search ${engine.label}", icon = { TargetIcon(engine.label, tint = shortcutInk(!askHere && !slash)) }, selected = !askHere && !slash) {
-                            when {
-                                slash -> {
-                                    state.query = query.trimStart().removePrefix("/").trimStart()
-                                    runtime.themes.setSearchEngine(engine)
-                                }
-                                typing -> {
-                                    webSearch(context, query)
-                                    done()
-                                }
-                                else -> runtime.themes.setSearchEngine(engine)
+                            target(engine) {
+                                webSearch(context, query)
+                                done()
                             }
                         }
                     BarShortcut.Agent ->
                         if (agent != null) {
-                            Chip("Ask ${agent.name}", icon = { TargetIcon(agent.name, tint = shortcutInk(askHere && !slash)) }, selected = askHere && !slash) {
-                                when {
-                                    slash -> {
-                                        state.query = query.trimStart().removePrefix("/").trimStart()
-                                        runtime.themes.setSearchEngine(null)
-                                    }
-                                    typing -> onAsk()
-                                    else -> runtime.themes.setSearchEngine(null)
-                                }
-                            }
+                            Chip("Ask $ASSISTANT", icon = { TargetIcon(ASSISTANT, tint = shortcutInk(askHere && !slash)) }, selected = askHere && !slash) { target(null, onAsk) }
                         }
                     // On while "/" is typed; tapped again, back to searching what was typed after it.
                     BarShortcut.Commands ->
@@ -300,7 +285,8 @@ internal fun InAppSearchChips(
                 TargetIcon(app.label, tint = shortcutInk(false))
             }
         }) {
-            if (query.isBlank()) runtime.androidApps.open(app) else open(context, search.intent(query.trim()).setPackage(search.pkg))
+            // An app that doesn't take the search (an older version, say) at least opens.
+            if (query.isBlank() || !open(context, search.intent(query.trim()).setPackage(search.pkg))) runtime.androidApps.open(app)
             onDone()
         }
     }
@@ -314,6 +300,18 @@ private class Toggle(
     val tap: () -> Unit,
 )
 
+/** The camera with a flash, asked of Android once: asking every camera each time the toggles show takes a while. */
+private var flashCameraId: String? = null
+private var flashCameraAsked = false
+
+private fun flashCamera(cameras: CameraManager): String? {
+    if (!flashCameraAsked) {
+        flashCameraId = runCatching { cameras.cameraIdList.firstOrNull { cameras.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true } }.getOrNull()
+        flashCameraAsked = true
+    }
+    return flashCameraId
+}
+
 /**
  * Searcho's "/" toggles: the torch, and Android's own panels for Wi-Fi, the internet, Bluetooth,
  * volume and Do Not Disturb, which apps may open but not switch.
@@ -325,7 +323,7 @@ internal fun QuickToggles(
 ) {
     val context = LocalContext.current
     val cameras = remember(context) { context.getSystemService(CameraManager::class.java) }
-    val torchId = remember(cameras) { runCatching { cameras.cameraIdList.firstOrNull { cameras.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true } }.getOrNull() }
+    val torchId = remember(cameras) { flashCamera(cameras) }
     var torch by remember { mutableStateOf(false) }
     DisposableEffect(cameras, torchId) {
         val callback =

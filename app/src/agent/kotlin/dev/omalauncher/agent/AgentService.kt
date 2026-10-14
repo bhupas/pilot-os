@@ -449,7 +449,8 @@ class AgentService :
         try {
             return shot(out)
         } finally {
-            shown?.let { status(it, fade = false) }
+            // Back as it was, unless the status changed meanwhile (the turn ended or was stopped).
+            shown?.takeIf { it == pillText }?.let { status(it, fade = false) }
         }
     }
 

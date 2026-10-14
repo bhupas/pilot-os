@@ -174,6 +174,7 @@ class AndroidAppCatalog(
                 ) = reload()
             }
         if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, profileChanged, Context.RECEIVER_NOT_EXPORTED) else context.registerReceiver(receiver, profileChanged)
+        replate()
         reload()
     }
 
@@ -292,10 +293,17 @@ class AndroidAppCatalog(
 
     /**
      * The pack's look with nothing on it, for the launcher's own glyph icons to sit on, and the ink that reads on it;
-     * null when the pack has no look (or there's no pack).
+     * null when the pack has no look (or there's no pack), and until [replate] has drawn it.
      */
-    var packPlate by mutableStateOf(plate())
+    var packPlate by mutableStateOf<Pair<ImageBitmap, androidx.compose.ui.graphics.Color>?>(null)
         private set
+    private var plating: Job? = null
+
+    /** Draws [packPlate] off the main thread: a pack's first use reads its whole appfilter, thousands of entries in big ones. */
+    private fun replate() {
+        plating?.cancel()
+        plating = scope.launch { packPlate = withContext(iconDispatcher) { plate() } }
+    }
 
     private fun plate(): Pair<ImageBitmap, androidx.compose.ui.graphics.Color>? {
         val bmp = pack?.wrap(Bitmap.createBitmap(iconPx, iconPx, Bitmap.Config.ARGB_8888)) ?: return null
@@ -311,7 +319,7 @@ class AndroidAppCatalog(
         iconPack = name
         prefs.edit().putString(ICON_PACK, name).apply()
         pack = name?.let(::loadPack)
-        packPlate = plate()
+        replate()
         icons.clear()
         masks.clear()
         reload()
@@ -324,14 +332,15 @@ class AndroidAppCatalog(
     private var names: Map<String, String> = emptyMap()
 
     private fun reload(evict: String? = null) {
+        if (evict != null) {
+            // In every profile: an update in one doesn't say which, and reloading an icon is cheap. Here, not in the load
+            // below, which a reload right after this one cancels before it starts.
+            icons.keys.removeAll { it.startsWith("$evict/") }
+            masks.keys.removeAll { it.startsWith("$evict/") }
+        }
         loading?.cancel()
         loading =
             scope.launch {
-                if (evict != null) {
-                    // In every profile: an update in one doesn't say which, and reloading an icon is cheap.
-                    icons.keys.removeAll { it.startsWith("$evict/") }
-                    masks.keys.removeAll { it.startsWith("$evict/") }
-                }
                 val saved = custom.read()
                 var paused = emptySet<Long>()
                 var clones = emptySet<Long>()

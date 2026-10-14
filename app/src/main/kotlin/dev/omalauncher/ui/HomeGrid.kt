@@ -550,11 +550,7 @@ internal fun HomeGrid(
                             if (hit == null) {
                                 down.consume()
                                 if (!fg.panel.has(start)) arrange.folder = null
-                                while (true) {
-                                    val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
-                                    c.consume()
-                                    if (!c.pressed) break
-                                }
+                                consumeUntilUp(down.id)
                                 return@awaitEachGesture
                             }
                             if (!awaitLongPress(down.id, start)) return@awaitEachGesture
@@ -605,11 +601,7 @@ internal fun HomeGrid(
                                     else -> {
                                         // Tap outside finishes editing; a drag outside does nothing.
                                         onSelect(null)
-                                        while (true) {
-                                            val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
-                                            c.consume()
-                                            if (!c.pressed) break
-                                        }
+                                        consumeUntilUp(down.id)
                                     }
                                 }
                             } finally {
@@ -716,6 +708,15 @@ private fun DropPreview(
             // Grouping fills more, so it reads as "into" rather than "in place of".
             .frame(2.dp, Palette.accent, Palette.accent.copy(alpha = if (arrange.grouping) 0.35f else 0.12f)),
     )
+}
+
+/** Takes the pointer [id]'s every move until it's lifted, so nothing under the grid gets them. */
+private suspend fun AwaitPointerEventScope.consumeUntilUp(id: PointerId) {
+    while (true) {
+        val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == id } ?: return
+        c.consume()
+        if (!c.pressed) return
+    }
 }
 
 /** How long a carried tile rests against a side edge before the page turns. */

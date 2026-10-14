@@ -69,7 +69,8 @@ object Toml {
         return when {
             bare == "true" -> true
             bare == "false" -> false
-            NUMBER.matches(bare) -> bare.replace("_", "").toDouble()
+            // 1e400 reads as Infinity, which [format] would write back as text no parse takes.
+            NUMBER.matches(bare) -> bare.replace("_", "").toDouble().takeIf { it.isFinite() } ?: throw Error(line, "$bare is too big a number")
             bare.isEmpty() -> throw Error(line, "missing value")
             else -> throw Error(line, "\"$bare\" isn't a value: put text in quotes")
         }

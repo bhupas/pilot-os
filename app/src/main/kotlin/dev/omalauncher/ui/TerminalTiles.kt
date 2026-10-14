@@ -8,7 +8,6 @@ import android.os.Looper
 import android.view.Surface
 import android.view.TextureView
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +19,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
@@ -28,12 +26,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -225,15 +218,7 @@ fun TerminalView(
         term.restart()
     }
     Box(modifier) {
-        AndroidView(
-            factory = { EmbeddedWindowView(it, tiles) },
-            update = {
-                it.background = background
-                it.window = window
-            },
-            onRelease = { it.window = null },
-            modifier = Modifier.fillMaxSize(),
-        )
+        WindowPixels(tiles, window, background)
         when {
             window == null ->
                 Box(
@@ -303,6 +288,22 @@ internal fun HomeTerminal(
         }
     }
 }
+
+/** [window]'s pixels, filling the parent, on [background] where the window draws nothing. */
+@Composable
+private fun WindowPixels(
+    tiles: TerminalTiles,
+    window: XdgToplevel?,
+    background: Int,
+) = AndroidView(
+    factory = { EmbeddedWindowView(it, tiles) },
+    update = {
+        it.background = background
+        it.window = window
+    },
+    onRelease = { it.window = null },
+    modifier = Modifier.fillMaxSize(),
+)
 
 /**
  * Draws an embedded window with a [WindowRenderer], like LinuxWindowActivity's
@@ -448,15 +449,7 @@ fun FullScreenTerminal(
             IconButton(Icons.Keyboard, "show or hide the keyboard") { tiles.keyboard?.toggle() }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            AndroidView(
-                factory = { EmbeddedWindowView(it, tiles) },
-                update = {
-                    it.background = background
-                    it.window = window
-                },
-                onRelease = { it.window = null },
-                modifier = Modifier.fillMaxSize(),
-            )
+            WindowPixels(tiles, window, background)
             // Over the TextureView, which Compose's pointer input doesn't reach.
             if (window != null) Box(Modifier.fillMaxSize().linuxWindowInput(tiles.windowManager, window))
         }

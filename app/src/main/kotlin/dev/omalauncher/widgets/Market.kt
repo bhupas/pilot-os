@@ -64,6 +64,8 @@ class Market(
         error = null
         try {
             entries = withContext(Dispatchers.IO) { Catalog.parse(String(httpGet(BASE + "index.json"))) }
+            // Previews that failed to load (offline, a timeout) are tried again, rather than staying blank until a restart.
+            synchronized(previews) { previews.values.removeAll { it == null } }
         } catch (e: Exception) {
             error = "couldn't load the store: ${e.message ?: e}"
         } finally {

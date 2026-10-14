@@ -30,7 +30,6 @@ import dev.omalauncher.linux.AndroidBridge
 import dev.omalauncher.linux.OpenBridge
 import dev.omalauncher.linux.Pacman
 import dev.omalauncher.linux.Proot
-import dev.omalauncher.linux.LinuxState
 import dev.omalauncher.linux.SystemUpdates
 import dev.omalauncher.linux.TerminalFont
 import dev.omalauncher.linux.bundledIcons
@@ -101,7 +100,7 @@ class Runtime(
     val pacman = Pacman(context, proot)
     val widgets = WidgetEngine(context, proot, this)
     val updates = SystemUpdates(proot, pacman, agents)
-    val gpu = Gpu(context, proot)
+    val gpu = Gpu(context, proot, pacman.lock)
 
     /** The launcher's own provided files (default widgets, their docs); see [Provisioner]. */
     private val launcherFiles = Provisioner(proot.filesDir, LauncherData.LAUNCHER_MANIFEST, listOf(widgets::managed, style::managed))
@@ -295,9 +294,9 @@ class Runtime(
         if (on) runCatching { context.startForegroundService(intent) }.onFailure { Log.w(TAG, "cannot start the service", it) } else context.stopService(intent)
     }
 
-    /** Guest configs follow the theme and the installed agents; only while there is a guest. */
+    /** Guest configs follow the theme and the installed agents; only while there is a guest. Off the main thread: it hashes every file. */
     private fun syncGuest() {
-        if (linux) provisioner.sync()
+        if (linux) scope.launch(Dispatchers.IO) { provisioner.sync() }
     }
 
     /** Whether the bridges and the Wayland server are up; they run until the process ends, even if Linux is removed. */
@@ -334,6 +333,8 @@ class Runtime(
         // Themes picked without Linux are written into the guest now.
         themes.renderGuest()
         withContext(Dispatchers.IO) {
+            // A fresh install unpacked the rootfs after proot.prepare().
+            proot.prepareRootfs()
             provisioner.sync()
             audio.start()
             synchronized(server) { server.input.setKeymap(proot.keymap.path) }

@@ -54,6 +54,8 @@ class CalculatorTest {
         assertEquals("0.3333333333", Calculator.format(1.0 / 3))
         assertEquals("1e+20", Calculator.format(1e20))
         assertEquals("0", Calculator.format(-0.0))
+        // A whole part longer than ten digits keeps every one.
+        assertEquals("12193230605", Calculator.format(123457.0 * 98765))
     }
 
     @Test fun pretty() {

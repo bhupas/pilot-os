@@ -2,7 +2,6 @@ package dev.omalauncher.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -89,19 +88,11 @@ fun SharedWidgetScreen(
                 p != null && p.level > Compiler.LEVEL ->
                     BasicText("Needs a newer launcher (owl ${p.level}): update the launcher to add it", style = Mono.copy(color = Palette.red, fontSize = TextSize.Small))
                 else -> {
-                    val same = engine.sharedWidgetIsSame(shared)
-                    when (same) {
+                    when (val same = engine.sharedWidgetIsSame(shared)) {
                         true -> BasicText("On your home screen", style = Mono.copy(color = Palette.green))
-                        // Adding it is this page's one main action.
-                        false ->
-                            PrimaryButton("replace the ${shared.name} shared before") {
-                                scope.launch {
-                                    engine.addSharedWidget(shared, page)
-                                    onDismiss()
-                                }
-                            }
-                        null ->
-                            PrimaryButton("add to page $page") {
+                        // Adding it, or replacing the one shared before, is this page's one main action.
+                        else ->
+                            PrimaryButton(if (same == false) "replace the ${shared.name} shared before" else "add to page $page") {
                                 scope.launch {
                                     engine.addSharedWidget(shared, page)
                                     onDismiss()

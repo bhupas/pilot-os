@@ -118,7 +118,7 @@ private fun InstallOffer(runtime: Runtime) {
         },
     ) { install(picked) }
     Spacer(Modifier.height(16.dp))
-    AgentPicker(picked) { bin -> picked = if (bin !in picked) picked + bin else if (picked.size > 1) picked - bin else picked }
+    AgentPicker(picked) { picked = it }
 }
 
 /**

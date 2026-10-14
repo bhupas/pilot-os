@@ -73,9 +73,7 @@ class AgentOverlay(
         if (text == null) {
             pill?.let {
                 (it.background as GlowEdge).on = false
-                // Up and away, as it came.
-                it.animate().cancel()
-                it.animate().alpha(0f).translationY(-px(8).toFloat()).setDuration(EXIT_MS).setInterpolator(AccelerateInterpolator()).withEndAction { runCatching { wm.removeView(it) } }
+                away(it, up = true)
             }
             pill = null
             return
@@ -83,10 +81,7 @@ class AgentOverlay(
         val p =
             pill ?: pill().also {
                 add(it, top(touchable = true))
-                // Down into place from just above it.
-                it.alpha = 0f
-                it.translationY = -px(8).toFloat()
-                it.animate().alpha(1f).translationY(0f).setDuration(ENTER_MS).setInterpolator(DecelerateInterpolator(2f))
+                enter(it, up = true)
             }
         pill = p
         (p.getChildAt(1) as TextView).text = sentenceCase(text)
@@ -114,21 +109,8 @@ class AgentOverlay(
         dismissAsk()
         said(null)
         dismissReply()
-        val view =
-            LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(px(20), px(10), px(20), px(16))
-                // As the launcher's sheets: the theme's surface, its top corners round, a hairline to stand off the app under it.
-                background = rounded(Palette.surface.toArgb(), 28f, stroke = Palette.border.toArgb())
-                // The sheets' handle.
-                addView(
-                    View(context).apply { background = rounded(Palette.muted.toArgb(), 2f) },
-                    LinearLayout.LayoutParams(px(36), px(4)).apply {
-                        gravity = Gravity.CENTER_HORIZONTAL
-                        bottomMargin = px(14)
-                    },
-                )
-                addView(label(sentenceCase(title), 14f, Palette.accent.toArgb(), bold = true))
+        card =
+            sheet(title) {
                 addView(label(question, 18f, Palette.foreground.toArgb()).apply { setPadding(0, px(4), 0, px(14)) })
                 for (option in options) {
                     addView(
@@ -147,38 +129,17 @@ class AgentOverlay(
                     )
                 }
                 addView(
-                    // The chat has the same options, not a field for another answer: it only opens it. A tonal pill, as
-                    // the launcher's second buttons are.
-                    label(if (options.isEmpty()) "Answer in the chat" else "Open the chat", 15f, Palette.foreground.toArgb(), bold = true).apply {
-                        background = pressable(rounded(Palette.tonal.toArgb(), 24f), rounded(Palette.accent.copy(alpha = 0.35f).toArgb(), 24f))
-                        gravity = Gravity.CENTER
-                        minHeight = px(48)
-                        setPadding(px(24), 0, px(24), 0)
-                        setOnClickListener {
-                            dismissAsk()
-                            onAnswer(null)
-                        }
+                    // The chat has the same options, not a field for another answer: it only opens it.
+                    chatButton(if (options.isEmpty()) "Answer in the chat" else "Open the chat") {
+                        dismissAsk()
+                        onAnswer(null)
                     },
                     LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                         gravity = Gravity.END
                         topMargin = px(6)
                     },
                 )
-                // Up from the bottom, as a sheet comes.
-                alpha = 0f
-                translationY = px(80).toFloat()
-                animate().alpha(1f).translationY(0f).setDuration(ENTER_MS).setInterpolator(DecelerateInterpolator(2f))
             }
-        add(
-            view,
-            base(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT, touchable = true).apply {
-                gravity = Gravity.BOTTOM
-                // Clear of the screen's edges and the navigation bar.
-                horizontalMargin = 0.04f
-                y = px(36)
-            },
-        )
-        card = view
     }
 
     /**
@@ -200,9 +161,7 @@ class AgentOverlay(
                 background = rounded(Palette.surface.toArgb(), 20f, stroke = Palette.border.toArgb())
             }.also {
                 add(it, top(touchable = false).apply { y += px(64) })
-                it.alpha = 0f
-                it.translationY = -px(8).toFloat()
-                it.animate().alpha(1f).translationY(0f).setDuration(ENTER_MS).setInterpolator(DecelerateInterpolator(2f))
+                enter(it, up = true)
                 bubble = it
             }
         b.text = text
@@ -219,19 +178,8 @@ class AgentOverlay(
         said(null)
         dismissAsk()
         dismissReply()
-        val view =
-            LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(px(20), px(10), px(20), px(16))
-                background = rounded(Palette.surface.toArgb(), 28f, stroke = Palette.border.toArgb())
-                addView(
-                    View(context).apply { background = rounded(Palette.muted.toArgb(), 2f) },
-                    LinearLayout.LayoutParams(px(36), px(4)).apply {
-                        gravity = Gravity.CENTER_HORIZONTAL
-                        bottomMargin = px(14)
-                    },
-                )
-                addView(label(sentenceCase(title), 14f, Palette.accent.toArgb(), bold = true))
+        replyCard =
+            sheet(title) {
                 addView(
                     label(text, 16f, Palette.foreground.toArgb()).apply {
                         maxLines = 10
@@ -253,39 +201,79 @@ class AgentOverlay(
                             },
                         )
                         addView(
-                            label("Open chat", 15f, Palette.foreground.toArgb(), bold = true).apply {
-                                background = pressable(rounded(Palette.tonal.toArgb(), 24f), rounded(Palette.accent.copy(alpha = 0.35f).toArgb(), 24f))
-                                gravity = Gravity.CENTER
-                                minHeight = px(48)
-                                setPadding(px(24), 0, px(24), 0)
-                                setOnClickListener {
-                                    dismissReply()
-                                    onOpen()
-                                }
+                            chatButton("Open chat") {
+                                dismissReply()
+                                onOpen()
                             },
                             LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = px(8) },
                         )
                     },
                 )
-                alpha = 0f
-                translationY = px(80).toFloat()
-                animate().alpha(1f).translationY(0f).setDuration(ENTER_MS).setInterpolator(DecelerateInterpolator(2f))
             }
-        add(
-            view,
-            base(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT, touchable = true).apply {
-                gravity = Gravity.BOTTOM
-                horizontalMargin = 0.04f
-                y = px(36)
-            },
-        )
-        replyCard = view
     }
 
     /** Takes the reply away: read, or the chat opened. */
     fun dismissReply() {
         replyCard?.let { away(it, up = false) }
         replyCard = null
+    }
+
+    /**
+     * A card from the bottom over the app in front, as the launcher's sheets: the theme's surface, its top corners round,
+     * a hairline to stand off the app under it, the sheets' handle and [title], then [content].
+     */
+    private fun sheet(
+        title: String,
+        content: LinearLayout.() -> Unit,
+    ): View {
+        val view =
+            LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(px(20), px(10), px(20), px(16))
+                background = rounded(Palette.surface.toArgb(), 28f, stroke = Palette.border.toArgb())
+                addView(
+                    View(context).apply { background = rounded(Palette.muted.toArgb(), 2f) },
+                    LinearLayout.LayoutParams(px(36), px(4)).apply {
+                        gravity = Gravity.CENTER_HORIZONTAL
+                        bottomMargin = px(14)
+                    },
+                )
+                addView(label(sentenceCase(title), 14f, Palette.accent.toArgb(), bold = true))
+                content()
+            }
+        enter(view, up = false)
+        add(
+            view,
+            base(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT, touchable = true).apply {
+                gravity = Gravity.BOTTOM
+                // Clear of the screen's edges and the navigation bar.
+                horizontalMargin = 0.04f
+                y = px(36)
+            },
+        )
+        return view
+    }
+
+    /** The way to the chat on a card: a tonal pill, as the launcher's second buttons are. */
+    private fun chatButton(
+        text: String,
+        onClick: () -> Unit,
+    ) = label(text, 15f, Palette.foreground.toArgb(), bold = true).apply {
+        background = pressable(rounded(Palette.tonal.toArgb(), 24f), rounded(Palette.accent.copy(alpha = 0.35f).toArgb(), 24f))
+        gravity = Gravity.CENTER
+        minHeight = px(48)
+        setPadding(px(24), 0, px(24), 0)
+        setOnClickListener { onClick() }
+    }
+
+    /** Fades [view] in, down into place from just above it ([up]) or up from the bottom, as a sheet comes. */
+    private fun enter(
+        view: View,
+        up: Boolean,
+    ) {
+        view.alpha = 0f
+        view.translationY = (if (up) -px(8) else px(80)).toFloat()
+        view.animate().alpha(1f).translationY(0f).setDuration(ENTER_MS).setInterpolator(DecelerateInterpolator(2f))
     }
 
     /** Fades [view] out up or down, as it came, then removes it. */
@@ -307,10 +295,7 @@ class AgentOverlay(
     }
 
     fun dismissAsk() {
-        card?.let {
-            it.animate().cancel()
-            it.animate().alpha(0f).translationY(px(80).toFloat()).setDuration(EXIT_MS).setInterpolator(AccelerateInterpolator()).withEndAction { runCatching { wm.removeView(it) } }
-        }
+        card?.let { away(it, up = false) }
         card = null
     }
 
@@ -456,6 +441,7 @@ private class GlowEdge(
     /** Whether the accent runs; set false before the pill goes, so the animation stops with it. */
     var on = false
         set(value) {
+            if (value == field) return
             field = value
             if (value) turn.start() else turn.cancel()
             invalidateSelf()

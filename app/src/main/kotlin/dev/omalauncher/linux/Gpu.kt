@@ -7,6 +7,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -24,6 +26,8 @@ import java.io.File
 class Gpu(
     context: Context,
     private val proot: Proot,
+    /** [Pacman.lock]: installing Mesa runs pacman. */
+    private val pacmanLock: Mutex,
 ) {
     private val prefs = context.getSharedPreferences("launcher", Context.MODE_PRIVATE)
 
@@ -68,7 +72,9 @@ class Gpu(
         if (!supported || state is JobState.Working) return
         prefs.edit().putBoolean(WANTED, true).apply()
         wanted = true
-        if (run("installing", installScript() + " && " + probeScript())) {
+        // A second pacman (an update, the packages screen) would fail on its database lock.
+        state = JobState.Working("waiting", emptyList())
+        if (pacmanLock.withLock { run("installing", installScript() + " && " + probeScript()) }) {
             activate()
         } else {
             // Nothing to come back to on the next start; the failure stays on screen.

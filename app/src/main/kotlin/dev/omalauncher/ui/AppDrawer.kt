@@ -4,20 +4,16 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.ui.zIndex
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.border
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlin.math.abs
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -38,6 +34,8 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.drop
 import java.text.Normalizer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Color
@@ -70,7 +68,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -78,10 +75,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
@@ -234,21 +228,6 @@ private val BUILTIN_KEYWORDS =
         "agents" to listOf("assistant", "ai", "claude", "codex"),
         "chat" to listOf("ai", "assistant", "ask", "claude", "codex"),
     )
-
-/** The line under a result's name, only where the kind's tag beside it doesn't say enough: where it runs, its page. */
-private fun AppHit.detail(): String? =
-    when (this) {
-        is AppHit.Linux -> if (app.isWebApp) null else "Linux"
-        is AppHit.Android ->
-            when {
-                app.profile == null -> null
-                app.clone -> "Clone"
-                else -> "Work profile"
-            }
-        is AppHit.Builtin -> null
-        is AppHit.Widget -> "Page ${spec.page}"
-    }
-
 
 /** The drawer's tabs, each listing one profile's apps while the bar is empty. */
 enum class DrawerTab(
@@ -602,7 +581,6 @@ internal fun AppPanel(
     search: BarSearch,
     highlighted: Int,
     handlers: AppHandlers,
-    onAsk: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // Cheap when nothing changed: the list is only replaced if the .desktop entries differ.
@@ -653,6 +631,8 @@ internal fun AppPanel(
 
     val context = LocalContext.current
     val haptics = rememberHaptics()
+    // A tick as the tab turns, tapped or swiped, as a glance page's does.
+    LaunchedEffect(runtime, state) { snapshotFlow { shownTabs(runtime, state).second }.drop(1).collect { haptics.tick() } }
     val linux = linuxState == LinuxState.Installed
 
     fun done() {
@@ -693,9 +673,10 @@ internal fun AppPanel(
     val commandMode = makeShortcut(query) == null && (makeCommands(query).isNotEmpty() || scopeCommands(query).isNotEmpty())
     // An app found by "/": Enter opens it, so there's no row saying it would do something else.
     val miniAppCommand = slashCommand(query) != null && search.hits.isNotEmpty()
+    val settingsHits = searchSettings(query)
     // Anything to show while typing; else the card says so, calmly, rather than going blank.
     val found =
-        slashCommand(query) == "" || commandMode || search.hits.isNotEmpty() || answer != null || contacts.isNotEmpty() || searchSettings(query).isNotEmpty() ||
+        slashCommand(query) == "" || commandMode || search.hits.isNotEmpty() || answer != null || contacts.isNotEmpty() || settingsHits.isNotEmpty() ||
             enter is EnterAction.Make || enter is EnterAction.Open || (!contactsAllowed && !contactsDeclined && (person.any(Char::isLetter) || scoped?.first == SearchScope.Contacts))
 
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
@@ -757,7 +738,7 @@ internal fun AppPanel(
                             }
                         }
                     } else if (!found) {
-                        val agent = runtime.agents.default?.name
+                        val agent = runtime.agents.default?.let { ASSISTANT }
                         when {
                             scoped == null -> NothingFound("Nothing called “${query.trim()}”", if (agent != null) "Search the web or ask $agent, below" else "Search the web, below")
                             scoped.second.isEmpty() -> NothingFound(scoped.first.title, "Type what to find")
@@ -793,23 +774,12 @@ internal fun AppPanel(
                                     // The best few apps, so people, settings and the rest fit too; all of a search command's.
                                     val hits = if (scoped != null) search.hits else search.hits.take(SEARCH_APPS)
                                     if (hits.isNotEmpty()) {
-                                        if (LauncherStyle.textAppList) {
-                                            // One card, the best match at its bottom by the bar (the list grows upward).
-                                            hits.forEachIndexed { i, hit ->
-                                                // Results slide to their new places as typing reorders them, rather than jumping.
-                                                item(key = "t:${hit.key}") {
-                                                    Box(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = Motion.spatial())) {
-                                                        HitRow(runtime, hit, handlers, top = i == hits.lastIndex, bottom = i == 0, selected = i == highlighted)
-                                                    }
-                                                }
-                                            }
-                                        } else {
-                                            hits.chunked(columns).forEachIndexed { r, cells ->
-                                                item(key = "q:$r") {
-                                                    Row(Modifier.fillMaxWidth()) {
-                                                        cells.forEachIndexed { i, hit -> Box(Modifier.weight(1f)) { HitCell(runtime, hit, handlers, selected = r * columns + i == highlighted) } }
-                                                        repeat(columns - cells.size) { Spacer(Modifier.weight(1f)) }
-                                                    }
+                                        // Icons whatever the app list's style: they're quicker to tell apart while searching.
+                                        hits.chunked(columns).forEachIndexed { r, cells ->
+                                            item(key = "q:$r") {
+                                                Row(Modifier.fillMaxWidth()) {
+                                                    cells.forEachIndexed { i, hit -> Box(Modifier.weight(1f)) { HitCell(runtime, hit, handlers, selected = r * columns + i == highlighted) } }
+                                                    repeat(columns - cells.size) { Spacer(Modifier.weight(1f)) }
                                                 }
                                             }
                                         }
@@ -822,7 +792,7 @@ internal fun AppPanel(
                                         val commands = makeCommands(query)
                                         if (scopes.isNotEmpty() || commands.isNotEmpty()) {
                                             item(key = "make") {
-                                                CommandsCard(scopes, commands, onScope = { state.query = "/${it.word} " }) { making ->
+                                                CommandsCard(scopes, commands, columns, onScope = { state.query = "/${it.short} " }) { making ->
                                                     make(runtime, state, making, "")
                                                     done()
                                                 }
@@ -834,7 +804,6 @@ internal fun AppPanel(
                                             item(key = "h:toggles") { Section("Quick settings") }
                                         }
                                     }
-                                    val settingsHits = searchSettings(query)
                                     if (settingsHits.isNotEmpty()) {
                                         item(key = "settings") { SettingsCard(settingsHits, onDone = ::done) }
                                         item(key = "h:settings") { Section("Settings") }
@@ -854,27 +823,11 @@ internal fun AppPanel(
                             if ((enter is EnterAction.Make || enter is EnterAction.Open) && !commandMode && !miniAppCommand) {
                                 EnterRow(runtime, enter, query, selected = highlighted == -1) {
                                     when (enter) {
-                                        is EnterAction.Scope -> state.query = "/${enter.scope.word} "
-                                        EnterAction.Stay -> {}
-                                        // The bar sends it, to the chat or a terminal, and clears itself.
-                                        EnterAction.Ask -> onAsk()
-                                        is EnterAction.Make -> {
-                                            make(runtime, state, enter.making, enter.description)
-                                            done()
-                                        }
-                                        is EnterAction.Copy -> {
-                                            copyToClipboard(context, enter.answer)
-                                            done()
-                                        }
-                                        EnterAction.Web -> {
-                                            webSearch(context, query)
-                                            done()
-                                        }
-                                        is EnterAction.Open -> {
-                                            openWeb(context, enter.url)
-                                            done()
-                                        }
+                                        is EnterAction.Make -> make(runtime, state, enter.making, enter.description)
+                                        is EnterAction.Open -> openWeb(context, enter.url)
+                                        else -> {}
                                     }
+                                    done()
                                 }
                             }
                         }
@@ -949,9 +902,9 @@ private const val CONTACT_RESULTS = 3
 private const val WHATSAPP = "com.whatsapp"
 
 /**
- * The row above the bar that says what Enter does without an app picked, and does it when tapped: search the engine
- * picked in the bar, ask the agent picked there, or make something. Laid out as Google's search suggestions: the
- * icon in a tonal circle, what's typed in bold.
+ * The row above the bar that says what Enter does without an app picked, where the bar's icon doesn't say it, and
+ * does it when tapped: make something ([EnterAction.Make]) or open a web address ([EnterAction.Open]). Laid out as
+ * Google's search suggestions: the icon in a tonal circle, what's typed in bold.
  */
 @Composable
 private fun EnterRow(
@@ -961,32 +914,17 @@ private fun EnterRow(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val agent = runtime.agents.default
-    val q = query.trim().replace('\n', ' ')
-    val icon =
-        when (action) {
-            is EnterAction.Make -> if (action.making == Making.App) Icons.Apps else Icons.Toolbox
-            is EnterAction.Scope, EnterAction.Stay -> Icons.Search
-            is EnterAction.Copy -> Icons.Copy
-            EnterAction.Web -> Icons.Search
-            EnterAction.Ask -> Icons.Agent
-            is EnterAction.Open -> Icons.Globe
-        }
-    // What it does, then what it does it with, in bold.
-    val (lead, typed) =
-        when (action) {
-            is EnterAction.Make ->
-                if (action.description.isEmpty()) {
-                    Pair("Make ${action.making.what}: say what it should do", "")
-                } else {
-                    Pair("Make ${action.making.what} with ${agent?.name ?: "an agent"}: ", action.description)
-                }
-            is EnterAction.Scope -> Pair(action.scope.finds, "")
-            EnterAction.Stay -> Pair("", "")
-            is EnterAction.Copy -> Pair("Copy ", action.answer)
-            EnterAction.Web -> Pair("Search ${LauncherStyle.searchEngine?.label ?: "the web"} for ", q)
-            EnterAction.Ask -> if (agent == null) Pair("Ask an agent: install one first", "") else Pair("Ask ${agent.name}: ", q)
-            is EnterAction.Open -> Pair("Open ", q)
+    // Its icon, what it does, then what it does it with, in bold.
+    val (icon, lead, typed) =
+        if (action is EnterAction.Make) {
+            val what = action.making.what
+            Triple(
+                if (action.making == Making.App) Icons.Apps else Icons.Toolbox,
+                if (action.description.isEmpty()) "Make $what: say what it should do" else "Make $what with ${runtime.agents.default?.let { ASSISTANT } ?: "an agent"}: ",
+                action.description,
+            )
+        } else {
+            Triple(Icons.Globe, "Open ", query.trim().replace('\n', ' '))
         }
     val label =
         buildAnnotatedString {
@@ -1005,43 +943,52 @@ private fun EnterRow(
 private fun CommandsCard(
     scopes: List<SearchScope>,
     commands: List<Making>,
+    columns: Int,
     onScope: (SearchScope) -> Unit,
     onMake: (Making) -> Unit,
 ) {
-    val scopeRows =
+    // A command: its name, the two letters that run it, its icon.
+    class Command(
+        val name: String,
+        val typed: String,
+        val icon: ImageVector,
+        val run: () -> Unit,
+    )
+    val all =
         scopes.map { scope ->
-            @Composable {
-                ResultRow(
-                    "/${scope.word}",
-                    scope.finds,
-                    icon = {
-                        RowIcon(
-                            when (scope) {
-                                SearchScope.Contacts -> Icons.Phone
-                                SearchScope.Linux -> Icons.Terminal
-                                SearchScope.Mini -> Icons.Tool
-                            },
-                            Palette.tonal,
-                        )
-                    },
-                    onClick = { onScope(scope) },
-                ) { KindTag(ItemKind.Tool) }
+            val icon =
+                when (scope) {
+                    SearchScope.Contacts -> Icons.Phone
+                    SearchScope.Linux -> Icons.Terminal
+                    SearchScope.Mini -> Icons.Tool
+                }
+            Command(scope.title, "/${scope.short}", icon) { onScope(scope) }
+        } + commands.map { making -> Command(if (making == Making.App) "New app" else "New widget", making.command, if (making == Making.App) Icons.Apps else Icons.Toolbox) { onMake(making) } }
+    // As the apps above them: a grid of icons, so more commands show at once.
+    Column(Modifier.padding(vertical = 6.dp)) {
+        all.chunked(columns).forEach { cells ->
+            Row(Modifier.fillMaxWidth()) {
+                for (c in cells) {
+                    val press = remember { MutableInteractionSource() }
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .pressScale(press)
+                            .clip(LauncherStyle.shape(16.dp))
+                            .clickable(press, LocalIndication.current, onClick = c.run)
+                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        AppIcon(c.name, null, null, c.icon, 48.dp)
+                        Spacer(Modifier.height(4.dp))
+                        BasicText(c.name, style = Mono.copy(fontSize = TextSize.Small, textAlign = TextAlign.Center), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        BasicText(c.typed, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small, textAlign = TextAlign.Center), maxLines = 1)
+                    }
+                }
+                repeat(columns - cells.size) { Spacer(Modifier.weight(1f)) }
             }
         }
-    ResultCard(
-        *scopeRows.toTypedArray(),
-        *commands
-            .map { making ->
-                @Composable {
-                    ResultRow(
-                        making.command,
-                        making.makes,
-                        icon = { RowIcon(if (making == Making.App) Icons.Apps else Icons.Toolbox, Palette.tonal) },
-                        onClick = { onMake(making) },
-                    ) { KindTag(ItemKind.Tool) }
-                }
-            }.toTypedArray(),
-    )
+    }
 }
 
 /** What a result is (ItemKind), as a small tonal pill at its end, so a mini app isn't taken for an app. */
@@ -1092,6 +1039,11 @@ private fun ContactsCard(
     ResultCard(
         *contacts
             .map { contact ->
+                // Each of a contact's actions opens its app there, and the bar closes.
+                fun go(action: (Context, Contact) -> Boolean): () -> Unit = {
+                    action(context, contact)
+                    onDone()
+                }
                 @Composable {
                     ResultRow(
                         contact.name,
@@ -1101,19 +1053,10 @@ private fun ContactsCard(
                                 BasicText(initials(contact.name), style = Mono.copy(fontSize = TextSize.Small, fontWeight = FontWeight.SemiBold))
                             }
                         },
-                        onClick = {
-                            Contacts.open(context, contact)
-                            onDone()
-                        },
+                        onClick = go(Contacts::open),
                     ) {
-                        ContactButton("Call", Icons.Phone) {
-                            Contacts.call(context, contact)
-                            onDone()
-                        }
-                        ContactButton("Message", Icons.Message) {
-                            Contacts.message(context, contact)
-                            onDone()
-                        }
+                        ContactButton("Call", Icons.Phone, go(Contacts::call))
+                        ContactButton("Message", Icons.Message, go(Contacts::message))
                         if (whatsApp != null) {
                             // WhatsApp's own icon, as the app list draws it.
                             val mono = LauncherStyle.monochromeIcons
@@ -1122,10 +1065,7 @@ private fun ContactsCard(
                                 Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)
-                                    .clickable {
-                                        Contacts.whatsApp(context, contact)
-                                        onDone()
-                                    },
+                                    .clickable(onClick = go(Contacts::whatsApp)),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (bmp != null) {
@@ -1502,47 +1442,6 @@ private fun TextAppRow(
     }
 }
 
-/**
- * An app found by search, as a row of one card drawn across the list's items: its icon and name, a hairline above it
- * unless it starts the card; tonal while Enter would open it. A long press opens its shortcuts and menu.
- */
-@Composable
-private fun HitRow(
-    runtime: Runtime,
-    hit: AppHit,
-    handlers: AppHandlers,
-    top: Boolean,
-    bottom: Boolean,
-    selected: Boolean,
-) {
-    var menuOpen by remember { mutableStateOf(false) }
-    val haptics = LocalHapticFeedback.current
-    val (icon, mask, glyph) = hit.icons(runtime)
-    val t = if (top) 28.dp else 0.dp
-    val b = if (bottom) 28.dp else 0.dp
-    Column(
-        Modifier
-            .padding(top = if (top) 6.dp else 0.dp, bottom = if (bottom) 6.dp else 0.dp)
-            .clip(RoundedCornerShape(topStart = t, topEnd = t, bottomStart = b, bottomEnd = b))
-            .background(Palette.surface),
-    ) {
-        if (!top) Box(Modifier.padding(start = 64.dp).fillMaxWidth().height(1.dp).background(Palette.border))
-        ResultRow(
-            hit.label,
-            hit.detail(),
-            icon = { Box(Modifier.padding(end = 14.dp).alpha(if (hit.paused(runtime)) PausedAlpha else 1f)) { AppIcon(hit.label, icon, mask, glyph, 36.dp, hit.spoken) } },
-            selected = selected,
-            onLongClick = {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                menuOpen = true
-            },
-            onClick = { handlers.launch(hit) },
-        ) {
-            KindTag(hit.itemKind)
-            if (menuOpen) AppSheet(runtime, hit, handlers, onDismiss = { menuOpen = false })
-        }
-    }
-}
 
 /**
  * The letters along the bottom of the list, as a row: a tap jumps to a letter, a drag along it scrubs through the list,

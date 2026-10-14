@@ -104,6 +104,9 @@ class LangTest {
         // min and max skip null arguments.
         assertEquals("3", text("min(x, 3) * 1", "state x = null"))
         assertEquals("2", text("max(x * 2, 1, -5)", "state x = 1"))
+        // With nothing but nulls there's no number to pick: null, not ±1.8E308.
+        assertEquals("null", text("min(x, y)", "state x = null\nstate y = null"))
+        assertEquals("null", text("max(x, \"a\")", "state x = null"))
         assertEquals("0", text("10 / (x - 3)", "state x = 3"))
         assertEquals("2", text("(x - 10) % 3", "state x = 3"))
         assertEquals("16", text("(x < 3 ? 2 : 1) * 8", "state x = 1"))
@@ -141,6 +144,20 @@ class LangTest {
     @Test fun textNumbersCompareAsNumbers() {
         assertEquals("true", text("s > 9", "state s = \"10\""))
         assertEquals("true", text("s == 10", "state s = \"10\""))
+    }
+
+    /** `0 * -1` and `ceil(-0.5)` are -0, which shows as 0 and must compare as 0, on both paths. */
+    @Test fun negativeZeroIsZero() {
+        assertEquals("true", text("x * -1 == 0", "state x = 0"))
+        assertEquals("false", text("-x < 0", "state x = 0"))
+        assertEquals("false", text("x * -1 < 0", "state x = \"0\""))
+        assertEquals("true", text("ceil(x) >= 0", "state x = -0.5"))
+    }
+
+    @Test fun pathsIntoNestedLists() {
+        // m.1.0 lexes as m . 1.0: the number is two steps.
+        assertEquals("4", text("m.1.0", "state m = [[1, 2], [4, 5]]"))
+        assertEquals("2", text("m.0.1", "state m = [[1, 2], [4, 5]]"))
     }
 
     @Test fun listsAndLambdas() {
@@ -460,6 +477,10 @@ class LangTest {
         assertEquals(setOf("tee"), ShellWords.programs(script))
     }
 
+    @Test fun shellWordsSurviveAPathThatNamesNothing() {
+        assertEquals(setOf("ls"), ShellWords.programs("ls; / ; sudo /"))
+    }
+
     @Test fun budgetStopsRunawayWork() {
         try {
             text("range(1000).map(a => range(1000).map(b => a * b))")
@@ -477,6 +498,10 @@ class LangTest {
         assertTrue(compileError("widget { Text { text: a } \n state a = 1 \n onTap: b = 2 }").contains("unknown state 'b'"))
         assertTrue(compileError("widget { Column { circle(1, 2, 3) } }").contains("inside a Canvas"))
         assertTrue(compileError("widget { let a = b\n let b = a\n Text { text: a } }").contains("unknown name 'b'"))
+        assertTrue(compileError("widget {\n let a = 1\n state a = 2\n Text { text: a } }").contains("'a' is already declared"))
+        assertTrue(compileError("widget {\n let a = 1\n let a = 2\n Text { text: a } }").contains("'a' is already declared"))
+        assertTrue(compileError("widget {\n Text { text: \"\${1 2}\" } }").contains("expected '}', found '2'"))
+        assertTrue(compileError("widget { Text { text: 1 } } }").contains("expected end of file, found '}'"))
     }
 
     @Test fun enumsAndThemeColors() {

@@ -122,8 +122,8 @@ class WidgetEngine(
     /** The widget store. */
     val market = Market(this)
 
-    /** Widgets whose packages the user already agreed to (store installs): install them without asking again. */
-    private val autoInstall = HashSet<String>()
+    /** Widgets whose packages the user already agreed to (store installs): install them without asking again. Added to off the main thread. */
+    private val autoInstall: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /** Declared packages that aren't installed, per widget file. Such widgets wait instead of running. */
     val missing = mutableStateMapOf<String, List<String>>()
@@ -343,10 +343,7 @@ class WidgetEngine(
     fun removeWidget(spec: WidgetSpec) {
         val trash = File(spec.file.parentFile, ".removed").apply { mkdirs() }
         spec.file.renameTo(File(trash, spec.file.name))
-        instances.remove(spec.file.name)?.stop()
-        if (openScreen == spec.file.name) openScreen = null
-        specs.remove(spec)
-        forget(spec.file.name)
+        drop(spec)
     }
 
     /** Takes [item] off home: a widget to .removed/ ([removeWidget]), a tool back to the app list only, an app or folder unpinned. */
@@ -365,12 +362,8 @@ class WidgetEngine(
     /** Deletes one of the user's own widgets or tools for good: its file, its saved values and its place. */
     fun deleteOwn(spec: WidgetSpec) {
         check(isDeletable(spec)) { "${spec.file.name} isn't the user's own" }
-        // Stopped first: stopping saves persisted values, which forget() then deletes.
-        instances.remove(spec.file.name)?.stop()
-        if (openScreen == spec.file.name) openScreen = null
         spec.file.delete()
-        specs.remove(spec)
-        forget(spec.file.name)
+        drop(spec)
     }
 
     /**
@@ -379,12 +372,18 @@ class WidgetEngine(
      */
     fun uninstall(spec: WidgetSpec) {
         check(!isShippedTool(spec)) { "${spec.file.name} is the launcher's own" }
+        spec.file.delete()
+        drop(spec)
+        market.forget(spec.file.name)
+    }
+
+    /** Stops [spec]'s widget, closes its screen and forgets it, its file already moved or deleted. */
+    private fun drop(spec: WidgetSpec) {
+        // Stopped first: stopping saves persisted values, which forget() then deletes.
         instances.remove(spec.file.name)?.stop()
         if (openScreen == spec.file.name) openScreen = null
-        spec.file.delete()
         specs.remove(spec)
         forget(spec.file.name)
-        market.forget(spec.file.name)
     }
 
     /** Deletes one of the user's own widgets waiting in .removed/ (see [removedOwn]) for good. */
@@ -555,9 +554,6 @@ class WidgetEngine(
         listOf("tools", "tools/extras").flatMap { d -> context.assets.list(d).orEmpty().filter { it.endsWith(".owl") }.map { "$d/$it" } }
     }
 
-    /** Whether the shipped tool at [path] is installed. */
-    fun hasTool(path: String) = File(toolsDir, path.substringAfterLast('/')).exists()
-
     /** Adds the shipped tool at [path]; with [page], on home there too. */
     suspend fun addTool(
         path: String,
@@ -689,7 +685,7 @@ class WidgetEngine(
         val name = path.substringAfterLast('/')
         val program = runCatching { Compiler.compile(bundledText(path)) }.getOrNull()
         if (program == null || program.terminal || (program.needsLinux && !linux)) return null.also { shippedPreviews[path] = null }
-        val cells = program.size?.let { (w, h) -> w.coerceIn(1, GRID_COLUMNS) to h.coerceAtLeast(1) } ?: (3 to 3)
+        val cells = tileCells(null, program.size)
         val (w, h) = layout.tilePx(cells, context.resources.displayMetrics)
         val dir = File(context.cacheDir, "shipped-previews").apply { mkdirs() }
         val inst = WidgetInstance(program, services, {}, null, linux = { linux })
@@ -739,10 +735,10 @@ class WidgetEngine(
             }
         if (skip != null) return writeCheck(spec.file, hash, "ok", "preview-skipped $hash $skip")
         val inst = instance(spec)!!
-        val cells = layout.cell(name)?.let { it.w to it.h } ?: spec.size?.let { (w, h) -> w.coerceIn(1, GRID_COLUMNS) to h.coerceAtLeast(1) } ?: (3 to 3)
+        val cells = tileCells(layout.cell(name), spec.size)
         val (w, h) = layout.tilePx(cells, context.resources.displayMetrics)
         previewing += name
-        val loaded: suspend () -> Unit = { snapshotFlow { inst.loaded() }.first { it } }
+        val loaded = sourcesLoaded(inst)
         var screen: String? = null
         val ok =
             try {
@@ -773,14 +769,14 @@ class WidgetEngine(
     private suspend fun previewThemes(name: String) {
         val spec = specs.firstOrNull { it.file.name == name } ?: return
         val inst = instance(spec) ?: return
-        val cells = layout.cell(name)?.let { it.w to it.h } ?: spec.size?.let { (w, h) -> w.coerceIn(1, GRID_COLUMNS) to h.coerceAtLeast(1) } ?: (3 to 3)
+        val cells = tileCells(layout.cell(name), spec.size)
         val (w, h) = layout.tilePx(cells, context.resources.displayMetrics)
         val themes = withContext(Dispatchers.IO) { runtime.themes.bundled }
         val before = Palette.current
         val dir = File(previewDir, "themes")
         previewing += name
         try {
-            val loaded: suspend () -> Unit = { snapshotFlow { inst.loaded() }.first { it } }
+            val loaded = sourcesLoaded(inst)
             withTimeoutOrNull(30_000) { loaded() }
             for (theme in themes) {
                 Palette.apply(theme.colors)
@@ -793,6 +789,15 @@ class WidgetEngine(
         withContext(Dispatchers.IO) { File(dir, "$name.done").writeText("${cells.first}x${cells.second} ${w}x$h\n") }
     }
 
+    /** A tile's size in cells: where it's [placed], else the [size] it declares, fitted to the grid, else 3x3. */
+    private fun tileCells(
+        placed: Cell?,
+        size: Pair<Int, Int>?,
+    ) = placed?.let { it.w to it.h } ?: size?.let { (w, h) -> w.coerceIn(1, GRID_COLUMNS) to h.coerceAtLeast(1) } ?: (3 to 3)
+
+    /** Waits until every source of [inst] has a value; what a preview waits for. */
+    private fun sourcesLoaded(inst: WidgetInstance): suspend () -> Unit = { snapshotFlow { inst.loaded() }.first { it } }
+
     private fun isLive(spec: WidgetSpec): Boolean {
         if (!missing[spec.file.name].isNullOrEmpty()) return false
         // A preview needs real values, even while the home screen is hidden behind the agent's terminal.
@@ -804,7 +809,8 @@ class WidgetEngine(
         if (!isOnHome(spec)) return false
         val pages = pages
         val here = pages.indexOf(activePage)
-        val there = pages.indexOf(spec.page)
+        // [spec] is the one the widget started with: a tile moved or pinned since is on the page the layout keeps.
+        val there = pages.indexOf(layout.page(spec.file.name) ?: spec.page)
         return here < 0 || there < 0 || kotlin.math.abs(here - there) <= 1
     }
 

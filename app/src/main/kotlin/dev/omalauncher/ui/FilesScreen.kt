@@ -128,11 +128,19 @@ fun FilesScreen(
     fun open(entry: GuestEntry) {
         if (entry.isDir) return navigate(fs.resolve(entry.path))
         val file = fs.host(entry.path)
-        when {
-            isImage(entry.name) -> viewing = file
-            isText(entry.name, file) -> edit(entry)
-            else -> openWithAndroid(file)
+        if (isImage(entry.name)) {
+            viewing = file
+            return
         }
+        // Sniffing a file for text reads it: off the main thread.
+        scope.launch { if (withContext(Dispatchers.IO) { isText(entry.name, file) }) edit(entry) else openWithAndroid(file) }
+    }
+
+    /** Puts the selection on the clipboard, to be moved ([cut]) or copied where it's pasted. */
+    fun toClipboard(cut: Boolean) {
+        FileClipboard.paths = selected.toList()
+        FileClipboard.cut = cut
+        selected.clear()
     }
 
     BackHandler {
@@ -162,16 +170,8 @@ fun FilesScreen(
                     selected.clear()
                     selected += shown.orEmpty().map { it.path }
                 },
-                onCopy = {
-                    FileClipboard.paths = selected.toList()
-                    FileClipboard.cut = false
-                    selected.clear()
-                },
-                onCut = {
-                    FileClipboard.paths = selected.toList()
-                    FileClipboard.cut = true
-                    selected.clear()
-                },
+                onCopy = { toClipboard(cut = false) },
+                onCut = { toClipboard(cut = true) },
                 onDelete = { dialog = FileDialog.Delete(selected.toList()) },
                 onRename = single?.let { { dialog = FileDialog.Rename(it) } },
                 onShare = single?.takeIf { !it.isDir }?.let { { openWithAndroid(fs.host(it.path), share = true) } },

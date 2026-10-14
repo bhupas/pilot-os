@@ -1,6 +1,5 @@
 package dev.omalauncher.linux
 
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -57,8 +56,9 @@ class OpenBridge(
         }
         try {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (e: ActivityNotFoundException) {
-            Log.w(TAG, "no browser for $url")
+        } catch (e: Exception) {
+            // Any failure, not only a missing browser: an exception would end the bridge, and every login after it.
+            Log.w(TAG, "can't open $url", e)
         }
     }
 
