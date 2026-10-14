@@ -312,9 +312,10 @@ internal fun PromptBar(
     val edge = with(LocalDensity.current) { EdgeGap.roundToPx() }
     LaunchedEffect(frame, panelShown, gap, edge) { if (frame > 0 && !panelShown) state.barHeight = frame + gap + edge }
     // While the list is up, the bar's card meets it: no gap above it, and its top corners square off to join it.
-    val barGap by animateDpAsState(if (panelShown) 0.dp else HomeGap, Motion.spatial(), label = "bar gap")
-    val topCorner by animateDpAsState(if (panelShown) 0.dp else 28.dp, Motion.spatial(), label = "bar corner")
-    val cardShape = RoundedCornerShape(topStart = topCorner, topEnd = topCorner, bottomStart = 28.dp, bottomEnd = 28.dp)
+    // Eased, not sprung: a spring's overshoot would take them below zero, which padding and corners can't be.
+    val barGap by animateDpAsState(if (panelShown) 0.dp else HomeGap, Motion.enter(), label = "bar gap")
+    val topCorner by animateDpAsState(if (panelShown) 0.dp else 28.dp, Motion.enter(), label = "bar corner")
+    val cardShape = RoundedCornerShape(topStart = topCorner.coerceAtLeast(0.dp), topEnd = topCorner.coerceAtLeast(0.dp), bottomStart = 28.dp, bottomEnd = 28.dp)
     // The whole bar and the gutter around it focus the field, not just the text: it's the main way in.
     Column(
         modifier
@@ -324,7 +325,7 @@ internal fun PromptBar(
                     focus.requestFocus()
                     keyboard?.show()
                 }
-            }.padding(start = EdgeGap, top = barGap, end = EdgeGap, bottom = EdgeGap),
+            }.padding(start = EdgeGap, top = barGap.coerceAtLeast(0.dp), end = EdgeGap, bottom = EdgeGap),
     ) {
         speech.error?.takeIf { !listening }?.let {
             BasicText(

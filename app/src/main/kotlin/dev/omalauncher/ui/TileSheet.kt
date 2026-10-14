@@ -1,5 +1,14 @@
 package dev.omalauncher.ui
 
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.animation.core.animate
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -73,18 +82,60 @@ internal fun TileSheet(
             onDismiss()
         }
     }
+    // Dragged down (past its scroll's top), it follows the finger: let go far enough, or flung, it closes; else it
+    // springs back.
+    var pull by remember { mutableFloatStateOf(0f) }
+    var sheetHeight by remember { mutableIntStateOf(1) }
+    val pullDown =
+        remember {
+            object : NestedScrollConnection {
+                override fun onPreScroll(
+                    available: Offset,
+                    source: NestedScrollSource,
+                ): Offset {
+                    // Pulled down and moving back up: the sheet rises before its content scrolls.
+                    if (source != NestedScrollSource.UserInput || available.y >= 0f || pull <= 0f) return Offset.Zero
+                    val used = maxOf(available.y, -pull)
+                    pull += used
+                    return Offset(0f, used)
+                }
+
+                override fun onPostScroll(
+                    consumed: Offset,
+                    available: Offset,
+                    source: NestedScrollSource,
+                ): Offset {
+                    if (source != NestedScrollSource.UserInput || available.y <= 0f) return Offset.Zero
+                    pull += available.y
+                    return Offset(0f, available.y)
+                }
+
+                override suspend fun onPreFling(available: Velocity): Velocity {
+                    if (pull <= 0f) return Velocity.Zero
+                    if (available.y > SHEET_FLING || pull > sheetHeight * SHEET_CLOSE) {
+                        leaving = true
+                        animate(pull, sheetHeight.toFloat(), available.y, Motion.exit()) { v, _ -> pull = v }
+                        onDismiss()
+                    } else {
+                        animate(pull, 0f, available.y, Motion.spatial()) { v, _ -> pull = v }
+                    }
+                    return available
+                }
+            }
+        }
     Popup(onDismissRequest = ::dismiss, properties = PopupProperties(focusable = true)) {
         Box(
             Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = shown.value }
+                .graphicsLayer { alpha = shown.value * (1f - (pull / sheetHeight).coerceIn(0f, 1f) * 0.6f) }
                 .background(Color.Black.copy(alpha = 0.4f))
                 .clickable(interactionSource = null, indication = null, onClick = ::dismiss),
             contentAlignment = Alignment.BottomCenter,
         ) {
             Column(
                 Modifier
-                    .graphicsLayer { translationY = (1f - shown.value) * 64.dp.toPx() }
+                    .graphicsLayer { translationY = (1f - shown.value) * 64.dp.toPx() + pull }
+                    .onSizeChanged { sheetHeight = it.height.coerceAtLeast(1) }
                     .widthIn(max = 640.dp)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
@@ -93,6 +144,7 @@ internal fun TileSheet(
                     .clickable(interactionSource = null, indication = null) {}
                     .navigationBarsPadding()
                     .heightIn(max = 560.dp)
+                    .nestedScroll(pullDown)
                     .verticalScroll(rememberScrollState())
                     .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 16.dp),
             ) {
@@ -110,6 +162,12 @@ internal fun TileSheet(
         }
     }
 }
+
+/** A fling down this fast (px/s) closes a sheet, wherever it was let go. */
+private const val SHEET_FLING = 1200f
+
+/** Pulled down past this share of its height, a sheet closes when let go. */
+private const val SHEET_CLOSE = 0.3f
 
 /** One option of a choice in a sheet: a radio dot, filled for the [selected] one, and its name. */
 @Composable
