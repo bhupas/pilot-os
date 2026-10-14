@@ -13,12 +13,29 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.border
+import androidx.compose.ui.window.Dialog
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.draw.shadow
+import android.net.Uri
+import android.content.Intent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.animation.core.Animatable
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.geometry.CornerRadius
 import kotlin.math.abs
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.heightIn
@@ -112,6 +129,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.IntOffset
@@ -162,7 +180,7 @@ internal sealed interface AppHit {
     data class Android(
         val app: AndroidApp,
     ) : AppHit {
-        override val key get() = "a:" + app.key
+        override val key get() = app.listKey
         override val label get() = app.label
         override val spoken get() = app.spoken
         override val alias get() = if (app.profile != null) "${app.label} ${if (app.clone) "clone" else "work"}" else null
@@ -400,7 +418,10 @@ internal fun searchApps(
             { it.label },
             boost = { (runtime.usage.score(it.key, now) * 10).toInt() },
             alias = { it.alias },
-            keywords = { it.keywords() },
+            // An Android app by its folder's name and what it is ("money" finds the banks), as well as its kind.
+            keywords = { hit ->
+                hit.keywords() + listOfNotNull(runtime.folders.folderOf(hit.key)?.name, (hit as? AppHit.Android)?.app?.let(runtime.androidApps::autoFolderOf)).map { it.lowercase() }
+            },
             description = { it.description },
         )
     return BarSearch(ranked.map { it.first }, ranked.firstOrNull()?.let { isStrongMatch(it.second, name) } == true)
@@ -447,13 +468,24 @@ internal class AppHandlers(
     val uninstallable: (dev.omalauncher.widgets.WidgetSpec) -> Boolean = { false },
     /** Asks, then uninstalls the widget or tool: off home and out of the list, gone for good. */
     val uninstallWidget: (dev.omalauncher.widgets.WidgetSpec) -> Unit = {},
+    /** The folder the app is in, by name; null for none. */
+    val folderOf: (AppHit) -> String? = { null },
+    /** Asks which folder to put the app in, or a new one's name. */
+    val toFolder: (AppHit) -> Unit = {},
+    /** Takes the app out of its folder, back into the list. */
+    val unfolder: (AppHit) -> Unit = {},
 )
 
-/** One entry of an app's menu: its glyph, its name, red for the one that can't be undone. */
+/**
+ * One entry of a long-press menu: its glyph, its name, red for the one that can't be undone. The menu's row shows it as
+ * its glyph over [short]; a [pill] (the app's own shortcuts, asking the assistant, leaving a folder) is a line of its own.
+ */
 private class AppAction(
     val icon: ImageVector,
     val label: String,
     val red: Boolean = false,
+    val short: String = label,
+    val pill: Boolean = false,
     val run: () -> Unit,
 )
 
@@ -462,16 +494,27 @@ private class AppAction(
  * the assistant, and as fits the app its name, hiding, screen time, info, and uninstalling or deleting it.
  */
 private fun AppHit.actions(handlers: AppHandlers): List<AppAction> {
-    val home = if (handlers.pinned(this)) AppAction(Icons.Close, "Remove from home") { handlers.unpin(this) } else AppAction(Icons.Plus, "Add to home") { handlers.pin(this) }
-    val ask = handlers.assistant()?.let { name -> AppAction(Icons.Agent, "Ask $name to use this app") { handlers.ask(this) } }
-    val hideOther = AppAction(Icons.Hidden, "Hide from the app list") { handlers.hideOther(this) }
+    val home =
+        if (handlers.pinned(this)) {
+            AppAction(Icons.Close, "Remove from home", short = "Unpin") { handlers.unpin(this) }
+        } else {
+            AppAction(Icons.Plus, "Add to home", short = "Home") { handlers.pin(this) }
+        }
+    val ask = handlers.assistant()?.let { name -> AppAction(Icons.Agent, "Ask $name to use it", pill = true) { handlers.ask(this) } }
+    val hideOther = AppAction(Icons.Hidden, "Hide from the app list", short = "Hide") { handlers.hideOther(this) }
+    // Any app can go in a folder, whatever its kind.
+    val inFolder = handlers.folderOf(this)
+    val toFolder = AppAction(Icons.Folder, if (inFolder == null) "Add to folder" else "Move to another folder", short = "Folder") { handlers.toFolder(this) }
+    val outOfFolder = inFolder?.let { AppAction(Icons.Close, "Remove from $it", pill = true) { handlers.unfolder(this) } }
     return when (this) {
         is AppHit.Linux ->
             listOfNotNull(
                 home,
                 ask,
+                toFolder,
+                outOfFolder,
                 hideOther,
-                if (handlers.packaged(app)) AppAction(Icons.Delete, "Uninstall", red = true) { handlers.uninstallLinux(app) } else null,
+                if (handlers.packaged(app)) AppAction(Icons.Delete, "Uninstall", red = true, short = "Uninstall") { handlers.uninstallLinux(app) } else null,
             )
         // A tool goes on home as a tile, or off it; a widget's screen is listed while the widget is on home. Either
         // can be uninstalled, whoever made it; the launcher's own apps and tools can only be hidden.
@@ -479,22 +522,27 @@ private fun AppHit.actions(handlers: AppHandlers): List<AppAction> {
             val spec = handlers.widget(this)
             listOfNotNull(
                 spec?.takeIf { id.startsWith(TOOL) }?.let {
-                    if (handlers.widgetOnHome(it)) AppAction(Icons.Close, "Remove from home") { handlers.removeWidget(it) } else AppAction(Icons.Plus, "Add to home") { handlers.pin(this) }
+                    if (handlers.widgetOnHome(it)) AppAction(Icons.Close, "Remove from home", short = "Unpin") { handlers.removeWidget(it) } else AppAction(Icons.Plus, "Add to home", short = "Home") { handlers.pin(this) }
                 },
+                toFolder,
+                outOfFolder,
                 hideOther,
-                spec?.takeIf(handlers.uninstallable)?.let { AppAction(Icons.Delete, "Uninstall", red = true) { handlers.uninstallWidget(it) } },
+                spec?.takeIf(handlers.uninstallable)?.let { AppAction(Icons.Delete, "Uninstall", red = true, short = "Uninstall") { handlers.uninstallWidget(it) } },
             )
         }
-        is AppHit.Android ->
+        is AppHit.Android -> {
             listOfNotNull(
                 home,
                 ask,
+                toFolder,
+                outOfFolder,
                 AppAction(Icons.Edit, "Rename") { handlers.rename(app) },
-                AppAction(Icons.Hidden, "Hide from the app list") { handlers.hide(app) },
-                AppAction(Icons.Timer, "Screen time") { handlers.screenTime(app) },
-                AppAction(Icons.Info, "App info") { handlers.info(app) },
-                if (app.system) null else AppAction(Icons.Delete, "Uninstall", red = true) { handlers.uninstall(app) },
+                AppAction(Icons.Hidden, "Hide from the app list", short = "Hide") { handlers.hide(app) },
+                AppAction(Icons.Timer, "Screen time", pill = true) { handlers.screenTime(app) },
+                AppAction(Icons.Info, "App info", short = "Info") { handlers.info(app) },
+                if (app.system) null else AppAction(Icons.Delete, "Uninstall", red = true, short = "Uninstall") { handlers.uninstall(app) },
             )
+        }
         // Picked, it shows where it is on home; its own menu is there.
         is AppHit.Widget -> emptyList()
     }
@@ -545,11 +593,13 @@ private fun HitCell(
 ) {
     val (icon, mask, glyph) = hit.icons(runtime)
     var menuOpen by remember { mutableStateOf(false) }
+    var bounds by remember { mutableStateOf(Rect.Zero) }
     val haptics = LocalHapticFeedback.current
     val press = remember { MutableInteractionSource() }
     Column(
         Modifier
             .fillMaxWidth()
+            .onGloballyPositioned { bounds = it.screenBounds() }
             .pressScale(press)
             .alpha(if (hit.paused(runtime)) PausedAlpha else 1f)
             .clip(LauncherStyle.shape(16.dp))
@@ -568,7 +618,7 @@ private fun HitCell(
         AppIcon(hit.label, icon, mask, glyph, 48.dp, hit.spoken, hit.emoji)
         Spacer(Modifier.height(4.dp))
         BasicText(hit.label, style = Mono.copy(fontSize = TextSize.Small, textAlign = TextAlign.Center), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (menuOpen) AppSheet(runtime, hit, handlers, onDismiss = { menuOpen = false })
+        if (menuOpen) AppMenu(hit, handlers, bounds) { menuOpen = false }
     }
 }
 
@@ -695,6 +745,10 @@ internal fun AppPanel(
                 val panelBorder = Palette.border
                 // The bar's card grown upward: the list, or what's found, on its top, one card with it (the bar squares its
                 // top corners to meet it). It shrinks to the results as typing starts, and grows back to the list.
+                // It comes out as the sheets on home do (BarRise, TileSheet): a card stacked behind the bar's, a little narrower,
+                // its foot (a corner's height) tucked behind the bar, then widening to the bar's width and joining it. The bar's
+                // card, as it's drawn now, is cut out of the foot, so the foot goes behind it and never shows through its glass.
+                val rise = remember(state) { { state.drawer.value.coerceIn(0f, 1f) } }
                 Box(
                     Modifier
                         // As tall as it can be, typing or not, so it never jumps as results come and go.
@@ -702,12 +756,23 @@ internal fun AppPanel(
                         .fillMaxWidth()
                         // Room under the status bar, so the card's top reads as a card's and not the screen's edge.
                         .padding(top = 20.dp)
-                        .clip(PanelShape)
-                        // Its outline open at the bottom, where the bar's card goes on with it: no line between them.
-                        .drawWithContent {
-                            drawContent()
-                            drawPath(openOutline(size, BarCorner.toPx(), 1.dp.toPx(), openTop = false), panelBorder, style = Stroke(1.dp.toPx()))
-                        },
+                        .stackedOnBar(rise)
+                        .layout { measurable, constraints ->
+                            val foot = BarCorner.roundToPx()
+                            val p = measurable.measure(constraints.copy(minHeight = constraints.minHeight + foot, maxHeight = constraints.maxHeight + foot))
+                            layout(p.width, p.height - foot) { p.place(0, 0) }
+                        }.drawWithContent {
+                            val side = BarRise.STACK_INSET.toPx() * (1f - BarRise.widened(rise()))
+                            // The bar's top, here: the card's own bottom less what's still to rise (riseFromBar places it lower by that).
+                            val top = size.height - BarCorner.toPx() - (1f - rise()) * state.panelHeight
+                            val bar = barOutlinePath(Size(size.width + 2 * side, 4 * BarCorner.toPx()), BarCorner.toPx(), BarRise.squared(rise()) * BarCorner.toPx())
+                            bar.translate(Offset(-side, top))
+                            clipPath(bar, ClipOp.Difference) {
+                                this@drawWithContent.drawContent()
+                                // Its outline all round, as a sheet's: the part along its foot is behind the bar.
+                                drawRoundRect(panelBorder, Offset(0.5.dp.toPx(), 0.5.dp.toPx()), Size(size.width - 1.dp.toPx(), size.height - 1.dp.toPx()), CornerRadius(BarCorner.toPx()), style = Stroke(1.dp.toPx()))
+                            }
+                        }.clip(RoundedCornerShape(BarCorner)),
                 ) {
                     Glass()
                     // The sheets' handle, as they have it: the list is one of them, and a drag on it brings the list down.
@@ -726,7 +791,8 @@ internal fun AppPanel(
                     ) { Box(Modifier.size(width = 36.dp, height = 4.dp).clip(CircleShape).background(Palette.muted)) }
                     // The list and what's found fade into each other as typing starts or the bar is cleared.
                     // Below the handle, fading in under it, so rows scroll away softly rather than under the handle.
-                    Crossfade(query.isBlank(), Modifier.padding(top = PanelTop).fadeTop(16.dp), animationSpec = tween(Motion.SHORT), label = "panel") { browsing ->
+                    // Above the foot tucked behind the bar, so the list and its letters end where the bar begins.
+                    Crossfade(query.isBlank(), Modifier.padding(top = PanelTop, bottom = BarCorner).fadeTop(16.dp), animationSpec = tween(Motion.SHORT), label = "panel") { browsing ->
                     if (browsing) {
                         Column(Modifier.fillMaxSize().padding(start = 4.dp, end = 2.dp)) {
                             // Typing searches every profile, so the tabs show over the list alone.
@@ -746,9 +812,8 @@ internal fun AppPanel(
                             }
                         }
                     } else if (!found) {
-                        val agent = runtime.agents.default?.let { ASSISTANT }
                         when {
-                            scoped == null -> NothingFound("Nothing called “${query.trim()}”", if (agent != null) "Search the web or ask $agent, below" else "Search the web, below")
+                            scoped == null -> NoMatch(runtime, state, query, ::done)
                             scoped.second.isEmpty() -> NothingFound(scoped.first.title, "Type what to find")
                             else -> NothingFound("Nothing called “${scoped.second}”", "Among ${scoped.first.title.lowercase()}")
                         }
@@ -1176,26 +1241,40 @@ private fun AppList(
     work: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val android = runtime.androidApps.apps.filter { it.work == work }.map { AppHit.Android(it) }
-    val entries = remember(android) { textEntries(android) }
-    val launcher = if (work) emptyList() else ownApps(runtime)
-    val widgets = if (work) emptyList() else widgetApps(runtime)
-    val (webApps, linuxApps) = (if (!work && linuxState == LinuxState.Installed) linuxHits(runtime) else emptyList()).partition { (it as AppHit.Linux).app.isWebApp }
-    // Above Android's letters, the strip reaches the top (the row and the launcher's apps), mini apps, web apps and Linux's apps.
+    // Every app this tab lists, of every kind; folders, at the list's top as One UI's, hold any of them (as icons and
+    // as names alike), and an app in one leaves its section.
+    val allAndroid = runtime.androidApps.apps.filter { it.work == work }.map { AppHit.Android(it) }
+    val allLauncher = if (work) emptyList() else ownApps(runtime)
+    val allWidgets = if (work) emptyList() else widgetApps(runtime)
+    val allLinux = if (!work && linuxState == LinuxState.Installed) linuxHits(runtime) else emptyList()
+    val pool = allLauncher + allWidgets + allLinux + allAndroid
+    val byKey = pool.associateBy { it.key }
+    val folders = runtime.folders.folders.mapNotNull { f -> f.apps.mapNotNull(byKey::get).takeIf { it.isNotEmpty() }?.let { FolderSlot(f.name, it) } }
+    val filed = folders.flatMapTo(HashSet()) { f -> f.hits.map { it.key } }
+    val android = allAndroid.filter { it.key !in filed }
+    val entries = remember(android) { textEntries(android.map(::AppSlot)) }
+    val launcher = allLauncher.filter { it.key !in filed }
+    val widgets = allWidgets.filter { it.key !in filed }
+    val (webApps, linuxApps) = allLinux.filter { it.key !in filed }.partition { (it as AppHit.Linux).app.isWebApp }
+    // Above Android's letters, the strip reaches the top (folders, the row and the launcher's apps), mini apps, web apps
+    // and Linux's apps.
     val letters = remember(entries, widgets.isEmpty(), webApps.isEmpty(), linuxApps.isEmpty()) {
         listOf(TOP) + listOfNotNull(MINI.takeIf { widgets.isNotEmpty() }, WEB.takeIf { webApps.isNotEmpty() }, LINUX.takeIf { linuxApps.isNotEmpty() }) + entries.mapNotNull { it.letter }
     }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val indexed = letters.size > 2
-    BoxWithConstraints(modifier.fillMaxWidth()) {
+    // The folder open over the list, and where its tile is in the list's box: it grows out of it and goes back into it.
+    var openFolder by remember { mutableStateOf<Pair<String, Rect>?>(null) }
+    var listOrigin by remember { mutableStateOf(Offset.Zero) }
+    val openAt = { name: String, tile: Rect -> openFolder = name to tile.translate(-listOrigin) }
+    BoxWithConstraints(modifier.fillMaxWidth().onGloballyPositioned { listOrigin = it.positionInRoot() }) {
         // The letters run along the bottom, under the apps; the grid has the whole width.
         val columns = gridColumns(maxWidth)
         // Android's apps in the list's order, as the grid's rows.
-        val sorted = remember(entries) { entries.map { it.hit } }
         // The list starts near the card's top, under its title, so as many apps as fit show; scrolling takes the title away.
         val reach = maxHeight * 0.06f
-        val androidRows = remember(sorted, columns) { sorted.chunked(columns) }
+        val androidRows = remember(entries, columns) { entries.map { it.slot }.chunked(columns) }
         Column(Modifier.fillMaxSize()) {
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth().nestedScroll(pullToClose),
@@ -1206,10 +1285,17 @@ private fun AppList(
 
                 fun iconRow(
                     key: String,
-                    cells: List<AppHit>,
+                    cells: List<Slot>,
                 ) = item(key = key) {
                     Row(Modifier.fillMaxWidth()) {
-                        for (hit in cells) Box(Modifier.weight(1f)) { HitCell(runtime, hit, handlers) }
+                        for (slot in cells) {
+                            Box(Modifier.weight(1f)) {
+                                when (slot) {
+                                    is AppSlot -> HitCell(runtime, slot.hit, handlers)
+                                    is FolderSlot -> FolderCell(runtime, slot, openAt)
+                                }
+                            }
+                        }
                         repeat(columns - cells.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
@@ -1223,9 +1309,18 @@ private fun AppList(
                     if (apps.isEmpty()) return
                     item(key = "s:$title") { Section(title) }
                     if (icons) {
-                        apps.chunked(columns).forEachIndexed { r, cells -> iconRow("$title:$r", cells) }
+                        apps.map(::AppSlot).chunked(columns).forEachIndexed { r, cells -> iconRow("$title:$r", cells) }
                     } else {
                         items(apps, key = { "a:" + it.key }) { hit -> TextAppRow(runtime, hit, handlers) }
+                    }
+                }
+                // Folders first, at the top, as One UI's drawer keeps them.
+                if (folders.isNotEmpty()) {
+                    item(key = "s:folders") { Section("folders") }
+                    if (icons) {
+                        folders.chunked(columns).forEachIndexed { r, cells -> iconRow("folders:$r", cells) }
+                    } else {
+                        items(folders, key = { it.key }) { folder -> FolderRow(runtime, folder, null, openAt) }
                     }
                 }
                 // Pilot OS's own apps: the chat, the store, Linux apps and settings.
@@ -1242,13 +1337,13 @@ private fun AppList(
                 if (icons) {
                     androidRows.forEachIndexed { r, cells -> iconRow("android:$r", cells) }
                 } else {
-                    items(entries, key = { "a:" + it.hit.key }) { entry -> TextAppRow(runtime, entry.hit, handlers, entry.letter) }
+                    items(entries, key = { "a:" + it.slot.key }) { entry -> TextAppRow(runtime, (entry.slot as AppSlot).hit, handlers, entry.letter) }
                 }
             }
             // How many of the list's items a section takes: its label, then its apps (rows of them as icons).
             fun sectionItems(apps: List<AppHit>) = if (apps.isEmpty()) 0 else 1 + if (icons) (apps.size + columns - 1) / columns else apps.size
-            // The title.
-            val head = 1
+            // The title, and the folders under it.
+            val head = 1 + if (folders.isEmpty()) 0 else 1 + if (icons) (folders.size + columns - 1) / columns else folders.size
             if (indexed) {
                 // Under the apps, right above the bar, where a thumb already is.
                 // As wide as the bar's shortcuts and field below it, so the three line up.
@@ -1262,7 +1357,12 @@ private fun AppList(
                             WEB -> head + listOf(launcher, widgets).sumOf(::sectionItems)
                             LINUX -> head + listOf(launcher, widgets, webApps).sumOf(::sectionItems)
                             else -> {
-                                val (count, at) = if (icons) androidRows.size to sorted.indexOfFirst { indexLetter(it.label) == letter } / columns else entries.size to entries.indexOfFirst { it.letter == letter }
+                                val (count, at) =
+                                    if (icons) {
+                                        androidRows.size to androidRows.indexOfFirst { row -> row.any { indexLetter(it.label) == letter } }
+                                    } else {
+                                        entries.size to entries.indexOfFirst { it.letter == letter }
+                                    }
                                 listState.layoutInfo.totalItemsCount - count + at
                             }
                         }
@@ -1270,10 +1370,11 @@ private fun AppList(
                 }
             }
         }
+        openFolder?.let { (name, tile) -> FolderOverlay(runtime, name, tile, handlers, pool) { openFolder = null } }
     }
 }
 
-/** The strip's marks for the list's top (the row and the launcher's apps), mini apps, web apps and Linux's apps, above A to Z. */
+/** The strip's marks for the list's top (folders, the row and the launcher's apps), mini apps, web apps and Linux's apps, above A to Z. */
 private const val TOP = '★'
 private const val MINI = '◆'
 private const val WEB = '◇'
@@ -1342,9 +1443,30 @@ private fun LinuxOffer(
 
 /** An app in the list; the first of each letter shows the letter beside it. */
 private class ListedApp(
-    val hit: AppHit,
+    val slot: Slot,
     val letter: Char?,
 )
+
+/** A place in Android's part of the list: an app, or a folder of apps, sorted by name together. */
+private sealed interface Slot {
+    val label: String
+    val key: String
+}
+
+private data class AppSlot(
+    val hit: AppHit,
+) : Slot {
+    override val label get() = hit.label
+    override val key get() = hit.key
+}
+
+private data class FolderSlot(
+    val name: String,
+    val hits: List<AppHit>,
+) : Slot {
+    override val label get() = name
+    override val key get() = "f:$name"
+}
 
 /** The letter an app files under: its first letter without accents, or # for digits and symbols. */
 private fun indexLetter(label: String): Char {
@@ -1353,8 +1475,8 @@ private fun indexLetter(label: String): Char {
 }
 
 /** [apps] by name, the first of each letter carrying it; # first, as stock launchers sort it. */
-private fun textEntries(apps: List<AppHit>): List<ListedApp> {
-    val groups = apps.sortedWith(compareBy<AppHit>({ indexLetter(it.label).let { c -> if (c == '#') ' ' else c } }, { it.label.lowercase() })).groupBy { indexLetter(it.label) }
+private fun textEntries(apps: List<Slot>): List<ListedApp> {
+    val groups = apps.sortedWith(compareBy<Slot>({ indexLetter(it.label).let { c -> if (c == '#') ' ' else c } }, { it.label.lowercase() })).groupBy { indexLetter(it.label) }
     return groups.flatMap { (letter, group) -> group.mapIndexed { i, hit -> ListedApp(hit, letter.takeIf { i == 0 }) } }
 }
 
@@ -1420,6 +1542,7 @@ private fun TextAppRow(
     letter: Char? = null,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    var bounds by remember { mutableStateOf(Rect.Zero) }
     val haptics = LocalHapticFeedback.current
     val press = remember { MutableInteractionSource() }
     val (icon, mask, glyph) = hit.icons(runtime)
@@ -1428,6 +1551,7 @@ private fun TextAppRow(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 44.dp)
+            .onGloballyPositioned { bounds = it.screenBounds() }
             .pressScale(press, to = 0.98f)
             .alpha(if (hit.paused(runtime)) PausedAlpha else 1f)
             .clip(CircleShape)
@@ -1446,7 +1570,7 @@ private fun TextAppRow(
         AppIcon(hit.label, icon, mask, glyph, RowIconSize, hit.spoken, hit.emoji)
         Spacer(Modifier.width(14.dp))
         BasicText(hit.label, Modifier.weight(1f, fill = false), style = Mono.copy(fontSize = 19.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (menuOpen) AppSheet(runtime, hit, handlers, onDismiss = { menuOpen = false })
+        if (menuOpen) AppMenu(hit, handlers, bounds) { menuOpen = false }
     }
 }
 
@@ -1592,37 +1716,434 @@ private fun AppIcon(
 }
 
 /**
- * An app's long-press menu, as Pixel's: a sheet with the app's icon and name at the top, its own shortcuts, then what
- * the launcher can do with it ([actions]). The launcher's own pages have none.
+ * An app's long-press menu, as Searcho's: small, by the app ([anchor], on the screen) rather than a sheet. One row of
+ * glyphs with short names (home, folder, rename, hide, info, uninstall), and under it a line each for the app's own
+ * shortcuts and the rest ([AppAction.pill]).
  */
 @Composable
-private fun AppSheet(
-    runtime: Runtime,
+private fun AppMenu(
     hit: AppHit,
     handlers: AppHandlers,
+    anchor: Rect,
     onDismiss: () -> Unit,
 ) {
     // Asked of Android once per opening, not on every recomposition.
     val shortcuts = remember(hit) { hit.shortcuts(handlers) }
-    val actions = hit.actions(handlers)
-    if (actions.isEmpty() && shortcuts.isEmpty()) {
+    val actions = shortcuts.map { (label, run) -> AppAction(Icons.Open, label, pill = true, run = run) } + hit.actions(handlers)
+    if (actions.isEmpty()) {
         LaunchedEffect(Unit) { onDismiss() }
         return
     }
-    val (icon, mask, glyph) = hit.icons(runtime)
-    TileSheet(hit.label, hit.kind, onDismiss, icon = { AppIcon(hit.label, icon, mask, glyph, 40.dp, emoji = hit.emoji) }) {
-        for ((label, run) in shortcuts) {
-            SheetRow(Icons.Open, label) {
-                onDismiss()
-                run()
+    ActionMenu(anchor, actions, onDismiss)
+}
+
+/**
+ * A long-press menu over a dimmed screen, above [anchor] (or under it, near the top): [actions] as one rounded row of
+ * glyphs and short names, at most [MENU_ROW] of them, then the rest as pills. It gives a little as it comes.
+ */
+@Composable
+private fun ActionMenu(
+    anchor: Rect,
+    actions: List<AppAction>,
+    onDismiss: () -> Unit,
+) {
+    val row = actions.filter { !it.pill }.take(MENU_ROW)
+    val pills = actions - row.toSet()
+    val shown = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { shown.animateTo(1f, Motion.fastSpatial()) }
+    Popup(popupPositionProvider = WindowTop, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
+        var origin by remember { mutableStateOf(Offset.Zero) }
+        val margin = with(LocalDensity.current) { 12.dp.toPx() }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { origin = it.positionOnScreen() }
+                .graphicsLayer { alpha = shown.value.coerceIn(0f, 1f) }
+                .background(Color.Black.copy(alpha = 0.4f))
+                .clickable(interactionSource = null, indication = null, onClick = onDismiss),
+        ) {
+            Column(
+                Modifier
+                    .layout { measurable, constraints ->
+                        val p = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                        layout(constraints.maxWidth, constraints.maxHeight) {
+                            val a = anchor.translate(-origin)
+                            val x = (a.center.x - p.width / 2f).coerceIn(margin, (constraints.maxWidth - p.width - margin).coerceAtLeast(margin))
+                            val above = a.top - p.height - margin
+                            p.place(x.roundToInt(), (if (above >= margin) above else a.bottom + margin).roundToInt())
+                        }
+                    }.graphicsLayer {
+                        val t = shown.value
+                        scaleX = 0.9f + 0.1f * t
+                        scaleY = 0.9f + 0.1f * t
+                        transformOrigin = TransformOrigin(0.5f, 1f)
+                    }.clickable(interactionSource = null, indication = null) {},
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (row.isNotEmpty()) {
+                    Row(Modifier.clip(LauncherStyle.shape(28.dp)).background(Palette.popover).padding(horizontal = 6.dp, vertical = 8.dp)) {
+                        for (action in row) {
+                            Column(
+                                Modifier.width(60.dp).clip(LauncherStyle.shape(16.dp)).clickable {
+                                    onDismiss()
+                                    action.run()
+                                }.padding(vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                val ink = if (action.red) Palette.red else Palette.foreground
+                                Image(action.icon, action.label, Modifier.size(22.dp), colorFilter = ColorFilter.tint(ink))
+                                Spacer(Modifier.height(4.dp))
+                                BasicText(action.short, style = Mono.copy(fontSize = 10.sp, color = if (action.red) Palette.red else Palette.muted, textAlign = TextAlign.Center), maxLines = 1)
+                            }
+                        }
+                    }
+                }
+                for (action in pills) {
+                    Row(
+                        Modifier.clip(CircleShape).background(Palette.popover).clickable {
+                            onDismiss()
+                            action.run()
+                        }.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Image(action.icon, null, Modifier.size(18.dp), colorFilter = ColorFilter.tint(if (action.red) Palette.red else Palette.muted))
+                        Spacer(Modifier.width(10.dp))
+                        BasicText(action.label, style = Mono.copy(color = if (action.red) Palette.red else Palette.foreground), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
             }
         }
-        if (shortcuts.isNotEmpty() && actions.isNotEmpty()) SheetDivider()
-        for (action in actions) {
-            SheetRow(action.icon, action.label, if (action.red) Palette.red else Palette.foreground) {
-                onDismiss()
-                action.run()
+    }
+}
+
+/** How many glyphs a long-press menu's row holds; past them, pills. */
+private const val MENU_ROW = 6
+
+/** Where this is on the screen, for a popup to stand by it. */
+private fun androidx.compose.ui.layout.LayoutCoordinates.screenBounds() = Rect(positionOnScreen(), Size(size.width.toFloat(), size.height.toFloat()))
+
+/** A folder's icon, as One UI draws them: a soft square holding its first four apps, small. */
+@Composable
+private fun FolderIcon(
+    runtime: Runtime,
+    hits: List<AppHit>,
+    size: Dp,
+) {
+    val pad = size * 0.12f
+    val gap = size * 0.06f
+    val mini = (size - pad * 2 - gap) / 2
+    Box(Modifier.size(size).clip(LauncherStyle.shape(size * 0.3f)).background(Palette.foreground.copy(alpha = 0.12f)).padding(pad)) {
+        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+            for (row in hits.take(4).chunked(2)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    for (hit in row) {
+                        val (icon, mask, glyph) = hit.icons(runtime)
+                        AppIcon(hit.label, icon, mask, glyph, mini, emoji = hit.emoji)
+                    }
+                }
             }
         }
+    }
+}
+
+/** A folder in the icon grid, as an app is there: its icon over its name. A tap opens it over the list ([FolderOverlay]). */
+@Composable
+private fun FolderCell(
+    runtime: Runtime,
+    folder: FolderSlot,
+    onOpen: (String, Rect) -> Unit,
+) {
+    val press = remember { MutableInteractionSource() }
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { bounds = it.boundsInRoot() }
+            .pressScale(press)
+            .clip(LauncherStyle.shape(16.dp))
+            .clickable(press, LocalIndication.current) { onOpen(folder.name, bounds) }
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        FolderIcon(runtime, folder.hits, 48.dp)
+        Spacer(Modifier.height(4.dp))
+        BasicText(folder.name, style = Mono.copy(fontSize = TextSize.Small, textAlign = TextAlign.Center), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** A folder in the list by name, as an app is there: its icon, its name and how many apps it holds. */
+@Composable
+private fun FolderRow(
+    runtime: Runtime,
+    folder: FolderSlot,
+    letter: Char?,
+    onOpen: (String, Rect) -> Unit,
+) {
+    val press = remember { MutableInteractionSource() }
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .onGloballyPositioned { bounds = it.boundsInRoot() }
+            .pressScale(press, to = 0.98f)
+            .clip(CircleShape)
+            .clickable(press, LocalIndication.current) { onOpen(folder.name, bounds) }
+            .padding(end = 8.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicText(letter?.toString().orEmpty(), Modifier.width(LetterGutter), style = Mono.copy(color = Palette.accent, fontSize = TextSize.Small, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center))
+        FolderIcon(runtime, folder.hits, RowIconSize)
+        Spacer(Modifier.width(14.dp))
+        BasicText(folder.name, Modifier.weight(1f, fill = false), style = Mono.copy(fontSize = 19.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        BasicText("  ${folder.hits.size}", style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
+    }
+}
+
+/**
+ * An open folder, part of the list as One UI's are: the list steps back under a scrim, and a card grows out of the
+ * folder's [tile] with the list's own spring, its name at its top (a tap renames it), its apps in a grid (each with its
+ * menu, where it can leave) and Add apps. A tap beside it or Back sends it back into its tile; it closes by itself once
+ * its last app has left.
+ */
+@Composable
+private fun FolderOverlay(
+    runtime: Runtime,
+    name: String,
+    tile: Rect,
+    handlers: AppHandlers,
+    /** Every app the list shows, of every kind: what the folder's keys are looked up in, and Add apps offers. */
+    pool: List<AppHit>,
+    onClose: () -> Unit,
+) {
+    val folders = runtime.folders
+    var current by remember { mutableStateOf(name) }
+    val byKey = pool.associateBy { it.key }
+    val hits = folders.folders.firstOrNull { it.name == current }?.apps?.mapNotNull(byKey::get).orEmpty()
+    val shown = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    var closing by remember { mutableStateOf(false) }
+    fun close() {
+        if (closing) return
+        closing = true
+        scope.launch {
+            shown.animateTo(0f, BarRise.close())
+            onClose()
+        }
+    }
+    LaunchedEffect(Unit) { shown.animateTo(1f, BarRise.open()) }
+    LaunchedEffect(hits.isEmpty()) { if (hits.isEmpty()) close() }
+    BackHandler { close() }
+    var renaming by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
+    var card by remember { mutableStateOf(Rect.Zero) }
+    Box(Modifier.fillMaxSize()) {
+        // The list behind, stepping back as the folder comes forward: a tap there closes it.
+        Box(
+            Modifier
+                .matchParentSize()
+                .graphicsLayer { alpha = shown.value.coerceIn(0f, 1f) }
+                .background(Palette.background.copy(alpha = 0.72f))
+                .clickable(interactionSource = null, indication = null) { close() },
+        )
+        Column(
+            Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = 16.dp)
+                .widthIn(max = 440.dp)
+                .fillMaxWidth()
+                .onGloballyPositioned { card = it.boundsInParent() }
+                .graphicsLayer {
+                    // Out of the tile: as small as it, on it, at first; its own size and place once open.
+                    val t = shown.value
+                    if (card.width > 0f && tile.width > 0f) {
+                        val from = (tile.width / card.width).coerceIn(0.05f, 1f)
+                        val s = from + (1f - from) * t
+                        scaleX = s
+                        scaleY = s
+                        translationX = (tile.center.x - card.center.x) * (1f - t)
+                        translationY = (tile.center.y - card.center.y) * (1f - t)
+                    }
+                    alpha = (t * 2.5f).coerceIn(0f, 1f)
+                    shape = RoundedCornerShape(28.dp)
+                    clip = true
+                }.background(Palette.popover)
+                .clickable(interactionSource = null, indication = null) {}
+                .padding(horizontal = 8.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            BasicText(
+                current,
+                Modifier.clip(CircleShape).clickable { renaming = true }.padding(horizontal = 14.dp, vertical = 6.dp),
+                style = Mono.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(8.dp))
+            for (row in hits.chunked(FOLDER_COLUMNS)) {
+                Row(Modifier.fillMaxWidth()) {
+                    for (hit in row) Box(Modifier.weight(1f)) { HitCell(runtime, hit, handlers) }
+                    repeat(FOLDER_COLUMNS - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ActionButton("Add apps", Palette.accent) { adding = true }
+                ActionButton("Remove folder", Palette.red) {
+                    folders.delete(current)
+                    close()
+                }
+            }
+        }
+    }
+    if (renaming) {
+        TextDialog("Rename folder", current, "save", onDismiss = { renaming = false }) { new ->
+            renaming = false
+            folders.rename(current, new)
+            // Into one already called that, it's that one now.
+            folders.folders.firstOrNull { it.name.equals(new.trim(), ignoreCase = true) }?.let { current = it.name }
+        }
+    }
+    if (adding) AddAppsSheet(runtime, current, pool) { adding = false }
+}
+
+/** How many apps an open folder shows in a row, as One UI's do. */
+private const val FOLDER_COLUMNS = 4
+
+/** Every app with a check by those in folder [name], as One UI's Add apps: a tap puts one in, or takes it out. */
+@Composable
+private fun AddAppsSheet(
+    runtime: Runtime,
+    name: String,
+    pool: List<AppHit>,
+    onDismiss: () -> Unit,
+) {
+    val folders = runtime.folders
+    val inFolder = folders.folders.firstOrNull { it.name == name }?.apps.orEmpty().toSet()
+    TileSheet("Add apps", name, onDismiss) {
+        for (hit in pool.sortedBy { it.label.lowercase() }) {
+            val checked = hit.key in inFolder
+            val (icon, mask, glyph) = hit.icons(runtime)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(LauncherStyle.shape(16.dp))
+                    .clickable { if (checked) folders.remove(listOf(hit.key)) else folders.add(listOf(hit.key), name) }
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AppIcon(hit.label, icon, mask, glyph, RowIconSize, emoji = hit.emoji)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    BasicText(hit.label, style = Mono.copy(fontSize = TextSize.Item), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    // In another folder, it moves; else what kind it is, past Android's apps.
+                    val note = folders.folderOf(hit.key)?.name?.takeIf { it != name }?.let { "In $it" } ?: hit.kind
+                    note?.let { BasicText(it, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small)) }
+                }
+                Box(
+                    Modifier.size(24.dp).clip(CircleShape).background(if (checked) Palette.accent else Color.Transparent).border(2.dp, if (checked) Palette.accent else Palette.muted, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) { if (checked) Image(Icons.Check, null, Modifier.size(16.dp), colorFilter = ColorFilter.tint(Palette.background)) }
+            }
+        }
+    }
+}
+
+/** Which folder [hit] goes in, from an app's menu: one of the folders, or a new one (named as what it is, to start). */
+@Composable
+internal fun FolderPicker(
+    runtime: Runtime,
+    hit: AppHit,
+    onDismiss: () -> Unit,
+) {
+    val folders = runtime.folders
+    var naming by remember { mutableStateOf(false) }
+    if (naming) {
+        val suggested =
+            when (hit) {
+                is AppHit.Android -> runtime.androidApps.autoFolderOf(hit.app)
+                is AppHit.Linux -> if (hit.app.isWebApp) "Web apps" else "Linux"
+                is AppHit.Builtin -> if (hit.itemKind == ItemKind.MiniApp) "Mini apps" else null
+                is AppHit.Widget -> null
+            }
+        TextDialog("New folder", suggested.orEmpty(), "create", onDismiss = onDismiss) { name ->
+            folders.add(listOf(hit.key), name)
+            onDismiss()
+        }
+        return
+    }
+    val current = folders.folderOf(hit.key)?.name
+    TileSheet(if (current == null) "Add to folder" else "Move to another folder", hit.label, onDismiss) {
+        for (folder in folders.folders.filter { it.name != current }) {
+            SheetRow(Icons.Folder, folder.name) {
+                folders.add(listOf(hit.key), folder.name)
+                onDismiss()
+            }
+        }
+        SheetRow(Icons.NewFolder, "New folder") { naming = true }
+    }
+}
+
+/**
+ * What's typed matches no app: what it can be instead, on the card where results would be, by the bar. Search the web,
+ * ask the assistant, look on the Play Store, or have the assistant make it as a mini app.
+ */
+@Composable
+private fun NoMatch(
+    runtime: Runtime,
+    state: LauncherState,
+    query: String,
+    done: () -> Unit,
+) {
+    val context = LocalContext.current
+    val q = query.trim().replace('\n', ' ')
+    val assistant = runtime.agents.default != null
+    fun bold(
+        before: String,
+        after: String = "",
+    ) = buildAnnotatedString {
+        append(before)
+        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(q) }
+        append(after)
+    }
+    val rows =
+        listOfNotNull<@Composable () -> Unit>(
+            {
+                ResultRow(bold("Search the web for "), null, icon = { RowIcon(Icons.Search, Palette.tonal) }, onClick = {
+                    webSearch(context, q)
+                    done()
+                })
+            },
+            if (assistant) {
+                {
+                    ResultRow(bold("Ask $ASSISTANT: "), null, icon = { RowIcon(Icons.Agent, Palette.tonal) }, onClick = {
+                        runtime.chatSession().send(q)
+                        runtime.openChat()
+                    })
+                }
+            } else {
+                null
+            },
+            {
+                ResultRow(bold("Find ", " on the Play Store"), null, icon = { RowIcon(Icons.Store, Palette.tonal) }, onClick = {
+                    val market = Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=" + Uri.encode(q))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { context.startActivity(market) }.onFailure { openWeb(context, "https://play.google.com/store/search?q=" + Uri.encode(q)) }
+                    done()
+                })
+            },
+            if (assistant) {
+                {
+                    ResultRow(bold("Make a mini app for "), "$ASSISTANT makes it, a widget for home too", icon = { RowIcon(Icons.Toolbox, Palette.tonal) }, onClick = {
+                        make(runtime, state, Making.Widget, q)
+                        done()
+                    })
+                }
+            } else {
+                null
+            },
+        )
+    Column(Modifier.fillMaxSize().padding(horizontal = 4.dp), verticalArrangement = Arrangement.Bottom) {
+        Section("No app called “$q”")
+        ResultCard(*rows.toTypedArray())
     }
 }

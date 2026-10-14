@@ -238,9 +238,6 @@ object LauncherStyle {
     /** Android's status bar over home; hidden, a swipe down from the top edge brings it back for a moment. */
     var statusBar by mutableStateOf(true)
 
-    /** Searcho's card above the bar: the date, battery, music and quick toggles, swiped through. */
-    var glanceCard by mutableStateOf(true)
-
     /**
      * What the minimal and search homes show (HomeHero): [HERO_TERMINAL], [HERO_CLOCK] or a widget's file name; and
      * whether it sits low, above the glance card, rather than high.

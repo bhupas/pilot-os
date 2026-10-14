@@ -26,6 +26,7 @@ import android.os.Bundle
 import android.os.FileObserver
 import android.provider.Settings
 import android.util.Log
+import dev.omalauncher.AndroidApp
 import dev.omalauncher.AndroidAppCatalog
 import dev.omalauncher.BuildConfig
 import dev.omalauncher.ScheduledAsk
@@ -101,6 +102,8 @@ class AndroidBridge(
     private val context: Context,
     private val proot: Proot,
     private val apps: AndroidAppCatalog,
+    /** The app list's folders, which `folder` makes and changes. */
+    private val folders: dev.omalauncher.AppFolders,
     /** The chat's scheduled tasks, which `schedule` adds to; read and changed on the main thread. */
     private val tasks: () -> MutableList<Scheduled>,
 ) {
@@ -153,6 +156,8 @@ class AndroidBridge(
         return when (command) {
             "help", "-h", "--help" -> 0 to USAGE
             "apps" -> 0 to apps.apps.sortedBy { it.label.lowercase() }.joinToString("\n") { "${it.label}\t${it.component.packageName}" }
+            "folders" -> onMain { folders() }
+            "folder" -> onMain { folder(rest) }
             "open" -> open(rest.joinToString(" "))
             "webapp" -> webApp(cwd, rest.firstOrNull())
             // The service writes the picture where the guest asked, through the host path.
@@ -362,6 +367,58 @@ class AndroidBridge(
             else -> "android: nothing was done: the user chose not to"
         }
     }
+
+    /** The app list's folders and their apps (Android's by name, others by their id), then how many apps are in none. */
+    private fun folders(): Pair<Int, String> {
+        val names = apps.apps.associate { it.listKey to it.label }
+        val lines = folders.folders.map { f -> "${f.name}: " + f.apps.joinToString(", ") { names[it] ?: it.substringAfter(':') } }
+        val loose = apps.apps.count { folders.folderOf(it.listKey) == null }
+        return 0 to (lines.ifEmpty { listOf("no folders") } + "Android apps not in a folder: $loose").joinToString("\n")
+    }
+
+    /** The app list's folders, made and changed: apps into one (made if new), out of theirs, renamed, removed, sorted. */
+    private fun folder(args: List<String>): Pair<Int, String> {
+        val usage = "usage: android folder <name> <app>... | rename <old> <new> | remove <name> | out <app>... | sort"
+        when (args.firstOrNull()) {
+            null -> return 2 to usage
+            "sort" -> return 0 to "put ${folders.sort(apps.apps.map { it.listKey to apps.autoFolderOf(it) })} apps in folders by what they are; apps in folders stayed\n" + folders().second
+            "rename" -> {
+                if (args.size != 3) return 2 to usage
+                if (folders.folders.none { it.name.equals(args[1], ignoreCase = true) }) return 1 to "android: no folder called \"${args[1]}\"; see android folders"
+                folders.rename(args[1], args[2])
+                return 0 to "renamed ${args[1]} to ${args[2]}"
+            }
+            "remove" -> {
+                if (args.size != 2) return 2 to usage
+                if (folders.folders.none { it.name.equals(args[1], ignoreCase = true) }) return 1 to "android: no folder called \"${args[1]}\"; see android folders"
+                folders.delete(args[1])
+                return 0 to "removed ${args[1]}; its apps are back in the list"
+            }
+            "out" -> {
+                val (found, missing) = appsNamed(args.drop(1))
+                folders.remove(found.map { it.listKey })
+                return (if (found.isEmpty()) 1 else 0) to ("took ${found.size} apps out of their folders" + missing.notFound())
+            }
+        }
+        if (args.size < 2) return 2 to usage
+        val (found, missing) = appsNamed(args.drop(1))
+        if (found.isEmpty()) return 1 to "android: none of these is an app on the phone${missing.notFound()}; see android apps"
+        folders.add(found.map { it.listKey }, args.first())
+        return 0 to "put ${found.size} apps in ${args.first()}" + missing.notFound()
+    }
+
+    /** Apps by package (every profile's copy) or by name, as android apps lists them; and what matched none. */
+    private fun appsNamed(names: List<String>): Pair<List<AndroidApp>, List<String>> {
+        val all = apps.apps.toList()
+        val missing = mutableListOf<String>()
+        val found =
+            names.flatMap { n ->
+                all.filter { it.component.packageName == n }.ifEmpty { all.filter { it.label.equals(n, ignoreCase = true) } }.also { if (it.isEmpty()) missing += n }
+            }
+        return found.distinct() to missing
+    }
+
+    private fun List<String>.notFound() = if (isEmpty()) "" else "\nnot apps on the phone: ${joinToString()}"
 
     /** Contacts matching [name]: their name, number and its kind. */
     private fun contacts(name: String): Pair<Int, String> {
@@ -586,8 +643,12 @@ class AndroidBridge(
                 "silent" -> android.media.AudioManager.RINGER_MODE_SILENT
                 else -> return 2 to "usage: android ringer normal|vibrate|silent"
             }
-        return runCatching { context.getSystemService(android.media.AudioManager::class.java).ringerMode = mode }
-            .fold({ 0 to "ringer $arg" }, { 1 to "android: the phone didn't let Pilot OS change the ringer (${it.message}); android settings sound" })
+        val audio = context.getSystemService(android.media.AudioManager::class.java)
+        runCatching { audio.ringerMode = mode }.onFailure { return 1 to "android: the phone didn't let Pilot OS change the ringer (${it.message}); android settings sound" }
+        // Read back: a phone without a vibrator keeps another mode, and the agent shouldn't say it vibrates.
+        if (audio.ringerMode == mode) return 0 to "ringer $arg"
+        val now = mapOf(android.media.AudioManager.RINGER_MODE_NORMAL to "normal", android.media.AudioManager.RINGER_MODE_VIBRATE to "vibrate")[audio.ringerMode] ?: "silent"
+        return 1 to "android: the phone kept the ringer at $now"
     }
 
     /** Null where Pilot OS may change system settings; else its "Modify system settings" switch opened, and what to say. */
@@ -800,6 +861,9 @@ class AndroidBridge(
             """
             usage: android <command> [args]
               apps                    installed apps: name, then package
+              folders                 the app list's folders and their apps
+              folder <name> <app>...  put apps (by package or name) in a folder, made if new; also
+                                      folder rename <old> <new>, folder remove <name>, folder out <app>..., folder sort
               open <name|package>     open an app
               webapp <dir>            open the web app in dir (index.html) as the app list does
               screen                  what's on screen: numbered elements, their text, position and what they do

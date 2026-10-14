@@ -50,6 +50,9 @@ class OmarchyTheme(
         } ?: backgrounds().firstOrNull() ?: File(dirs.last(), "preview.png")
     }
 
+    /** Whether [file] is one the user added (Add image, or omarchy-theme-bg-install in Linux), not one the theme ships. */
+    fun isAdded(file: File) = extraBackgrounds != null && file.parentFile == extraBackgrounds
+
     /** The extra backgrounds first, then the theme's: omarchy-theme-set sorts by path, and theirs sort first. */
     fun backgrounds(): List<File> {
         val merged = LinkedHashMap<String, File>()

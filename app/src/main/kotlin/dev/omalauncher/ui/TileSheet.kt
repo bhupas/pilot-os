@@ -154,9 +154,8 @@ internal fun TileSheet(
     val dock = remember(bar) { derivedStateOf { bar?.takeIf { it.barTop > 0 } } }.value
     // Behind for most of the way up, joined over the last of it: first it widens to the card's width, then the card's
     // corners square under it. Together, the card's squared corners stood out past the narrower sheet as shoulders.
-    val join = remember { { ((shown.value - pull / sheetHeight - JOIN_FROM) / (1f - JOIN_FROM)).coerceIn(0f, 1f) } }
-    val widened = remember { { (join() * 2).coerceAtMost(1f) } }
-    val squared = remember { { (join() * 2 - 1).coerceAtLeast(0f) } }
+    val rise = remember { { shown.value - pull / sheetHeight } }
+    val squared = remember { { BarRise.squared(rise()) } }
     if (dock != null) {
         LaunchedEffect(dock) { snapshotFlow { squared() }.collect { dock.sheetJoin = it } }
         DisposableEffect(dock) { onDispose { dock.sheetJoin = 0f } }
@@ -235,11 +234,7 @@ internal fun TileSheet(
                                 val above = (shown.value - pull / sheetHeight) * sheetHeight - BarCorner.toPx()
                                 alpha = ((above - BarCorner.toPx()) / (1.5f * BarCorner.toPx())).coerceIn(0f, 1f)
                             }
-                                .padding(horizontal = EdgeGap).layout { measurable, constraints ->
-                                val inset = (STACK_INSET.toPx() * (1f - widened())).roundToInt()
-                                val p = measurable.measure(constraints.offset(horizontal = -2 * inset))
-                                layout(p.width + 2 * inset, p.height) { p.place(inset, 0) }
-                            }
+                                .padding(horizontal = EdgeGap).stackedOnBar(rise)
                         } else {
                             Modifier
                         },
@@ -288,17 +283,11 @@ internal fun TileSheet(
     }
 }
 
-/** How much narrower than the bar's card a sheet behind it is on each side, so it reads as a card stacked behind. */
-private val STACK_INSET = 10.dp
-
-/** How far up a sheet comes, 0 to 1, before it starts coming forward to join the bar's card. */
-private const val JOIN_FROM = 0.55f
-
 /** The launcher's state where sheets can stand on the bar's card (home, the app list); null over full-screen pages. */
 internal val LocalSheetDock = androidx.compose.runtime.staticCompositionLocalOf<LauncherState?> { null }
 
 /** Puts a sheet's popup at the window's top left, wherever it was opened from: it lays itself out over the screen. */
-private object WindowTop : androidx.compose.ui.window.PopupPositionProvider {
+internal object WindowTop : androidx.compose.ui.window.PopupPositionProvider {
     override fun calculatePosition(
         anchorBounds: androidx.compose.ui.unit.IntRect,
         windowSize: androidx.compose.ui.unit.IntSize,

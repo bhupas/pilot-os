@@ -38,6 +38,7 @@ straight away, without `--help` first (the user sees each command you run).
 | Settings | `android settings <page>` opens it to tap through: wifi, internet, bluetooth, display, sound, battery, apps, location, notifications, dnd, date, language, storage, security, accessibility, data, nfc, airplane, hotspot; `android settings app <name>` opens an app's own page (permissions, notifications, storage) |
 | Clipboard | `android copy "text"`, to paste with a long press |
 | Apps | `android apps` lists name and package; `android open <name or package>` |
+| App folders | `android folders` lists Pilot OS's app list folders; `android folder "Work" <package> …` puts apps in one (made if new); `android folder rename "Old" "New"`, `remove "Name"`, `out <package> …`, and `sort` (files the rest by what they are). To sort the user's apps: read `android apps` and `android folders`, make 5 to 10 short-named folders, keep the user's own |
 
 ## Later and every day
 

@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -717,13 +718,11 @@ private fun MiniHomeStyle(layout: HomeLayout) {
         }
         // The bar's one card, on every style: the glance card's page over the field.
         Column(Modifier.fillMaxWidth().clip(LauncherStyle.shape(10.dp)).background(glass).padding(horizontal = 6.dp, vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            if (LauncherStyle.glanceCard) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Box(Modifier.size(9.dp).clip(CircleShape).background(Palette.muted.copy(alpha = 0.5f)))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Box(Modifier.fillMaxWidth(0.6f).height(3.dp).clip(CircleShape).background(Palette.foreground.copy(alpha = 0.8f)))
-                        Box(Modifier.fillMaxWidth(0.8f).height(2.dp).clip(CircleShape).background(Palette.muted))
-                    }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(Modifier.size(9.dp).clip(CircleShape).background(Palette.muted.copy(alpha = 0.5f)))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Box(Modifier.fillMaxWidth(0.6f).height(3.dp).clip(CircleShape).background(Palette.foreground.copy(alpha = 0.8f)))
+                    Box(Modifier.fillMaxWidth(0.8f).height(2.dp).clip(CircleShape).background(Palette.muted))
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -761,10 +760,12 @@ internal fun PickCard(
     height: Dp = 172.dp,
     /** Width to height, in place of [height]. */
     aspect: Float? = null,
+    /** Its actions, as a long press on a tile opens them; null for none. */
+    onLongClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val ring by animateColorAsState(if (selected) Palette.accent else Color.Transparent, label = "ring")
-    Column(modifier.clip(LauncherStyle.shape(28.dp)).clickable(onClick = onClick)) {
+    Column(modifier.clip(LauncherStyle.shape(28.dp)).combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
         Box(
             Modifier
                 .fillMaxWidth()

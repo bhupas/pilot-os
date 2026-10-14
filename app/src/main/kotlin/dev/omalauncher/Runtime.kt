@@ -90,13 +90,16 @@ class Runtime(
     /** Silhouettes of [linuxIcons] for the monochrome icon style. */
     val linuxMasks = mutableStateMapOf<String, ImageBitmap>()
     val androidApps = AndroidAppCatalog(context)
+
+    /** The app list's folders, of every kind of app. */
+    val folders = AppFolders(context)
     val usage = AppUsage(context)
     val hiddenApps = HiddenApps(context)
     val homeApps = HomeApps(context)
     val themes = ThemeStore(context, proot, style, isLinux = { linux }, onConfigChanged = ::syncGuest)
     private val audio = AudioBridge(proot)
     private val openBridge = OpenBridge(context, proot, onOpenFiles = ::openFiles)
-    private val androidBridge = AndroidBridge(context, proot, androidApps, tasks = { chatSession().scheduled })
+    private val androidBridge = AndroidBridge(context, proot, androidApps, folders, tasks = { chatSession().scheduled })
     val agents = AgentStore(proot, onChanged = ::syncGuest)
     val pacman = Pacman(context, proot)
     val widgets = WidgetEngine(context, proot, this)
@@ -104,7 +107,7 @@ class Runtime(
     val gpu = Gpu(context, proot, pacman.lock)
 
     /** The launcher's own provided files (default widgets, their docs); see [Provisioner]. */
-    private val launcherFiles = Provisioner(proot.filesDir, LauncherData.LAUNCHER_MANIFEST, listOf(widgets::managed, style::managed))
+    private val launcherFiles = Provisioner(proot.filesDir, LauncherData.LAUNCHER_MANIFEST, listOf(widgets::managed, style::managed, themes::seeded))
 
     /** Every launcher-provided file in the guest; synced only while Linux is installed. */
     private val provisioner: Provisioner =

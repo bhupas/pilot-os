@@ -186,7 +186,7 @@ internal fun HomeHero(
                 }
                 HomeClock(clockSize, onLongClick = hold)
                 // What's playing is the glance card's: here only while the card doesn't show it.
-                if (!LauncherStyle.glanceCard || GlancePage.Music !in LauncherStyle.glancePages) NowPlaying()
+                if (GlancePage.Music !in LauncherStyle.glancePages) NowPlaying()
             }
         spec != null ->
             HeroWidget(runtime, state, spec, modifier.height(height)) { done ->

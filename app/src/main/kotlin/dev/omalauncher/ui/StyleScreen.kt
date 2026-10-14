@@ -201,15 +201,36 @@ private fun BackgroundSection(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    // Keyed on the background too, so an image just added shows up.
-    val backgrounds = remember(theme, store.background) { theme.backgrounds() }
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) scope.launch { store.addBackground(uri) }
+    }
+    // An image the user added, long-pressed: its sheet, to remove it. The theme's own have none.
+    var removing by remember { mutableStateOf<File?>(null) }
+    // Keyed on the count too, so a removed one goes from the grid at once.
+    var removed by remember { mutableIntStateOf(0) }
+    // Keyed on the background too, so an image just added shows up.
+    val backgrounds = remember(theme, store.background, removed) { theme.backgrounds() }
+    removing?.let { file ->
+        TileSheet("Wallpaper", "One you added", onDismiss = { removing = null }) {
+            SheetRow(Icons.Delete, "Remove", color = Palette.red) {
+                removing = null
+                scope.launch {
+                    store.removeBackground(file)
+                    removed++
+                }
+            }
+        }
     }
     Spacer(Modifier.height(8.dp))
     // As the themes above: large cards, two to a row, the picked one ringed; then one of the user's own images.
     val cards: List<@Composable (Modifier) -> Unit> =
-        backgrounds.map { file -> @Composable { m: Modifier -> Thumbnail(file, selected = file == store.background, modifier = m) { scope.launch { store.setBackground(file) } } } } +
+        backgrounds.map { file ->
+            @Composable { m: Modifier ->
+                Thumbnail(file, selected = file == store.background, modifier = m, onLongClick = if (theme.isAdded(file)) ({ removing = file }) else null) {
+                    scope.launch { store.setBackground(file) }
+                }
+            }
+        } +
             // Omarchy's Install > Style > Background, with Android's image picker instead of a folder.
             @Composable { m: Modifier ->
                 PickCard(null, false, m, { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
@@ -388,12 +409,13 @@ private fun Thumbnail(
     file: File,
     selected: Boolean,
     modifier: Modifier,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val image by produceState<ImageBitmap?>(null, file) {
         value = withContext(Dispatchers.IO) { decodeSampled(file, 480, 0)?.asImageBitmap() }
     }
-    PickCard(null, selected, modifier, onClick) {
+    PickCard(null, selected, modifier, onClick, onLongClick = onLongClick) {
         image?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
     }
 }

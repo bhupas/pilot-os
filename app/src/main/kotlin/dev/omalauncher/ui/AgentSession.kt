@@ -300,6 +300,13 @@ class AgentSession(
     var since by mutableStateOf(0L)
         private set
 
+    /** The chat opens ready to type, its field focused and the keyboard up (from the glance card); cleared as it opens. */
+    var typeOnOpen = false
+
+    /** When the last turn ended ([SystemClock.elapsedRealtime]), 0 before any: the glance card says it's done a while. */
+    var endedAt by mutableStateOf(0L)
+        private set
+
     /** The agent's own slash commands (name without the slash, and what it does), from its startup; for the chat's "/" menu. */
     var commands by mutableStateOf<List<Pair<String, String>>>(emptyList())
         private set
@@ -1330,6 +1337,7 @@ class AgentSession(
     }
 
     private fun turnEnded() {
+        endedAt = SystemClock.elapsedRealtime()
         letSleep()
         if (restartAfterTurn) {
             restartAfterTurn = false

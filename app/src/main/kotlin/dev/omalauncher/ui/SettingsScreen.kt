@@ -166,19 +166,20 @@ fun SettingsScreen(
                             { ChoiceRow(Icons.Copy, "pages", listOf("automatic", "1", "2", "3", "4", "5"), LauncherStyle.pageCount.coerceIn(0, 5)) { store.setPageCount(it) } },
                             { SwitchRow(Icons.Info, "status bar", LauncherStyle.statusBar, store::setStatusBar) },
                         )
-                        // What the card above search swipes through, and in what order; a page with settings has a gear.
+                        // What the card above search swipes through, and in what order; a page with settings has a gear. Today's
+                        // is always there and first: it's where the assistant, the time and the weather are.
                         val order = LauncherStyle.glanceOrder
-                        var weatherSettings by remember { mutableStateOf(false) }
+                        var clockSettings by remember { mutableStateOf(false) }
                         var editingPlace by remember { mutableStateOf<Int?>(null) }
                         val places = LauncherStyle.weatherPlaces
-                        if (weatherSettings) {
-                            TileSheet("Places", "Yours for the weather, and a second beside it on the world clock", onDismiss = { weatherSettings = false }) {
-                                SheetRow(Icons.Globe, "Yours · " + places[0].ifBlank { "where you are" }) {
-                                    weatherSettings = false
+                        if (clockSettings) {
+                            TileSheet("World clock", "Its two places; the weather page shows the first one's", onDismiss = { clockSettings = false }) {
+                                SheetRow(Icons.Globe, "Here · " + places[0].ifBlank { "where you are" }) {
+                                    clockSettings = false
                                     editingPlace = 0
                                 }
                                 SheetRow(Icons.Globe, "Second · " + places[1].ifBlank { "none" }) {
-                                    weatherSettings = false
+                                    clockSettings = false
                                     editingPlace = 1
                                 }
                             }
@@ -199,9 +200,9 @@ fun SettingsScreen(
                         // Each list puts its rows in order by dragging them by their handles.
                         GroupTitle("glance card")
                         DragGroupCard(
-                            if (LauncherStyle.glanceCard) order.size else 0,
+                            order.size,
                             onMove = { from, to -> store.setGlancePages(order.moved(from, to), LauncherStyle.glanceHidden) },
-                            header = { SwitchRow(Icons.Calendar, "glance card above search", LauncherStyle.glanceCard, store::setGlanceCard) },
+                            movable = { order[it] != GlancePage.Date },
                         ) { i, handle ->
                             val page = order[i]
                             PickRow(
@@ -209,8 +210,9 @@ fun SettingsScreen(
                                 page.label,
                                 on = page !in LauncherStyle.glanceHidden,
                                 onToggle = { on -> store.setGlancePages(order, if (on) LauncherStyle.glanceHidden - page else LauncherStyle.glanceHidden + page) },
-                                handle = handle,
-                                onSettings = if (page == GlancePage.Weather || page == GlancePage.Clock) ({ weatherSettings = true }) else null,
+                                handle = handle.takeIf { page != GlancePage.Date },
+                                onSettings = if (page == GlancePage.Clock) ({ clockSettings = true }) else null,
+                                locked = page == GlancePage.Date,
                             )
                         }
                         // The bar's shortcuts while searching, as the glance card's pages: which, and in what order.
@@ -260,6 +262,16 @@ fun SettingsScreen(
                         Group(
                             "look",
                             { ChoiceRow(Icons.TextFile, "style", listOf("text", "icons"), if (LauncherStyle.textAppList) 0 else 1) { store.setTextAppList(it == 0) } },
+                        )
+                        // Folders are made by hand from an app's menu (or by an agent, android folder); this files the rest at once.
+                        Group(
+                            "folders",
+                            {
+                                NavRow(Icons.Folder, "sort into folders", "files Android apps that aren't in a folder by what they are; yours stay put") {
+                                    val filed = runtime.folders.sort(apps.apps.map { it.listKey to apps.autoFolderOf(it) })
+                                    android.widget.Toast.makeText(context, if (filed == 0) "Nothing new to sort" else "Sorted $filed apps into folders", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            },
                         )
                         Group(
                             "finding apps",
@@ -464,18 +476,20 @@ private fun PickRow(
     handle: Modifier?,
     /** False dims it and takes no taps: the list has all it can hold. */
     enabled: Boolean = true,
-    /** Its own settings (the weather's places), behind a gear beside it; null when it has none. */
+    /** Its own settings (the world clock's places), behind a gear beside it; null when it has none. */
     onSettings: (() -> Unit)? = null,
+    /** Always on, where it is: no switch and no taps (today's glance page). */
+    locked: Boolean = false,
 ) {
     Row(
-        Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.4f).clickable(enabled = enabled) { onToggle(!on) }.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.4f).clickable(enabled = enabled && !locked) { onToggle(!on) }.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RowIcon(icon)
         BasicText(sentenceCase(label), Modifier.weight(1f), style = Mono.copy(fontSize = TextSize.Item, color = if (on) Palette.foreground else Palette.muted))
         if (onSettings != null) IconButton(Icons.Gear, "$label settings", onClick = onSettings)
         Spacer(Modifier.width(4.dp))
-        Switch(on)
+        if (!locked) Switch(on)
         // A handle to drag it up or down the list by, rather than arrows.
         Box(Modifier.size(48.dp).then(handle ?: Modifier), contentAlignment = Alignment.Center) {
             if (handle != null) Image(Icons.Menu, "drag $label", Modifier.size(20.dp), colorFilter = ColorFilter.tint(Palette.muted))

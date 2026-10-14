@@ -344,21 +344,14 @@ internal fun PromptBar(
     // As the list comes up, the bar's card meets it, with the drawer, under the finger: the gap above it closes and
     // its top corners square off. Read while laying out and drawing only, so the bar doesn't recompose every frame.
     val joined = remember(state) { { state.drawer.value.coerceIn(0f, 1f) } }
-    // How far what stands on it has come out (the list, or a sheet), in px: its corners square as that does.
-    // How much of the list shows above it as it comes out from behind it (riseFromBar). Sheets stand behind it instead,
-    // stacked, so its corners stay round for them (TileSheet).
-    val risen = remember(state) { { state.drawer.value.coerceIn(0f, 1f) * (state.panelHeight.takeIf { it > 0 } ?: (state.heightPx * PANEL_SHARE).toInt()) } }
+    // How far its top corners have squared to meet what stands on it, 0 to 1: the list and the sheets join it the same
+    // way, stacked behind it first, squaring over the last of their way up (BarRise).
+    val squared = remember(state) { { BarRise.squared(state.drawer.value.coerceIn(0f, 1f)) } }
     val border = Palette.border
-    // The whole bar and the gutter around it focus the field, not just the text: it's the main way in.
+    // Only the field's own row focuses it (below): a tap on the glance card or beside the bar does nothing.
     Column(
         modifier
             .fillMaxWidth()
-            .pointerInput(Unit) {
-                detectTapGestures {
-                    focus.requestFocus()
-                    keyboard?.show()
-                }
-            }
             // A swipe up on it, the glance too, brings the app list as a swipe on home does (and not a tap's search).
             .draggable(
                 orientation = Orientation.Vertical,
@@ -384,13 +377,13 @@ internal fun PromptBar(
                 // Where sheets stand (TileSheet): on this card, as the list does.
                 .onGloballyPositioned { state.barTop = it.positionOnScreen().y.roundToInt() }
                 .graphicsLayer {
-                    shape = barShape(maxOf(risen(), state.sheetJoin * BarCorner.toPx()))
+                    shape = barShape(maxOf(squared(), state.sheetJoin) * BarCorner.toPx())
                     clip = true
                 }.drawWithContent {
                     drawContent()
                     // Joined, its outline goes on from the list's, open at the top, so the two have one outline and no seam.
                     val stroke = 1.dp.toPx()
-                    drawPath(barStroke(size, BarCorner.toPx(), maxOf(risen(), state.sheetJoin * BarCorner.toPx()), stroke), border, style = Stroke(stroke))
+                    drawPath(barStroke(size, BarCorner.toPx(), maxOf(squared(), state.sheetJoin) * BarCorner.toPx(), stroke), border, style = Stroke(stroke))
                 },
         ) {
             Glass()
@@ -417,7 +410,13 @@ internal fun PromptBar(
                 Modifier
                     // The field's row alone: what's on top says how much room it takes (LauncherState.cardHeight).
                     .onSizeChanged { frame = it.height }
-                    .fillMaxWidth()
+                    // The whole row focuses the field, not just its text, so it's easy to hit.
+                    .pointerInput(Unit) {
+                        detectTapGestures {
+                            focus.requestFocus()
+                            keyboard?.show()
+                        }
+                    }.fillMaxWidth()
                     .heightIn(min = PromptBarHeight)
                     .padding(start = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -617,8 +616,6 @@ private fun barPath(
     if (!open) close()
 }
 
-/** About how much of the screen's height the list's card takes, until it's laid out and measured. */
-private const val PANEL_SHARE = 0.75f
 
 internal val BarCorner = 28.dp
 private val LoneBar = RoundedCornerShape(BarCorner)

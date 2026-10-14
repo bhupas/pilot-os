@@ -34,6 +34,8 @@ import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.decodeForScreen
 import dev.omalauncher.upgrade.appStamp
+import dev.omalauncher.upgrade.Managed
+import dev.omalauncher.upgrade.Policy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -254,19 +256,18 @@ class ThemeStore(
         LauncherStyle.statusBar = prefs.getBoolean(STATUS_BAR, true)
         LauncherStyle.openSingleMatch = prefs.getBoolean(OPEN_SINGLE_MATCH, false)
         LauncherStyle.haptics = HapticLevel.of(prefs.getString(HAPTICS, null))
-        LauncherStyle.glanceCard = prefs.getBoolean(GLANCE_CARD, true)
         LauncherStyle.hero = prefs.getString(HERO, null) ?: HERO_TERMINAL
         LauncherStyle.heroLow = prefs.getBoolean(HERO_LOW, false)
         // Pages added later than the saved order go at its end.
         val order = prefs.getString(GLANCE_ORDER, null)?.split(',')?.mapNotNull(GlancePage::of).orEmpty()
-        LauncherStyle.glanceOrder = (order + GlancePage.entries).distinct()
+        LauncherStyle.glanceOrder = todayFirst(order + GlancePage.entries)
         // Never changed: the pages that start off. Changed: as saved, and pages added since that start off stay off.
         val hidden = prefs.getString(GLANCE_HIDDEN, null)
         LauncherStyle.glanceHidden =
             if (hidden == null) {
                 GlancePage.OFF_BY_DEFAULT
             } else {
-                hidden.split(',').mapNotNull(GlancePage::of).toSet() + GlancePage.OFF_BY_DEFAULT.filter { it !in order }
+                hidden.split(',').mapNotNull(GlancePage::of).toSet() + GlancePage.OFF_BY_DEFAULT.filter { it !in order } - GlancePage.Date
             }
         LauncherStyle.shortcuts = prefs.getBoolean(SHORTCUTS, true)
         LauncherStyle.shortcutOrder = (prefs.getString(SHORTCUT_ORDER, null)?.split(',')?.mapNotNull(BarShortcut::of).orEmpty() + BarShortcut.entries).distinct()
@@ -345,11 +346,6 @@ class ThemeStore(
         prefs.edit().putString(SHORTCUT_ORDER, order.joinToString(",") { it.id }).putString(SHORTCUT_HIDDEN, hidden.joinToString(",") { it.id }).apply()
     }
 
-    fun setGlanceCard(on: Boolean) {
-        LauncherStyle.glanceCard = on
-        prefs.edit().putBoolean(GLANCE_CARD, on).apply()
-    }
-
     fun setHero(hero: String) {
         LauncherStyle.hero = hero
         prefs.edit().putString(HERO, hero).apply()
@@ -365,10 +361,13 @@ class ThemeStore(
         order: List<GlancePage>,
         hidden: Set<GlancePage>,
     ) {
-        LauncherStyle.glanceOrder = order
-        LauncherStyle.glanceHidden = hidden
-        prefs.edit().putString(GLANCE_ORDER, order.joinToString(",") { it.id }).putString(GLANCE_HIDDEN, hidden.joinToString(",") { it.id }).apply()
+        LauncherStyle.glanceOrder = todayFirst(order)
+        LauncherStyle.glanceHidden = hidden - GlancePage.Date
+        prefs.edit().putString(GLANCE_ORDER, LauncherStyle.glanceOrder.joinToString(",") { it.id }).putString(GLANCE_HIDDEN, LauncherStyle.glanceHidden.joinToString(",") { it.id }).apply()
     }
+
+    /** Today's page always leads the glance card (it was movable before, and saved orders may have it anywhere). */
+    private fun todayFirst(order: List<GlancePage>) = (listOf(GlancePage.Date) + order).distinct()
 
     fun setHaptics(level: HapticLevel) {
         LauncherStyle.haptics = level
@@ -759,10 +758,37 @@ class ThemeStore(
     }
 
     /**
+     * Deletes [file], a background the user added to the current theme ([OmarchyTheme.isAdded]); the theme's own stay.
+     * Showing, the theme's first background takes its place.
+     */
+    suspend fun removeBackground(file: File) {
+        val theme = current ?: return
+        if (!theme.isAdded(file)) return
+        withContext(Dispatchers.IO) { file.delete() }
+        if (background == file) setBackground(theme.backgrounds().firstOrNull()) else changeListeners.forEach { it() }
+    }
+
+    /**
      * Guest configs for Omarchy's apps, in the current theme's colors. Before
      * [load] ran, the saved theme's: leaving them out would count as removing them.
      */
     fun managed() = guest.managed(current ?: savedTheme())
+
+    /**
+     * The themes Pilot OS adds to Omarchy's (assets/seed-themes), in the user's themes as defaults: the user's to edit or
+     * remove, and not brought back once removed. Catppuccin Mauve: Omarchy's Catppuccin Mocha with the Mauve accent.
+     */
+    fun seeded(): List<Managed> =
+        assetFiles(SEED_THEMES).map { path ->
+            Managed(File(dirs.user, path.removePrefix("$SEED_THEMES/")), Policy.Seeded) { context.assets.open(path).use { it.readBytes() } }
+        }
+
+    /** Every file under [dir] in the app's assets, by its asset path. */
+    private fun assetFiles(dir: String): List<String> =
+        context.assets.list(dir).orEmpty().flatMap { name ->
+            val path = "$dir/$name"
+            if (context.assets.list(path).isNullOrEmpty()) listOf(path) else assetFiles(path)
+        }
 
     private fun savedTheme(): OmarchyTheme? {
         val name = style.style[Style.THEME] ?: return null
@@ -772,6 +798,9 @@ class ThemeStore(
     companion object {
         /** The Omarchy commit themes and configs come from. Changing it updates them on every install. */
         const val OMARCHY_REF = "8b4eae66da2938ba9559f103b18dbf85cdf28a70"
+
+        /** Where [seeded]'s themes are in the app's assets. */
+        private const val SEED_THEMES = "seed-themes"
 
         private const val DEVICE = "device_theme"
         private const val HOME_LAYOUT = "home_layout"
@@ -785,7 +814,6 @@ class ThemeStore(
         private const val STATUS_BAR = "status_bar"
         private const val OPEN_SINGLE_MATCH = "open_single_match"
         private const val HAPTICS = "haptics"
-        private const val GLANCE_CARD = "glance_card"
         private const val SHORTCUTS = "shortcuts"
         private const val SHORTCUT_ORDER = "shortcut_order"
         private const val SHORTCUT_HIDDEN = "shortcut_hidden"

@@ -58,9 +58,14 @@ data class AndroidApp(
     val clone: Boolean = false,
     /** Its Play category ("Maps & navigation") and its own description, if it has one: search finds it by these, last. */
     val description: String? = null,
+    /** Its Play category as [ApplicationInfo.category] has it, for sorting into folders; -1 for none. */
+    val category: Int = ApplicationInfo.CATEGORY_UNDEFINED,
 ) {
     /** Stable across restarts and unique across profiles; icons, usage and pinned apps go by it. */
     val key get() = androidAppKey(component, profile)
+
+    /** Its key in the app list, among other kinds of apps: what folders hold. */
+    val listKey get() = "a:$key"
 
     /** What screen readers say: "Work WhatsApp" or "Clone WhatsApp" beside "WhatsApp". */
     val spoken get() = spokenLabel(label, profile, clone)
@@ -328,6 +333,9 @@ class AndroidAppCatalog(
     /** Hidden apps and new names, kept as one small document; every change reloads the lists. */
     private val custom = Customizations(context) { reload() }
 
+    /** What [app] is, as a folder's name ("Money", "Games"), or null: words search finds it by, and a new folder's name. */
+    fun autoFolderOf(app: AndroidApp): String? = autoFolder(app.label, app.component.packageName, app.category, app.system)
+
     /** Each app's own label from the last load, by [AndroidApp.key]. */
     private var names: Map<String, String> = emptyMap()
 
@@ -363,7 +371,7 @@ class AndroidAppCatalog(
                                     .filter { it.componentName.packageName != context.packageName }
                                     .map {
                                         val info = it.applicationInfo
-                                        it to AndroidApp(it.label.toString(), it.componentName, user, profile, info.flags and ApplicationInfo.FLAG_SYSTEM != 0, clone, describe(info))
+                                        it to AndroidApp(it.label.toString(), it.componentName, user, profile, info.flags and ApplicationInfo.FLAG_SYSTEM != 0, clone, describe(info), info.category)
                                     }
                             }
                     }

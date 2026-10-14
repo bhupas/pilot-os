@@ -46,6 +46,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.interaction.FocusInteraction
 import androidx.compose.foundation.interaction.HoverInteraction
@@ -258,20 +259,47 @@ internal object BarRise {
     fun <T> open(): SpringSpec<T> = spring(dampingRatio = 0.85f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)
 
     fun <T> close(): SpringSpec<T> = spring(stiffness = 700f)
+
+    /** How much narrower each side a card is while it's still a card stacked behind the bar's ([stackedOnBar]). */
+    val STACK_INSET = 10.dp
+
+    /** Behind the bar until this much of the way up, joining it over the rest. */
+    private const val JOIN_FROM = 0.55f
+
+    /** How far a card [progress] of the way up has joined the bar's: 0 stacked behind it, 1 one card with it. */
+    fun join(progress: Float) = ((progress - JOIN_FROM) / (1f - JOIN_FROM)).coerceIn(0f, 1f)
+
+    /** Joining, first it widens to the bar's width... */
+    fun widened(progress: Float) = (join(progress) * 2).coerceAtMost(1f)
+
+    /** ...then the corners where the two meet square: together, the squared corners stood out past the narrower card. */
+    fun squared(progress: Float) = (join(progress) * 2 - 1).coerceAtLeast(0f)
 }
+
+/** Narrower by [BarRise.STACK_INSET] each side while stacked behind the bar, its full width once it has joined it. */
+internal fun Modifier.stackedOnBar(progress: () -> Float): Modifier =
+    layout { measurable, constraints ->
+        val inset = (BarRise.STACK_INSET.toPx() * (1f - BarRise.widened(progress()))).roundToInt()
+        val p = measurable.measure(constraints.offset(horizontal = -2 * inset))
+        layout(p.width + 2 * inset, p.height) { p.place(inset, 0) }
+    }
 
 /**
  * Comes up out of the bar's card as [progress] goes from 0 to 1: slid down by what's left to come, and cut off at its
- * own bottom (where the bar's top is), so it comes from behind the bar with its rounded top whole.
+ * own bottom (where the bar's top is), [foot] below it for what reaches behind the bar, so it comes from behind the bar
+ * with its rounded top whole.
  */
-internal fun Modifier.riseFromBar(progress: () -> Float): Modifier =
+internal fun Modifier.riseFromBar(
+    foot: Dp = 0.dp,
+    progress: () -> Float,
+): Modifier =
     // Placed, not just drawn, lower: glass inside samples the wallpaper where it really is, as it moves.
     layout { measurable, constraints ->
         val p = measurable.measure(constraints)
         layout(p.width, p.height) { p.place(0, ((1f - progress().coerceIn(0f, 1f)) * p.height).roundToInt()) }
     }.drawWithContent {
         val left = (1f - progress().coerceIn(0f, 1f)) * size.height
-        clipRect(bottom = size.height - left + 1.dp.toPx()) { this@drawWithContent.drawContent() }
+        clipRect(bottom = size.height - left + 1.dp.toPx() + foot.toPx()) { this@drawWithContent.drawContent() }
     }
 
 /** How small a pressed tile or button gets: enough to feel it go down, not to look like it moved. */

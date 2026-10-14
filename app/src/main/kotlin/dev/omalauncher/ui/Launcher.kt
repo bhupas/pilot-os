@@ -343,6 +343,7 @@ private fun DesktopScreen(
     val highlighted = search.highlighted(state.picked)
 
     val renaming = remember { mutableStateOf<AndroidApp?>(null) }
+    val folderPicking = remember { mutableStateOf<AppHit?>(null) }
     // Linux apps and widgets the user asked to uninstall or delete, waiting on their yes.
     val uninstalling = remember { mutableStateOf<dev.omalauncher.linux.LinuxApp?>(null) }
     val deleting = remember { mutableStateOf<dev.omalauncher.widgets.WidgetSpec?>(null) }
@@ -379,6 +380,9 @@ private fun DesktopScreen(
                 uninstall = { app -> runtime.androidApps.uninstall(app) },
                 hide = { app -> runtime.androidApps.hide(app) },
                 rename = { app -> renaming.value = app },
+                folderOf = { hit -> runtime.folders.folderOf(hit.key)?.name },
+                toFolder = { hit -> folderPicking.value = hit },
+                unfolder = { hit -> runtime.folders.remove(listOf(hit.key)) },
                 shortcuts = { app ->
                     runtime.androidApps.shortcuts(app).map { shortcut ->
                         (shortcut.shortLabel ?: shortcut.longLabel ?: shortcut.id).toString() to {
@@ -479,7 +483,7 @@ private fun DesktopScreen(
         ) {
             // As Searcho's home: the glance card's pages on the bar's own card, over the field. The pages keep room for
             // them (cardHeight, kept while searching), so home's widgets stay put as the panel opens and closes.
-            val cardOn = LauncherStyle.glanceCard && LauncherStyle.glancePages.isNotEmpty() && side == null
+            val cardOn = side == null
             if (!cardOn) SideEffect { state.cardHeight = 0 }
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
                 if (panelShown) {
@@ -492,7 +496,7 @@ private fun DesktopScreen(
                         // It rises out of the bar's card, under the finger: slid down by what's left to open, and cut off
                         // at the bar's top edge so it comes from behind it, its rounded top whole all the way.
                         // Solid all the way, and as wide as the bar it comes out of, so the two stay one card.
-                        modifier = Modifier.onSizeChanged { state.panelHeight = it.height }.riseFromBar { state.drawer.value },
+                        modifier = Modifier.onSizeChanged { state.panelHeight = it.height }.riseFromBar(foot = BarCorner) { state.drawer.value },
                     )
                 }
             }
@@ -589,6 +593,7 @@ private fun DesktopScreen(
             runtime.androidApps.rename(app, name)
         }
     }
+    folderPicking.value?.let { hit -> FolderPicker(runtime, hit) { folderPicking.value = null } }
 }
 
 /**

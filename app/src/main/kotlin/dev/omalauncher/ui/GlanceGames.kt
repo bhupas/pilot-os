@@ -48,8 +48,8 @@ import kotlin.random.Random
 private fun bests(context: Context) = context.getSharedPreferences("launcher", Context.MODE_PRIVATE)
 
 /**
- * Every touch on a game, the moment it lands: a jump can't wait for the finger to lift. A tap is the game's (the card
- * under it would open search); swipes still turn the card and bring the app list.
+ * Every touch on a game, the moment it lands: a jump can't wait for the finger to lift. A tap is the game's; swipes
+ * still turn the card and bring the app list.
  */
 private fun Modifier.onTouch(touched: () -> Unit) =
     pointerInput(Unit) {

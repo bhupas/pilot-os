@@ -267,6 +267,14 @@ fun AgentChatScreen(
     }
     // Greets the user by their account's name until they give their own.
     LaunchedEffect(Unit) { if (runtime.userName.isBlank()) withContext(Dispatchers.IO) { accountName(runtime) }?.let(runtime::userName) }
+    // Opened to type (the glance card), or with words waiting (an event to add, something shared), it's ready to type on.
+    LaunchedEffect(session) {
+        if (session.typeOnOpen || session.draft.isNotBlank()) {
+            session.typeOnOpen = false
+            runCatching { input.requestFocus() }
+            keyboard?.show()
+        }
+    }
     // Newest at the bottom: the list is laid out from there, so it stays in view as the space above the bar changes.
     // Follows new lines only while the newest is in view (or the user just wrote), so scrolling back to read stays put.
     // Watched rather than read here, as are the two below, so a reply streaming in doesn't recompose the whole screen.
@@ -279,7 +287,6 @@ fun AgentChatScreen(
     val longChat by remember(session) { derivedStateOf { session.contextTokens > session.contextWindow * 0.6 } }
     val border = Palette.border
     // The glance stays on the bar's card until the chat comes up and is back as it goes down, as with the app list.
-    val glanceOn = LauncherStyle.glanceCard && LauncherStyle.glancePages.isNotEmpty()
     val glance by remember { derivedStateOf { shown.value < 0.35f && !(shown.isRunning && shown.targetValue >= 1f) } }
 
     Box(Modifier.fillMaxSize()) {
@@ -415,7 +422,7 @@ fun AgentChatScreen(
                 Glass()
                 Column(Modifier.fillMaxWidth()) {
                     AnimatedContent(
-                        glanceOn && glance,
+                        glance,
                         transitionSpec = {
                             (fadeIn(tween(Motion.MEDIUM, delayMillis = BAR_SWAP_OUT)) + slideInVertically(Motion.spatial()) { it / 4 }) togetherWith
                                 fadeOut(tween(BAR_SWAP_OUT)) using SizeTransform(clip = true) { _, _ -> Motion.spatial() }
