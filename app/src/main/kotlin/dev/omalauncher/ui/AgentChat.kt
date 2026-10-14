@@ -633,8 +633,15 @@ private fun ChatSettings(
     // What voice listens for: every language the user speaks, told apart, or one picked when that doesn't work.
     val languages = remember { spokenLanguages(context) }
     var voice by remember { mutableStateOf(VoiceLanguage.get(context)) }
+    var replies by remember { mutableStateOf(VoiceReplies.get(context)) }
     Group(
         "voice",
+        {
+            ChoiceRow(Icons.Volume, "read replies aloud", VoiceReplies.entries.map { it.label }, replies.ordinal) { i ->
+                replies = VoiceReplies.entries[i]
+                VoiceReplies.set(context, replies)
+            }
+        },
         {
             ChoiceRow(Icons.Mic, "voice language", listOf("Automatic") + languages.map { java.util.Locale.forLanguageTag(it).getDisplayName(java.util.Locale.forLanguageTag(it)) }, languages.indexOf(voice) + 1) { i ->
                 voice = languages.getOrNull(i - 1)
@@ -1197,7 +1204,13 @@ private fun ChatBar(
     // A turn in flight, or one waiting on the user's pick: either way Stop ends it.
     val busy = session.thinking || session.ask != null
 
-    fun send(t: String = text) {
+    // What voice put in the bar, so its reply is read aloud when it's sent.
+    var dictated by remember { mutableStateOf(false) }
+
+    fun send(
+        t: String = text,
+        spoken: Boolean = dictated,
+    ) {
         if (t.isBlank() && session.attachments.isEmpty()) return
         val command = t.trim().takeIf { it.startsWith("/") }
         val name = command?.drop(1)?.substringBefore(' ')?.lowercase()
@@ -1208,10 +1221,11 @@ private fun ChatBar(
             text = ""
             return
         }
-        if (!session.send(t)) return
+        if (!session.send(t, spoken, speech.heardLanguage)) return
         // Sent: felt, as the message rises into the chat.
         haptics.confirm()
         text = ""
+        dictated = false
     }
 
     // A tap on the mic turns the bar into the voice view; ↑ there sends what's heard as soon as it's in.
@@ -1223,7 +1237,12 @@ private fun ChatBar(
         voice = !hold
         speech.start(hold) { heard ->
             val full = listOf(typed, heard).filter { it.isNotBlank() }.joinToString(" ") { it.trim() }
-            if ((hold || sendWhenHeard) && heard.isNotEmpty()) send(full) else text = full
+            if ((hold || sendWhenHeard) && heard.isNotEmpty()) {
+                send(full, spoken = true)
+            } else {
+                text = full
+                dictated = heard.isNotEmpty()
+            }
             voice = false
             sendWhenHeard = false
         }

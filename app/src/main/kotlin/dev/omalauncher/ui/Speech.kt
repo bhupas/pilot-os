@@ -44,6 +44,76 @@ internal object VoiceLanguage {
     ) = prefs(context).edit().putString(KEY, tag.orEmpty()).apply()
 }
 
+/** When replies are read aloud: when the user spoke the message (as assistants do), always, or never. Saved by name. */
+internal enum class VoiceReplies(
+    val label: String,
+) {
+    Spoken("When I speak"),
+    Always("Always"),
+    Never("Never"),
+    ;
+
+    companion object {
+        private const val KEY = "voice_replies"
+
+        fun get(context: Context) = entries.firstOrNull { it.name == context.getSharedPreferences("launcher", Context.MODE_PRIVATE).getString(KEY, null) } ?: Spoken
+
+        fun set(
+            context: Context,
+            value: VoiceReplies,
+        ) = context.getSharedPreferences("launcher", Context.MODE_PRIVATE).edit().putString(KEY, value.name).apply()
+    }
+}
+
+/**
+ * Replies read aloud, as an assistant answers when it's spoken to: Android's own text-to-speech, in the language the
+ * user spoke (or the one picked for voice), as far as the phone has a voice for it. Main thread.
+ */
+internal object Voice {
+    private var tts: android.speech.tts.TextToSpeech? = null
+    private var ready = false
+    private var waiting: Pair<String, String?>? = null
+
+    /** Reads [text] in [language] (a tag; null for the phone's), instead of anything being read. */
+    fun say(
+        context: Context,
+        text: String,
+        language: String?,
+    ) {
+        if (text.isBlank()) return
+        if (tts == null) {
+            tts =
+                android.speech.tts.TextToSpeech(context.applicationContext) { status ->
+                    ready = status == android.speech.tts.TextToSpeech.SUCCESS
+                    waiting?.let { (t, l) ->
+                        waiting = null
+                        if (ready) speak(t, l)
+                    }
+                }
+        }
+        if (ready) speak(text, language) else waiting = text to language
+    }
+
+    private fun speak(
+        text: String,
+        language: String?,
+    ) {
+        val t = tts ?: return
+        val locale = language?.takeIf { it.isNotBlank() }?.let(Locale::forLanguageTag) ?: Locale.getDefault()
+        if (t.isLanguageAvailable(locale) >= android.speech.tts.TextToSpeech.LANG_AVAILABLE) t.language = locale
+        // A long answer is read in part, as assistants do; the rest is on the screen.
+        t.speak(text.take(MAX_SPOKEN), android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "reply")
+    }
+
+    /** Stops reading: the user speaks or sends again. */
+    fun stop() {
+        waiting = null
+        tts?.stop()
+    }
+
+    private const val MAX_SPOKEN = 1500
+}
+
 /**
  * Android speech recognition for the prompt bar. The guest has no microphone,
  * so speech becomes text here and only text reaches Linux. Prefers the
@@ -98,6 +168,9 @@ class Speech(
         finished = ""
         text = ""
         listening = true
+        // The user speaks: whatever was being read aloud stops.
+        Voice.stop()
+        heardLanguage = null
         // The language picked in the chat's settings, or every one the user speaks; a new pick is looked up again.
         val picked = VoiceLanguage.get(context)
         if (picked != forced) language = null
@@ -128,6 +201,10 @@ class Speech(
      * phone set to English (Germany) needs en-US or en-GB instead. Null until checked.
      */
     private var language: String? = null
+
+    /** The language the recognizer heard (Android 14 on, telling them apart), for the reply to be read in. */
+    var heardLanguage: String? = null
+        private set
 
     /** The language picked to listen for (null: all of [spoken]), and the user's languages, as of [start]. */
     private var forced: String? = null
@@ -236,6 +313,10 @@ class Speech(
 
         override fun onPartialResults(partial: Bundle) {
             if (current) text = join(finished, partial.best())
+        }
+
+        override fun onLanguageDetection(results: Bundle) {
+            if (current && Build.VERSION.SDK_INT >= 34) results.getString(SpeechRecognizer.DETECTED_LANGUAGE)?.let { heardLanguage = it }
         }
 
         override fun onResults(results: Bundle) {

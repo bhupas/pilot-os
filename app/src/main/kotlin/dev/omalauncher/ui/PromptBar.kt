@@ -172,7 +172,11 @@ internal fun PromptBar(
         state.closeNow()
     }
 
-    fun send(prompt: String) {
+    fun send(
+        prompt: String,
+        /** Said, not typed: the reply is read aloud too. */
+        spoken: Boolean = false,
+    ) {
         val p = prompt.trim()
         if (p.isEmpty()) return
         if (!linux) return offerLinux()
@@ -186,7 +190,7 @@ internal fun PromptBar(
         // Agents the chat can run answer there; the others keep the terminal.
         if (target.bin in CHAT_AGENTS) {
             val session = runtime.chatSession()
-            session.send(p)
+            session.send(p, spoken, speech.heardLanguage)
             state.chatOpen = session
         } else {
             runtime.terminal(inAgentHome("${agentInvocation(target.bin, p)}; exec bash"), target.name, target)
@@ -253,7 +257,7 @@ internal fun PromptBar(
             when {
                 heard.isEmpty() -> state.query = full
                 // Spoken, it's a message for the assistant, tapped or held, wherever typing would go: when there's one.
-                linux && agent != null -> send(full)
+                linux && agent != null -> send(full, spoken = true)
                 !sendWhenDone -> state.query = full
                 // Without one, it goes where typing would: the search engine picked in the bar.
                 else ->

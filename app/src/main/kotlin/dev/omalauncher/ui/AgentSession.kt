@@ -528,9 +528,21 @@ class AgentSession(
     private var streaming: ChatEntry.Assistant? = null
 
     /** Sends [text] as the user's message; false if it can't go now (empty, or a question is waiting). */
-    fun send(text: String): Boolean {
+    fun send(
+        text: String,
+        /** Said rather than typed, in [language] if the recognizer told: the reply is read aloud ([VoiceReplies]). */
+        spoken: Boolean = false,
+        language: String? = null,
+    ): Boolean {
         val t = text.trim()
         if ((t.isEmpty() && attachments.isEmpty()) || ask != null) return false
+        Voice.stop()
+        readAloud =
+            when (VoiceReplies.get(runtime.context)) {
+                VoiceReplies.Always -> language ?: VoiceLanguage.get(runtime.context) ?: ""
+                VoiceReplies.Spoken -> if (spoken) language ?: VoiceLanguage.get(runtime.context) ?: "" else null
+                VoiceReplies.Never -> null
+            }
         // Codex takes one message per run: another waits until this one is done.
         if (!isClaude && thinking) return false
         // Attached files go as their paths in Linux, for the agent to open (images and PDFs it can see).
@@ -588,6 +600,9 @@ class AgentSession(
             }
         if (things.isNotEmpty()) entries += ChatEntry.Made(nextId++, things.sortedBy { !it.fresh })
     }
+
+    /** The language to read this turn's reply aloud in ("" for the phone's), or null to keep it on the screen. */
+    private var readAloud: String? = null
 
     /** Bumped by [clear], so a turn's late "made" card doesn't land in the next chat. */
     private var chats = 0
@@ -831,6 +846,9 @@ class AgentSession(
         main.postDelayed({ noteMade(start, chat) }, MADE_DELAY)
         val said = (entries.lastOrNull { it is ChatEntry.Assistant } as ChatEntry.Assistant?)?.text
         val reply = said?.lineSequence()?.firstOrNull { it.isNotBlank() }
+        // Spoken to, it answers aloud too, in the language it was spoken to in.
+        readAloud?.let { language -> said?.let { Voice.say(runtime.context, plainText(it), language.ifBlank { null }) } }
+        readAloud = null
         when {
             watched -> {}
             // It was in another app for the user: back to the chat, where its reply is.
