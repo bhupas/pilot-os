@@ -21,8 +21,6 @@ data class Agent(
     val description: String,
     /** mise package spec. */
     val pkg: String,
-    /** Its maker's Android app, whose icon is its mark in the bar ([dev.omalauncher.ui.appMark]). */
-    val app: String? = null,
 ) {
     /** Its activity alias in the manifest (cursor-agent -> CursorAgentWindow), so Recents names its window after it. */
     val windowAlias get() = bin.split('-').joinToString("") { it.replaceFirstChar(Char::uppercase) } + "Window"
@@ -31,14 +29,14 @@ data class Agent(
 /** Omarchy's agent list (omarchy-default-agent), limited to ones mise can install on arm64. */
 val AGENTS =
     listOf(
-        Agent("claude", "Claude", "Anthropic's coding agent", "claude", "com.anthropic.claude"),
+        Agent("claude", "Claude", "Anthropic's coding agent", "claude"),
         Agent("opencode", "OpenCode", "Open source agent, any model provider", "opencode"),
-        Agent("codex", "Codex", "OpenAI's coding agent", "codex", "com.openai.chatgpt"),
-        Agent("grok", "Grok", "xAI's coding agent", "npm:@xai-official/grok", "ai.x.grok"),
-        Agent("copilot", "GitHub Copilot", "GitHub's coding agent", "copilot", "com.github.android"),
+        Agent("codex", "Codex", "OpenAI's coding agent", "codex"),
+        Agent("grok", "Grok", "xAI's coding agent", "npm:@xai-official/grok"),
+        Agent("copilot", "GitHub Copilot", "GitHub's coding agent", "copilot"),
         Agent("crush", "Crush", "Charm's agent for the terminal", "crush"),
         Agent("cursor-agent", "Cursor CLI", "Cursor's agent for the terminal", "cursor-agent"),
-        Agent("agy", "Antigravity", "Google's Gemini coding agent", "antigravity-cli", "com.google.android.apps.bard"),
+        Agent("agy", "Antigravity", "Google's Gemini coding agent", "antigravity-cli"),
         Agent("pi", "Pi", "Minimal, extensible coding agent", "pi"),
     )
 

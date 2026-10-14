@@ -1,5 +1,11 @@
 package dev.omalauncher.ui
 
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import kotlin.math.roundToInt
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.unit.offset
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
@@ -311,11 +317,10 @@ internal fun PromptBar(
     val gap = with(LocalDensity.current) { HomeGap.roundToPx() }
     val edge = with(LocalDensity.current) { EdgeGap.roundToPx() }
     LaunchedEffect(frame, panelShown, gap, edge) { if (frame > 0 && !panelShown) state.barHeight = frame + gap + edge }
-    // While the list is up, the bar's card meets it: no gap above it, and its top corners square off to join it.
-    // Eased, not sprung: a spring's overshoot would take them below zero, which padding and corners can't be.
-    val barGap by animateDpAsState(if (panelShown) 0.dp else HomeGap, Motion.enter(), label = "bar gap")
-    val topCorner by animateDpAsState(if (panelShown) 0.dp else 28.dp, Motion.enter(), label = "bar corner")
-    val cardShape = RoundedCornerShape(topStart = topCorner.coerceAtLeast(0.dp), topEnd = topCorner.coerceAtLeast(0.dp), bottomStart = 28.dp, bottomEnd = 28.dp)
+    // As the list comes up, the bar's card meets it, with the drawer, under the finger: the gap above it closes and
+    // its top corners square off. Read while laying out and drawing only, so the bar doesn't recompose every frame.
+    val joined = remember(state) { { state.drawer.value.coerceIn(0f, 1f) } }
+    val border = Palette.border
     // The whole bar and the gutter around it focus the field, not just the text: it's the main way in.
     Column(
         modifier
@@ -325,7 +330,11 @@ internal fun PromptBar(
                     focus.requestFocus()
                     keyboard?.show()
                 }
-            }.padding(start = EdgeGap, top = barGap.coerceAtLeast(0.dp), end = EdgeGap, bottom = EdgeGap),
+            }.layout { measurable, constraints ->
+                val top = (HomeGap.roundToPx() * (1f - joined())).roundToInt()
+                val placeable = measurable.measure(constraints.offset(vertical = -top))
+                layout(placeable.width, placeable.height + top) { placeable.place(0, top) }
+            }.padding(start = EdgeGap, end = EdgeGap, bottom = EdgeGap),
     ) {
         speech.error?.takeIf { !listening }?.let {
             BasicText(
@@ -342,7 +351,16 @@ internal fun PromptBar(
             )
         }
         // One card of glass, as home's other cards: [top] over the field. No ring when it's tapped: the cursor says so.
-        Box(Modifier.clip(cardShape).border(1.dp, Palette.border, cardShape)) {
+        Box(
+            Modifier
+                .graphicsLayer {
+                    shape = barShape(joined())
+                    clip = true
+                }.drawWithContent {
+                    drawContent()
+                    drawOutline(barShape(joined()).createOutline(size, layoutDirection, this), border, style = Stroke(1.dp.toPx()))
+                },
+        ) {
             Glass()
             Column {
             top()
@@ -376,10 +394,15 @@ internal fun PromptBar(
                 // The keyboard's action key says the same: search for an engine, send to an agent.
                 val toWeb = LauncherStyle.searchEngine != null || !linux
                 val shown = if (listening) speech.text else text
+                // Text set from outside (a shortcut's "/", what was heard, a cleared bar) puts the cursor at its end, so
+                // typing goes on after it rather than before.
+                var field by remember { mutableStateOf(TextFieldValue(shown, TextRange(shown.length))) }
+                if (field.text != shown) field = TextFieldValue(shown, TextRange(shown.length))
                 BasicTextField(
-                    value = shown,
+                    value = field,
                     onValueChange = {
-                        if (!listening) state.query = it
+                        field = it
+                        if (!listening) state.query = it.text
                         speech.error = null
                     },
                     readOnly = listening,
@@ -454,6 +477,11 @@ internal fun PromptBar(
         }
     }
 }
+
+/** The bar's card, its top corners squared off by [joined] (0 apart, 1 joined to the list above). */
+private fun barShape(joined: Float) = RoundedCornerShape(topStart = BarCorner * (1f - joined), topEnd = BarCorner * (1f - joined), bottomStart = BarCorner, bottomEnd = BarCorner)
+
+private val BarCorner = 28.dp
 
 /** How long a press on the mic waits before it counts as hold-to-talk rather than a tap or a passing swipe. */
 private const val HOLD_MILLIS = 250L
@@ -652,8 +680,8 @@ private fun AgentPicker(
         ) {
             // The picked one's own mark, so the icon says which it is; gray, as the bar's other icons.
             when {
-                engine != null -> TargetIcon(runtime, engine.app, engine.label, tint = Palette.muted)
-                agent != null -> TargetIcon(runtime, agent.app, agent.name, agentIcon(agent), tint = Palette.muted)
+                engine != null -> TargetIcon(engine.label, tint = Palette.muted)
+                agent != null -> TargetIcon(agent.name, tint = Palette.muted)
                 else -> Image(if (linux) Icons.Agent else Icons.Search, null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(Palette.muted))
             }
             // Down while closed, up while the menu is open above the bar.
@@ -694,7 +722,7 @@ private fun AgentPicker(
                     } else if (agents.isNotEmpty()) {
                         PickerLabel("Agents")
                         for (a in agents) {
-                            PickerRow(a.name, engine == null && a.bin == agent?.bin, lead = { TargetIcon(runtime, a.app, a.name, agentIcon(a), size = 20.dp) }) {
+                            PickerRow(a.name, engine == null && a.bin == agent?.bin, lead = { TargetIcon(a.name, size = 20.dp) }) {
                                 pick {
                                     store.choose(a)
                                     runtime.themes.setSearchEngine(null)
@@ -704,7 +732,7 @@ private fun AgentPicker(
                     }
                     // Search engines: Enter opens the results in the default browser.
                     PickerLabel("Search engines")
-                    for (e in SearchEngine.entries) PickerRow(e.label, e == engine, lead = { TargetIcon(runtime, e.app, e.label, size = 20.dp) }) { pick { runtime.themes.setSearchEngine(e) } }
+                    for (e in SearchEngine.entries) PickerRow(e.label, e == engine, lead = { TargetIcon(e.label, size = 20.dp) }) { pick { runtime.themes.setSearchEngine(e) } }
                     Box(Modifier.padding(vertical = 8.dp).fillMaxWidth().height(1.dp).background(Palette.border))
                     PickerRow("Search and agents", picked = false, icon = Icons.Gear) { pick(onManage) }
                 }

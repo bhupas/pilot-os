@@ -320,12 +320,6 @@ fun HomeScreen(
                                 }
                             }
                             if (shortcuts.isNotEmpty()) SheetDivider()
-                            if (item is WidgetItem && item.spec.program?.terminal == false) {
-                                SheetRow(Icons.Expand, "Open full screen") {
-                                    done()
-                                    engine.openScreen = item.spec.file.name
-                                }
-                            }
                             if (item is Folder) SheetRow(Icons.Folder, "Open") {
                                 done()
                                 arrange.folder = item.key

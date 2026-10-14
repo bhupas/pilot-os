@@ -192,7 +192,7 @@ internal fun BarShortcuts(
                 when (shortcut) {
                     // In "/" mode, either takes the bar back out of it to what was typed after "/", and becomes where Enter goes.
                     BarShortcut.Search ->
-                        Chip("Search ${engine.label}", icon = { TargetIcon(runtime, engine.app, engine.label) }, selected = !askHere && !slash) {
+                        Chip("Search ${engine.label}", icon = { TargetIcon(engine.label) }, selected = !askHere && !slash) {
                             when {
                                 slash -> {
                                     state.query = query.trimStart().removePrefix("/").trimStart()
@@ -207,7 +207,7 @@ internal fun BarShortcuts(
                         }
                     BarShortcut.Agent ->
                         if (agent != null) {
-                            Chip("Ask ${agent.name}", icon = { TargetIcon(runtime, agent.app, agent.name, agentIcon(agent)) }, selected = askHere && !slash) {
+                            Chip("Ask ${agent.name}", icon = { TargetIcon(agent.name) }, selected = askHere && !slash) {
                                 when {
                                     slash -> {
                                         state.query = query.trimStart().removePrefix("/").trimStart()
@@ -267,34 +267,15 @@ internal fun Chip(
 @Composable
 internal fun ChipDivider() = Box(Modifier.padding(horizontal = 4.dp).size(width = 1.dp, height = 24.dp).background(Palette.border))
 
-/**
- * A search engine's or an agent's mark, in one color, so it's plain which one is picked without its colors: [app]'s
- * icon as a silhouette (its themed icon where it has one), else the agent's icon in Linux ([linuxIcon]), else [label]'s
- * first letter in a ring.
- */
+/** A search engine's or an agent's mark: [label]'s first letter in a ring, one color, the same for every one of them. */
 @Composable
 internal fun TargetIcon(
-    runtime: Runtime,
-    app: String?,
     label: String,
-    linuxIcon: String? = null,
     size: androidx.compose.ui.unit.Dp = 22.dp,
     tint: androidx.compose.ui.graphics.Color = Palette.foreground,
-) {
-    val mark =
-        app?.let { pkg -> runtime.androidApps.apps.firstOrNull { it.component.packageName == pkg && it.profile == null } }?.let { runtime.androidApps.masks[it.key] }
-            ?: linuxIcon?.let { name -> runtime.linuxApps.firstOrNull { it.icon == name } }?.let { runtime.linuxMasks[it.id] }
-    if (mark != null) {
-        Image(mark, null, Modifier.size(size + 4.dp), colorFilter = ColorFilter.tint(tint))
-    } else {
-        Box(Modifier.size(size).border(1.5.dp, tint, CircleShape), contentAlignment = Alignment.Center) {
-            BasicText(label.take(1).uppercase(), style = Mono.copy(fontSize = (size.value * 0.5f).sp, lineHeight = (size.value * 0.5f).sp, fontWeight = FontWeight.Bold, color = tint))
-        }
-    }
+) = Box(Modifier.size(size).border(1.5.dp, tint, CircleShape), contentAlignment = Alignment.Center) {
+    BasicText(label.take(1).uppercase(), style = Mono.copy(fontSize = (size.value * 0.5f).sp, lineHeight = (size.value * 0.5f).sp, fontWeight = FontWeight.Bold, color = tint))
 }
-
-/** [agent]'s icon in Linux's app list, for [TargetIcon]. */
-internal fun agentIcon(agent: dev.omalauncher.linux.Agent) = dev.omalauncher.linux.bundledIcon("agent-${agent.bin}")
 
 /** A glyph at a [Chip]'s icon size. */
 @Composable

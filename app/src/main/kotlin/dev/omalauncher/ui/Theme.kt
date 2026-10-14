@@ -373,15 +373,13 @@ enum class SearchEngine(
     val id: String,
     val label: String,
     val url: String,
-    /** Its Android app, whose icon is its mark in the bar ([appMark]). */
-    val app: String?,
 ) {
-    Google("google", "Google", "https://www.google.com/search?q=", "com.google.android.googlequicksearchbox"),
-    DuckDuckGo("duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q=", "com.duckduckgo.mobile.android"),
-    Brave("brave", "Brave Search", "https://search.brave.com/search?q=", "com.brave.browser"),
-    Bing("bing", "Bing", "https://www.bing.com/search?q=", "com.microsoft.bing"),
-    Startpage("startpage", "Startpage", "https://www.startpage.com/do/search?q=", null),
-    Perplexity("perplexity", "Perplexity", "https://www.perplexity.ai/search?q=", "ai.perplexity.app.android"),
+    Google("google", "Google", "https://www.google.com/search?q="),
+    DuckDuckGo("duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q="),
+    Brave("brave", "Brave Search", "https://search.brave.com/search?q="),
+    Bing("bing", "Bing", "https://www.bing.com/search?q="),
+    Startpage("startpage", "Startpage", "https://www.startpage.com/do/search?q="),
+    Perplexity("perplexity", "Perplexity", "https://www.perplexity.ai/search?q="),
     ;
 
     companion object {

@@ -1,5 +1,7 @@
 package dev.omalauncher.ui
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.border
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
@@ -684,7 +686,9 @@ internal fun AppPanel(
                         .border(1.dp, Palette.border, PanelShape),
                 ) {
                     Glass()
-                    if (query.isBlank()) {
+                    // The list and what's found fade into each other as typing starts or the bar is cleared.
+                    Crossfade(query.isBlank(), animationSpec = tween(Motion.SHORT), label = "panel") { browsing ->
+                    if (browsing) {
                         Column(Modifier.fillMaxSize().padding(start = 4.dp, end = 2.dp)) {
                             // Typing searches every profile, so the tabs show over the list alone.
                             if (tabs.size > 1) ProfileTabs(tabs, tab, onPick = { state.tab = it })
@@ -808,6 +812,7 @@ internal fun AppPanel(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }
@@ -1137,9 +1142,8 @@ private fun AppList(
         val columns = gridColumns(maxWidth)
         // Android's apps in the list's order, as the grid's rows.
         val sorted = remember(entries) { entries.map { it.hit } }
-        // The list starts a fifth of the way down, under a large title, so its first rows are in a thumb's reach,
-        // as One UI's lists start; scrolling takes the title away.
-        val reach = maxHeight * 0.2f
+        // The list starts near the card's top, under its title, so as many apps as fit show; scrolling takes the title away.
+        val reach = maxHeight * 0.06f
         val androidRows = remember(sorted, columns) { sorted.chunked(columns) }
         Column(Modifier.fillMaxSize()) {
             LazyColumn(

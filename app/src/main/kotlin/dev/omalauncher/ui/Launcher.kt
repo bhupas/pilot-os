@@ -418,16 +418,17 @@ private fun DesktopScreen(
                         highlighted = highlighted,
                         handlers = handlers,
                         onAsk = { state.promptRequest = PromptRequest.Send },
-                        // It unrolls out of the bar's card: shown from the card's edge up as it opens, rising a little.
+                        // It rises out of the bar's card, under the finger: slid down by what's left to open, and cut off
+                        // at the bar's top edge so it comes from behind it, its rounded top whole all the way.
                         modifier =
                             Modifier
                                 .graphicsLayer {
                                     val progress = state.drawer.value.coerceIn(0f, 1f)
-                                    alpha = progress
-                                    translationY = (1f - progress) * 48.dp.toPx()
+                                    translationY = (1f - progress) * size.height
+                                    alpha = (progress / PANEL_FADE).coerceAtMost(1f)
                                 }.drawWithContent {
-                                    val progress = state.drawer.value.coerceIn(0f, 1f)
-                                    clipRect(top = size.height * (1f - progress)) { this@drawWithContent.drawContent() }
+                                    val left = (1f - state.drawer.value.coerceIn(0f, 1f)) * size.height
+                                    clipRect(bottom = size.height - left + 1.dp.toPx()) { this@drawWithContent.drawContent() }
                                 },
                     )
                 }
@@ -584,6 +585,9 @@ private fun StyleErrors(style: StyleStore) {
 }
 
 private const val MAX_ERRORS = 3
+
+/** How far the app list rises (as a share of opening) before it shows fully, fading in over the first stretch. */
+private const val PANEL_FADE = 0.25f
 
 /** How long the bar card's top takes to fade out before the other one comes in, in ms. */
 private const val BAR_SWAP_OUT = 90
