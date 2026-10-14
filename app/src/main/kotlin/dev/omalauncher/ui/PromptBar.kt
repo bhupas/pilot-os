@@ -1,6 +1,5 @@
 package dev.omalauncher.ui
 
-import androidx.compose.ui.graphics.lerp
 import kotlin.math.abs
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.mutableFloatStateOf
@@ -365,8 +364,7 @@ internal fun PromptBar(
                     }
                 },
         ) {
-            // A shade lighter than the list on it, as a dock is: the two read as one card, the bar on top of the order.
-            Glass(lerp(Palette.surface, Palette.foreground, DOCK_LIFT))
+            Glass()
             Column {
             top()
             // Voice, on the same card: the field turns into what's heard over the waveform, then back.
@@ -536,9 +534,6 @@ private const val SQUARE_BY = 0.2f
 internal val BarCorner = 28.dp
 private val LoneBar = RoundedCornerShape(BarCorner)
 private val JoinedBar = RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = BarCorner, bottomEnd = BarCorner)
-
-/** How much lighter the bar's card is than the list's, toward the foreground. */
-private const val DOCK_LIFT = 0.05f
 
 /** How long why voice didn't work stays in the field, in ms. */
 private const val SPEECH_ERROR_MS = 3000L

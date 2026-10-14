@@ -284,6 +284,9 @@ private fun DesktopScreen(
 
     // Only whether it shows is read here; the animation itself runs in the layer, without recomposing.
     val panelShown by remember(state) { derivedStateOf { state.drawer.value > 0.01f } }
+    // The bar's card turns from the glance to the shortcuts once the list is well on its way (a third up), or at once
+    // when it's opening by itself (a tap on the bar), not at the first pixel of a swipe.
+    val searching by remember(state) { derivedStateOf { state.drawer.value > 0.35f || (state.drawer.isRunning && state.drawer.targetValue >= 1f) } }
     // Closed (Back, a tap beside it, a swipe down), search starts over next time, as Google's does.
     LaunchedEffect(panelShown) { if (!panelShown) state.query = "" }
     val search by remember(runtime, state) { derivedStateOf { searchApps(runtime, state.query) } }
@@ -424,7 +427,7 @@ private fun DesktopScreen(
                             Modifier
                                 .graphicsLayer {
                                     val progress = state.drawer.value.coerceIn(0f, 1f)
-                                    // Solid all the way, as the bar it comes out of: a fade would show home through it.
+                                    // Solid all the way, and as wide as the bar it comes out of, so the two stay one card.
                                     translationY = (1f - progress) * size.height
                                 }.drawWithContent {
                                     val left = (1f - state.drawer.value.coerceIn(0f, 1f)) * size.height
@@ -446,7 +449,7 @@ private fun DesktopScreen(
                     // turning into the other as the panel opens.
                     top = {
                         AnimatedContent(
-                            panelShown,
+                            searching,
                             // The old one goes quickly first, so the two never show over each other; both take the same room,
                             // so the field under them stays where it is.
                             transitionSpec = {

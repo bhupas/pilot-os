@@ -1,5 +1,6 @@
 package dev.omalauncher.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.border
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.graphics.graphicsLayer
@@ -192,7 +193,7 @@ internal fun BarShortcuts(
                 when (shortcut) {
                     // In "/" mode, either takes the bar back out of it to what was typed after "/", and becomes where Enter goes.
                     BarShortcut.Search ->
-                        Chip("Search ${engine.label}", icon = { TargetIcon(engine.label) }, selected = !askHere && !slash) {
+                        Chip("Search ${engine.label}", icon = { TargetIcon(engine.label, tint = shortcutInk(!askHere && !slash)) }, selected = !askHere && !slash) {
                             when {
                                 slash -> {
                                     state.query = query.trimStart().removePrefix("/").trimStart()
@@ -207,7 +208,7 @@ internal fun BarShortcuts(
                         }
                     BarShortcut.Agent ->
                         if (agent != null) {
-                            Chip("Ask ${agent.name}", icon = { TargetIcon(agent.name) }, selected = askHere && !slash) {
+                            Chip("Ask ${agent.name}", icon = { TargetIcon(agent.name, tint = shortcutInk(askHere && !slash)) }, selected = askHere && !slash) {
                                 when {
                                     slash -> {
                                         state.query = query.trimStart().removePrefix("/").trimStart()
@@ -220,15 +221,13 @@ internal fun BarShortcuts(
                         }
                     // On while "/" is typed; tapped again, back to searching what was typed after it.
                     BarShortcut.Commands ->
-                        Chip("Commands", icon = { ChipGlyph(Icons.Slash) }, selected = slash || !typing) {
+                        Chip("Commands", icon = { ChipGlyph(Icons.Slash, lit = slash) }, selected = slash) {
                             state.query = if (slash) query.trimStart().removePrefix("/") else "/" + query.trimStart()
                         }
                     BarShortcut.Apps -> {
                         val apps = inAppSearches(runtime)
-                        if (apps.isNotEmpty()) {
-                            ChipDivider()
-                            InAppSearchChips(runtime, apps, if (slash) "" else query, onDone = ::done)
-                        }
+                        // Evenly among the others, no divider: one row of the same kind of buttons.
+                        InAppSearchChips(runtime, apps, if (slash) "" else query, onDone = ::done)
                     }
                 }
             }
@@ -236,10 +235,7 @@ internal fun BarShortcuts(
     }
 }
 
-/**
- * One round button among the bar's shortcuts: [icon] alone, [label] for screen readers. Where Enter goes ([selected])
- * shows in full; the others recede a little, with no fill behind either.
- */
+/** One round button among the bar's shortcuts: [icon] alone, [label] for screen readers, no fill behind it. */
 @Composable
 internal fun Chip(
     label: String,
@@ -248,7 +244,6 @@ internal fun Chip(
     onClick: () -> Unit,
 ) {
     val press = remember { MutableInteractionSource() }
-    val alpha by animateFloatAsState(if (selected) 1f else 0.5f, Motion.fade(), label = "shortcut")
     Box(
         Modifier
             .size(44.dp)
@@ -258,14 +253,10 @@ internal fun Chip(
             .semantics {
                 contentDescription = label
                 this.selected = selected
-            }.graphicsLayer { this.alpha = alpha },
+            },
         contentAlignment = Alignment.Center,
     ) { icon() }
 }
-
-/** A thin line between [ChipRow]'s groups. */
-@Composable
-internal fun ChipDivider() = Box(Modifier.padding(horizontal = 4.dp).size(width = 1.dp, height = 24.dp).background(Palette.border))
 
 /** A search engine's or an agent's mark: [label]'s first letter in a ring, one color, the same for every one of them. */
 @Composable
@@ -277,9 +268,16 @@ internal fun TargetIcon(
     BasicText(label.take(1).uppercase(), style = Mono.copy(fontSize = (size.value * 0.5f).sp, lineHeight = (size.value * 0.5f).sp, fontWeight = FontWeight.Bold, color = tint))
 }
 
-/** A glyph at a [Chip]'s icon size. */
+/** A glyph at a [Chip]'s icon size, in [ShortcutInk] unless it's where Enter goes ([lit]). */
 @Composable
-internal fun ChipGlyph(icon: ImageVector) = Image(icon, null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(Palette.foreground))
+internal fun ChipGlyph(
+    icon: ImageVector,
+    lit: Boolean = false,
+) = Image(icon, null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(shortcutInk(lit)))
+
+/** The shortcuts' one color: muted, and the foreground for where Enter goes, so the row reads as one. */
+@Composable
+internal fun shortcutInk(lit: Boolean) = animateColorAsState(if (lit) Palette.foreground else Palette.muted, Motion.fade(), label = "shortcut").value
 
 /** The apps that search what's typed themselves, as [Chip]s, each opening its own search for [query], or itself before typing. */
 @Composable
@@ -291,19 +289,8 @@ internal fun InAppSearchChips(
 ) {
     val context = LocalContext.current
     for ((search, app) in apps) {
-        val icon = runtime.androidApps.icons[app.key]
-        Chip(
-            app.label,
-            icon = {
-                if (icon != null) {
-                    Image(icon, null, Modifier.size(26.dp))
-                } else {
-                    Box(Modifier.size(26.dp).clip(CircleShape).background(Palette.tonal), contentAlignment = Alignment.Center) {
-                        BasicText(initials(app.label).take(1), style = Mono.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold))
-                    }
-                }
-            },
-        ) {
+        // Its initial in a ring, as the web's and the agent's are, so the row reads as one.
+        Chip(app.label, icon = { TargetIcon(app.label, tint = shortcutInk(false)) }) {
             if (query.isBlank()) runtime.androidApps.open(app) else open(context, search.intent(query.trim()).setPackage(search.pkg))
             onDone()
         }
