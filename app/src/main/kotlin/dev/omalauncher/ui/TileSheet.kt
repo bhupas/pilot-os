@@ -5,6 +5,9 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import kotlin.math.roundToInt
 import androidx.compose.ui.layout.layout
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -33,7 +36,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -156,6 +158,9 @@ internal fun TileSheet(
         LaunchedEffect(dock) { snapshotFlow { (shown.value * sheetHeight - pull).coerceAtLeast(0f) }.collect { dock.sheetRisen = it } }
     }
     val border = Palette.border
+    // The keyboard as the launcher's own window has it: a popup's window can keep the height of a keyboard that has
+    // gone (a field was typing as the sheet opened), which left the sheet standing on nothing, the screen showing under it.
+    val keyboard = WindowInsets.ime
     Popup(popupPositionProvider = WindowTop, onDismissRequest = ::dismiss, properties = PopupProperties(focusable = true)) {
         // Docked: from the popup's top on the screen down to the bar's card's top, both measured on the screen (a popup's
         // window needn't start at the screen's top).
@@ -175,7 +180,11 @@ internal fun TileSheet(
                     } else {
                         // Over a screen, it rides up on the keyboard whole (a mini app's Sheet with a field in it),
                         // rather than growing under it frame by frame.
-                        Modifier.fillMaxSize().imePadding()
+                        Modifier.fillMaxSize().layout { measurable, constraints ->
+                            val lift = keyboard.getBottom(this).coerceAtMost(constraints.maxHeight)
+                            val p = measurable.measure(constraints.offset(vertical = -lift))
+                            layout(p.width, p.height + lift) { p.place(0, 0) }
+                        }
                     },
                 ),
         ) {

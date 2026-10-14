@@ -155,6 +155,7 @@ class AndroidBridge(
             "events" -> events(rest.firstOrNull())
             "event" -> event(rest)
             "status" -> 0 to status()
+            "allow" -> allow(rest.joinToString(" ").trim().lowercase())
             "media" -> media(rest.firstOrNull()?.trim())
             "volume" -> volume(rest.firstOrNull()?.trim())
             "torch" -> torch(rest.firstOrNull()?.trim())
@@ -348,7 +349,51 @@ class AndroidBridge(
             "connection: $online",
             "sound: $ringer, media volume $volume%" + if (dnd) ", Do Not Disturb on" else "",
             "next alarm: " + (alarm?.let { java.text.SimpleDateFormat("EEE HH:mm", java.util.Locale.getDefault()).format(java.util.Date(it)) } ?: "none"),
+            permissions(),
         ).joinToString("\n")
+    }
+
+    /**
+     * What Pilot OS may use, for the agent to know before it needs it: phone control (on, switching itself on when used,
+     * or the user's to turn on), and what's not allowed yet, each a name for [allow].
+     */
+    private fun permissions(): String {
+        val control =
+            when {
+                !BuildConfig.FULL_CONTROL -> "not in this build"
+                screen != null -> "on"
+                context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == android.content.pm.PackageManager.PERMISSION_GRANTED -> "off, switches itself on when used"
+                else -> "off: android allow phone-control"
+            }
+        val missing =
+            listOfNotNull(
+                "contacts".takeUnless { Contacts.granted(context) },
+                "calendar".takeUnless { context.checkSelfPermission(Manifest.permission.READ_CALENDAR) == android.content.pm.PackageManager.PERMISSION_GRANTED },
+                "notification-access".takeUnless { Media(context.applicationContext).granted },
+                "exact-alarms".takeUnless { ScheduledAsk.exact(context) },
+                "microphone".takeUnless { context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED },
+            )
+        return "phone control: $control\npermissions: " + if (missing.isEmpty()) "all allowed" else "not allowed: ${missing.joinToString()} (android allow <name>)"
+    }
+
+    /**
+     * Asks for what Pilot OS needs: phone control switched on (by itself where it may, else Android's accessibility
+     * settings opened), or Pilot OS's permissions page open for the user to tap Allow.
+     */
+    private fun allow(what: String): Pair<Int, String> {
+        if (what.isBlank()) return 2 to "usage: android allow phone-control|contacts|calendar|notification-access|exact-alarms|microphone"
+        if (what.replace(' ', '-') in setOf("phone-control", "control", "accessibility", "screen")) {
+            if (screen != null || switchOn() != null) return 0 to "phone control is on"
+            return 1 to off()
+        }
+        runCatching {
+            context.startActivity(
+                Intent(context, dev.omalauncher.MainActivity::class.java)
+                    .putExtra(dev.omalauncher.MainActivity.OPEN_PERMISSIONS, true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+        return 0 to "Pilot OS's permissions page is open on the phone: ask the user to tap Allow by \"$what\", then go on"
     }
 
     /** What's playing, or play, pause, toggle, next and previous on it. */
@@ -596,7 +641,8 @@ class AndroidBridge(
               contacts <name>         matching contacts and their numbers
               events [days]           the calendar's next events (default 7 days)
               event <title> <yyyy-MM-dd[ HH:mm]> [end HH:mm]  add an event to the calendar
-              status                  battery, connection, sound, Do Not Disturb, next alarm, time
+              status                  battery, connection, sound, Do Not Disturb, next alarm, time, permissions
+              allow <permission>      phone-control (switched on), or the permissions page for contacts, calendar, ...
               media [play|pause|toggle|next|previous]  what's playing, or control it
               volume [0-100|up|down|mute|unmute]  the media volume
               torch on|off|toggle     the flashlight

@@ -15,7 +15,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -424,6 +427,7 @@ private class EmbeddedWindowView(
  * The tapped tile's terminal full screen: the same window and shell, drawn here at the screen's size above the
  * keyboard and the keys a phone keyboard lacks. Back or the arrow puts it back in its tile.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FullScreenTerminal(
     term: EmbeddedTerminal,
@@ -442,7 +446,9 @@ fun FullScreenTerminal(
             // Touches stay here, off the home screen behind.
             .pointerInput(Unit) { detectTapGestures { } }
             .systemBarsPadding()
-            .imePadding(),
+            // Sized once for where the keyboard will be, not frame by frame as it slides: each size is the Linux
+            // window resized and redrawn, which made the terminal jump the whole way.
+            .windowInsetsPadding(WindowInsets.imeAnimationTarget),
     ) {
         Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(Icons.Back, "back to the tile") { tiles.deactivate() }

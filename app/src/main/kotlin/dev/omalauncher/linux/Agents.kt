@@ -29,9 +29,10 @@ data class Agent(
 /** Omarchy's agent list (omarchy-default-agent), limited to ones mise can install on arm64. */
 val AGENTS =
     listOf(
-        // OpenCode, as Pilot OS's own agent: any provider's model, on the user's own API key, or its free ones. First, so
+        // OpenCode, as Pilot OS's own agent, Pilot AI (not "Pilot OS", the launcher): any provider's model, on the user's own
+        // API key, or its free ones. First, so
         // setup installs it unless another is picked, and it's the default when several are installed and none is.
-        Agent("opencode", "Pilot OS", "Any AI model, with your own API key", "opencode"),
+        Agent("opencode", "Pilot AI", "Any AI model, with your own API key", "opencode"),
         Agent("claude", "Claude", "Anthropic's coding agent", "claude"),
         Agent("codex", "Codex", "OpenAI's coding agent", "codex"),
         Agent("grok", "Grok", "xAI's coding agent", "npm:@xai-official/grok"),

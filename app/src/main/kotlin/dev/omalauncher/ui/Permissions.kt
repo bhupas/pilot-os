@@ -148,7 +148,15 @@ internal class PermissionsState(
         queue = (refused.take(1) + left.filter { it.runtime == null }).toMutableList()
         val runtime = askable.mapNotNull { it.runtime }
         if (runtime.isEmpty()) return next()
+        launchRuntime(runtime)
+    }
+
+    /** When Android's question was last asked for, to tell an answer nobody gave (see [answered]). */
+    private var askedAt = 0L
+
+    private fun launchRuntime(runtime: List<String>) {
         noteAsked(runtime)
+        askedAt = android.os.SystemClock.uptimeMillis()
         askRuntime.launch(runtime.toTypedArray())
     }
 
@@ -156,7 +164,10 @@ internal class PermissionsState(
     fun answered(result: Map<String, Boolean>) {
         if (result[Manifest.permission.READ_CALENDAR] == true) WidgetServices.calendarAccess.value++
         checks++
-        next()
+        // Answered no before anyone could have read a question: Android didn't ask, as the permission was refused for
+        // good (in its settings, or before the launcher noted what it asked). The app's page then, where it still can be.
+        val unasked = android.os.SystemClock.uptimeMillis() - askedAt < UNASKED_MS && result.any { (p, ok) -> !ok && !activity.shouldShowRequestPermissionRationale(p) }
+        if (unasked) open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${activity.packageName}"))) else next()
     }
 
     fun resumed() {
@@ -190,10 +201,7 @@ internal class PermissionsState(
             // Once said no to for good, Android doesn't ask again: the app's page, where it can still be allowed.
             runtime != null && refused(runtime) ->
                 open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${activity.packageName}")))
-            runtime != null -> {
-                noteAsked(listOf(runtime))
-                askRuntime.launch(arrayOf(runtime))
-            }
+            runtime != null -> launchRuntime(listOf(runtime))
             p == Permission.NotificationAccess -> away { media.openAccessSettings() }
             p == Permission.Alarms -> away { ScheduledAsk.askExact(activity) }
             p == Permission.PhoneControl && switchOnControl(activity) -> {
@@ -312,3 +320,6 @@ internal fun PermissionsScreen(onDismiss: () -> Unit) {
         }
     }
 }
+
+/** Quicker than anyone answers a question: Android answered for itself, without showing one. */
+private const val UNASKED_MS = 400L

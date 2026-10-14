@@ -90,7 +90,7 @@ internal fun ApiKeysPage(
     val list = providers
     when {
         list == null -> Group("providers", { StateRow(Icons.Refresh, "looking…", "") })
-        list.isEmpty() -> Group("providers", { StateRow(Icons.Agent, "none yet", "open the chat once with Pilot OS: it loads the list as it starts") })
+        list.isEmpty() -> Group("providers", { StateRow(Icons.Agent, "none yet", "open the chat once with Pilot AI: it loads the list as it starts") })
         else -> {
             // All of them would be a long page: the ones found, or until something's typed, the first few dozen.
             val found = list.filter { words.isEmpty() || words in it.name.lowercase() || words in it.id }.take(if (words.isEmpty()) 40 else 100)

@@ -59,6 +59,9 @@
         </intent>
     </queries>
 
+    <!-- Haptics firmer than the system's lightest touch effect (Haptics). -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
     <application
         android:name=".App"
         android:extractNativeLibs="true"
@@ -165,7 +168,7 @@
             android:name=".OpencodeWindow"
             android:exported="false"
             android:icon="@drawable/agent_opencode"
-            android:label="Pilot OS"
+            android:label="Pilot AI"
             android:targetActivity=".LinuxWindowActivity" />
 
         <activity-alias

@@ -412,21 +412,22 @@ internal fun Modifier.entrance(
 }
 
 /**
- * Pilot OS's haptics: a few named moments, each a light system effect, so a touch is answered the same way
- * everywhere and the phone never buzzes for nothing. Android plays them as the user's touch-feedback setting says;
- * an effect older Android lacks falls back to a near one, and a phone without a vibrator ignores them.
+ * Pilot OS's haptics: a few named moments, so a touch is answered the same way everywhere and the phone never buzzes
+ * for nothing. Opening and confirming are firm clicks from the vibrator's own effects (the system's lightest touch
+ * effect was hardly felt); the small steps are the system's ticks. Android plays them as touch feedback, so its
+ * setting for that applies; an effect older Android lacks falls back to a near one, a phone without a vibrator ignores them.
  */
 internal class Haptics(
     private val view: View,
 ) {
-    /** Something opens: an app, a result, a mini app. */
-    fun open() = perform(HapticFeedbackConstants.CONTEXT_CLICK)
+    /** Something opens: the app list, an app, a result, a mini app. */
+    fun open() = click(android.os.VibrationEffect.EFFECT_HEAVY_CLICK)
 
     /** A small step: a glance page, a tab. */
     fun tick() = perform(if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_FREQUENT_TICK else HapticFeedbackConstants.CLOCK_TICK, small = true)
 
     /** Something worked: added, made, copied, sent. */
-    fun confirm() = perform(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.CONTEXT_CLICK)
+    fun confirm() = click(android.os.VibrationEffect.EFFECT_DOUBLE_CLICK)
 
     /** Something stopped or was taken away. */
     fun reject() = perform(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS)
@@ -444,6 +445,28 @@ internal class Haptics(
 
     /** Something dragged was let go where it now stays. */
     fun drop() = perform(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.GESTURE_END else HapticFeedbackConstants.CONTEXT_CLICK)
+
+    /** The vibrator's [effect] (a VibrationEffect.EFFECT_*), as touch feedback, if settings › gestures › haptics allow it. */
+    private fun click(effect: Int) {
+        val now = SystemClock.uptimeMillis()
+        if (!allowed(small = false) || now - lastAt < TOGETHER_MS) return
+        lastAt = now
+        val context = view.context
+        val vibrator =
+            if (Build.VERSION.SDK_INT >= 31) {
+                context.getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(android.os.Vibrator::class.java)
+            }
+        if (vibrator?.hasVibrator() != true) return
+        val played =
+            runCatching {
+                val wave = android.os.VibrationEffect.createPredefined(effect)
+                if (Build.VERSION.SDK_INT >= 33) vibrator.vibrate(wave, android.os.VibrationAttributes.createForUsage(android.os.VibrationAttributes.USAGE_TOUCH)) else vibrator.vibrate(wave)
+            }.isSuccess
+        if (!played) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+    }
 
     /** Plays [effect] if settings › gestures › haptics allow it: [small] steps only at Full. */
     private fun perform(

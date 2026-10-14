@@ -48,6 +48,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             handleChat(intent)
             handleShare(intent)
+            handlePermissions(intent)
         }
         // Asked on arriving at the home screen when the welcome's permissions didn't (skipped
         // with "not now"), and once nothing else is in front.
@@ -126,10 +127,23 @@ class MainActivity : ComponentActivity() {
         state.chatOpen = null
         runtime.widgets.openScreen = null
         state.editing = null
+        // A terminal typing full screen goes back into its tile, and its keyboard away with it.
+        runtime.terminals.deactivate()
         handleDebugExec(intent)
         handleSharedWidget(intent)
         handleChat(intent)
         handleShare(intent)
+        handlePermissions(intent)
+    }
+
+    /** An agent asked for a permission (`android allow`): Pilot OS's permissions page, for the user to tap Allow. */
+    private fun handlePermissions(intent: Intent) {
+        if (intent.getBooleanExtra(OPEN_PERMISSIONS, false)) state.permissionsOpen = true
+    }
+
+    companion object {
+        /** Extra: open Pilot OS's permissions page (AndroidBridge's `allow`). */
+        const val OPEN_PERMISSIONS = "open_permissions"
     }
 
     /** Something shared to "Ask agent": its text into the chat's draft, its files attached, and the chat open to say what to do. */
@@ -187,6 +201,8 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         state.closeNow()
+        // Left with a terminal typing full screen: back in its tile, so home doesn't come back with its keyboard up.
+        runtime.terminals.deactivate()
         // An app was just opened from home: it moves to the front of the strip now, out of sight.
         runtime.usage.settle()
         runtime.widgets.homeStopped()

@@ -250,6 +250,8 @@ class KeyboardSink(
         val imm = imm()
         imm.hideSoftInputFromWindow(windowToken, 0)
         softKeyboard = false
+        // Not left holding the focus, which brought the keyboard back for it when home came back to the front.
+        clearFocus()
         bridge.clearLatches()
         imm.restartInput(this)
     }

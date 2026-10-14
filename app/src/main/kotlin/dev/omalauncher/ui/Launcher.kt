@@ -16,6 +16,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.DisposableEffect
@@ -728,7 +729,8 @@ private fun ThemesOverlay(
         }
     }
     // A terminal tile that was tapped, full screen; Back (home's) puts it back.
-    runtime.terminals.active?.let { term ->
+    // It comes as pages do; it goes at once, as its window is drawn back in the tile then.
+    PageTransitionFor(runtime.terminals.active, exit = ExitTransition.None) { term ->
         val widget = runtime.widgets.specs.firstOrNull { runtime.widgets.instance(it)?.owns(term) == true }
         FullScreenTerminal(term, widget?.name?.let(::sentenceCase) ?: "Terminal", runtime.keyboard)
     }

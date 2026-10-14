@@ -25,7 +25,8 @@ straight away, without `--help` first (the user sees each command you run).
 | Text message | `android message anna "On my way"` writes it; `android tap "Send"` sends |
 | Links | `android link <url>`: a web page, a map (`geo:0,0?q=coffee`), `mailto:`, `tel:`, `https://wa.me/…` |
 | Notifications | `android notifications`: time, app, title and text, newest first |
-| The phone now | `android status`: time, battery, connection, sound, Do Not Disturb, next alarm |
+| The phone now | `android status`: time, battery, connection, sound, Do Not Disturb, next alarm, phone control and permissions |
+| Permissions | `android allow phone-control` switches it on (or opens its switch); `android allow contacts` (also `calendar`, `notification-access`, `exact-alarms`, `microphone`) opens Pilot OS's permissions page for the user |
 | Music | `android media` says what's playing; `android media play`, `pause`, `toggle`, `next`, `previous` |
 | Volume | `android volume 40`, or `up`, `down`, `mute`, `unmute` (the media volume) |
 | Torch | `android torch on`, `off` or `toggle` |
@@ -159,9 +160,13 @@ When a notification has no Reply, open its app and answer there.
 
 ## When something fails
 
+- **Before a task that needs something**, `android status` says what's allowed: phone control
+  ("off, switches itself on when used" is fine) and the permissions not allowed yet. Ask for one
+  with `android allow <name>`, tell the user what to tap, and go on once it's allowed.
 - **"full control is off"**: Android's accessibility settings are open on the phone. Ask the user
   to turn on "Pilot OS" there, then run the command again. It turns itself off five minutes after
-  the last command (banking apps won't open while it's on), so expect to ask again later.
+  the last command (banking apps won't open while it's on); where the launcher may, it switches
+  itself back on when needed.
 - **"this build can't read or use the screen"**: this is the Play version. Only the commands
   without the screen work; do the task with those, or tell the user it needs phone control.
 - **Not allowed yet**: say what the error says. Notifications and music need notification access

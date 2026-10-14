@@ -174,6 +174,9 @@ internal fun PromptBar(
         state.closeNow()
     }
 
+    /** What's in the field was said (tapping the mic), not typed: sent, its reply is read aloud. */
+    var dictated by remember { mutableStateOf(false) }
+
     fun send(
         prompt: String,
         /** Said, not typed: the reply is read aloud too. */
@@ -181,6 +184,7 @@ internal fun PromptBar(
     ) {
         val p = prompt.trim()
         if (p.isEmpty()) return
+        dictated = false
         if (!linux) return offerLinux()
         // Looked up now: speech results arrive after the bar may have recomposed.
         val target = runtime.agents.default
@@ -221,7 +225,7 @@ internal fun PromptBar(
                 copyToClipboard(context, action.answer)
                 finish()
             }
-            EnterAction.Ask -> send(text)
+            EnterAction.Ask -> send(text, spoken = dictated)
             EnterAction.Web -> {
                 webSearch(context, text)
                 finish()
@@ -258,9 +262,13 @@ internal fun PromptBar(
             val full = listOf(typed, heard).filter { it.isNotBlank() }.joinToString(" ") { it.trim() }
             when {
                 heard.isEmpty() -> state.query = full
-                // Spoken, it's a message for the assistant, tapped or held, wherever typing would go: when there's one.
+                // Tapped, what's heard waits in the field to be read over and sent, as in the chat; its reply is read
+                // aloud then. Held, or sent from the voice view, it goes now: to the assistant, when there's one.
+                !sendWhenDone -> {
+                    state.query = full
+                    dictated = true
+                }
                 linux && agent != null -> send(full, spoken = true)
-                !sendWhenDone -> state.query = full
                 // Without one, it goes where typing would: the search engine picked in the bar.
                 else ->
                     when (enterAction(full, linux)) {
@@ -300,7 +308,7 @@ internal fun PromptBar(
                 focus.requestFocus()
                 keyboard?.show()
             }
-            PromptRequest.Send -> send(text)
+            PromptRequest.Send -> send(text, spoken = dictated)
             PromptRequest.Listen -> talk(hold = false)
             null -> {}
         }
