@@ -58,7 +58,7 @@ internal fun guestOutput(
     }.getOrDefault("")
 
 /** The agents whose sign-in the launcher can check ([signInStatus]); the others sign in from their own screen. */
-internal val SIGN_IN_CHECKED = setOf("claude", "codex")
+internal val SIGN_IN_CHECKED = setOf("claude", "codex", "opencode")
 
 /**
  * Whether agent [bin] is signed in, and its account's email and plan, from its own status command; null for one
@@ -75,6 +75,11 @@ internal fun signInStatus(
             val json = runCatching { JSONObject(out.substring(out.indexOf('{'), out.lastIndexOf('}') + 1)) }.getOrNull()
             (json?.optBoolean("loggedIn") == true) to
                 listOf("email", "emailAddress", "subscriptionType").mapNotNull { k -> json?.optString(k)?.takeIf { it.isNotBlank() && it != "null" } }.distinct()
+        }
+        // Pilot OS's own agent (OpenCode) runs on the user's API keys, or on its free models without one: "2 credentials".
+        "opencode" -> {
+            val keys = Regex("(\\d+) credentials?").find(guestOutput(runtime, inAgentHome("opencode auth list")))?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            (keys > 0) to listOf(if (keys > 0) "$keys API key" + (if (keys == 1) "" else "s") else "free models")
         }
         // Codex says it in words: "Logged in using ChatGPT", or "Not logged in".
         "codex" -> {
@@ -127,13 +132,20 @@ internal fun YouGroup(
     }
     val signedIn = status?.first == true
     // Nothing while it's being checked, or for an agent that can't say.
-    val account = if (signedIn) status?.second.orEmpty().joinToString(" · ") else if (status != null) "not signed in" else ""
+    val apiKeys = bin == "opencode"
+    val account = if (signedIn || apiKeys) status?.second.orEmpty().joinToString(" · ") else if (status != null) "not signed in" else ""
     Group(
         "you",
         { Profile(runtime.userName, account) { renaming = true } },
         {
             when {
                 !checked -> StateRow(Icons.Agent, "checking your account…", "")
+                // Its keys are added in its own setup, in a terminal: pick the provider, paste the key.
+                apiKeys ->
+                    NavRow(Icons.Agent, "API keys", if (signedIn) "add another, or change one" else "use your own key from any AI provider; the free models work without one") {
+                        signIn(runtime, session)
+                        onTerminal()
+                    }
                 signedIn -> NavRow(Icons.Close, "sign out", "of your account on this phone") { confirm = true }
                 else ->
                     NavRow(Icons.Agent, "sign in", "to your account, in the browser") {

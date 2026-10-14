@@ -30,7 +30,8 @@ data class Agent(
 val AGENTS =
     listOf(
         Agent("claude", "Claude", "Anthropic's coding agent", "claude"),
-        Agent("opencode", "OpenCode", "Open source agent, any model provider", "opencode"),
+        // OpenCode, as Pilot OS's own agent: any provider's model, on the user's own API key.
+        Agent("opencode", "Pilot OS", "Any AI model, with your own API key", "opencode"),
         Agent("codex", "Codex", "OpenAI's coding agent", "codex"),
         Agent("grok", "Grok", "xAI's coding agent", "npm:@xai-official/grok"),
         Agent("copilot", "GitHub Copilot", "GitHub's coding agent", "copilot"),

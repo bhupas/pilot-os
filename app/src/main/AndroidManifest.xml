@@ -165,7 +165,7 @@
             android:name=".OpencodeWindow"
             android:exported="false"
             android:icon="@drawable/agent_opencode"
-            android:label="OpenCode"
+            android:label="Pilot OS"
             android:targetActivity=".LinuxWindowActivity" />
 
         <activity-alias

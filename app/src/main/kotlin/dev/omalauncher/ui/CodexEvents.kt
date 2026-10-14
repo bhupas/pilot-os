@@ -20,6 +20,8 @@ internal sealed interface CodexEvent {
         val label: String,
         val running: Boolean,
         val failed: Boolean = false,
+        /** What it printed, where the agent says (ACP), for a phone step's result. */
+        val output: String? = null,
     ) : CodexEvent
 
     /** The turn is over; [tokens], how much of the context the conversation now fills, if said. */

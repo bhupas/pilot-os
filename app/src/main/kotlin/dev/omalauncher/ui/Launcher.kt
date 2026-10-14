@@ -316,14 +316,24 @@ private fun DesktopScreen(
         remember(runtime, state, context) {
             AppHandlers(
                 launch = ::launch,
-                // Pins to the page that's showing; the panel closes so the new tile is visible.
                 pin = { hit ->
                     haptics.confirm()
-                    when (hit) {
-                        is AppHit.Linux -> runtime.widgets.shortcuts.addLinux(hit.app, state.currentPage)
-                        is AppHit.Android -> runtime.widgets.shortcuts.addAndroid(hit.app, state.currentPage)
-                        is AppHit.Builtin -> runtime.widgets.tools.firstOrNull { TOOL + it.file.name == hit.id }?.let { runtime.widgets.pinTool(it, state.currentPage) }
-                        is AppHit.Widget -> {}
+                    // The minimal home is a list of names: the app joins it, at its end. Elsewhere it's a tile on the
+                    // page that's showing.
+                    if (LauncherStyle.home == HomeLayout.Minimal) {
+                        val keys = minimalApps(runtime, context).map { it.key }
+                        if (keys.size >= MINIMAL_APPS) {
+                            android.widget.Toast.makeText(context, "Home holds $MINIMAL_APPS apps: long-press one there to remove it", android.widget.Toast.LENGTH_LONG).show()
+                        } else {
+                            runtime.homeApps.set(keys + hit.key)
+                        }
+                    } else {
+                        when (hit) {
+                            is AppHit.Linux -> runtime.widgets.shortcuts.addLinux(hit.app, state.currentPage)
+                            is AppHit.Android -> runtime.widgets.shortcuts.addAndroid(hit.app, state.currentPage)
+                            is AppHit.Builtin -> runtime.widgets.tools.firstOrNull { TOOL + it.file.name == hit.id }?.let { runtime.widgets.pinTool(it, state.currentPage) }
+                            is AppHit.Widget -> {}
+                        }
                     }
                     state.close()
                 },
@@ -354,10 +364,16 @@ private fun DesktopScreen(
                         )
                     }.onFailure { runtime.androidApps.openInfo(app) }
                 },
-                pinned = { hit -> homeShortcut(runtime, hit) != null },
+                pinned = { hit ->
+                    if (LauncherStyle.home == HomeLayout.Minimal) minimalApps(runtime, context).any { it.key == hit.key } else homeShortcut(runtime, hit) != null
+                },
                 unpin = { hit ->
                     haptics.tick()
-                    homeShortcut(runtime, hit)?.let(runtime.widgets::removeFromHome)
+                    if (LauncherStyle.home == HomeLayout.Minimal) {
+                        runtime.homeApps.set(minimalApps(runtime, context).map { it.key } - hit.key)
+                    } else {
+                        homeShortcut(runtime, hit)?.let(runtime.widgets::removeFromHome)
+                    }
                 },
                 assistant = { if (chatApp(runtime).isNotEmpty()) ASSISTANT else null },
                 ask = { hit ->

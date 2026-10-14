@@ -313,7 +313,7 @@ fun AgentChatScreen(
                     ) {
                         Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 10.dp).size(width = 36.dp, height = 4.dp).clip(CircleShape).background(Palette.muted))
                         Row(Modifier.fillMaxWidth().padding(start = 6.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            // The user's own name at the top, as Google's apps greet; under it, who answers, a tap away from another.
+                            // The user's own name at the top, as Google's apps greet; under it, the agent that answers, a tap away from another.
                             Column(Modifier.weight(1f)) {
                                 val first = runtime.userName.trim().substringBefore(' ')
                                 BasicText(if (first.isEmpty()) "Hi" else "Hi, $first", style = Mono.copy(fontSize = 24.sp, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -321,7 +321,7 @@ fun AgentChatScreen(
                                     Modifier.clip(CircleShape).clickable(onClickLabel = "Pick the agent it runs on") { picking = true }.padding(end = 6.dp, top = 2.dp, bottom = 2.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    BasicText(ASSISTANT, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small), maxLines = 1)
+                                    BasicText(session.agent.name, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small), maxLines = 1)
                                     Image(Icons.Chevron, null, Modifier.padding(start = 2.dp).size(14.dp).graphicsLayer { rotationZ = 180f }, colorFilter = ColorFilter.tint(Palette.muted))
                                 }
                             }
@@ -385,7 +385,7 @@ fun AgentChatScreen(
                         }
                     }
                     // A long conversation makes answers slower and less sharp: say so, with the two ways out.
-                    if (session.isClaude && !working && session.ask == null && longChat) LongChat(session)
+                    if ((session.isClaude || session.isAcp) && !working && session.ask == null && longChat) LongChat(session)
                     // The games while it works; one that's open stays, after the reply too, until it's closed.
                     AnimatedVisibility(working || game != null, enter = expandVertically(Motion.spatial()) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.exit()) + fadeOut(Motion.fade())) {
                         Games(game, onGame = { game = if (game == it) null else it }, onClose = { game = null })
@@ -431,7 +431,8 @@ fun AgentChatScreen(
                                 "app" -> session.send("Make me an app: $arg")
                                 "schedule" -> editing = NEW_TASK.copy(text = arg)
                                 "memory", "settings" -> open(name)
-                                "connectors", "history" -> if (session.isClaude) open(name) else return@ChatBar false
+                                "connectors" -> if (session.isClaude) open(name) else return@ChatBar false
+                                "history" -> if (session.hasHistory) open(name) else return@ChatBar false
                                 "terminal" -> {
                                     openInTerminal(runtime, session)
                                     onDismiss()
@@ -522,8 +523,8 @@ private fun openInTerminal(
 ) {
     // One agent on a conversation at a time: the chat picks it back up on its next message.
     session.close()
-    // Claude Code resumes with a flag, Codex with its resume command.
-    val resume = session.sessionId?.let { (if (session.isClaude) " --resume " else " resume ") + shellQuote(it) }.orEmpty()
+    // Claude Code resumes with a flag, OpenCode with its session's, Codex with its resume command.
+    val resume = session.sessionId?.let { (if (session.isClaude) " --resume " else if (session.isAcp) " -s " else " resume ") + shellQuote(it) }.orEmpty()
     runtime.terminal(inAgentHome("exec ${session.agent.bin}$resume"), session.agent.name, session.agent)
 }
 
@@ -556,7 +557,7 @@ private fun ChatMenu(
             onClose()
         }
         // Only Claude Code's conversations can be listed and carried on from here; the others' would stay empty.
-        if (session.isClaude) SheetRow(Icons.Message, "Past chats") { onPage("history") }
+        if (session.hasHistory) SheetRow(Icons.Message, "Past chats") { onPage("history") }
         SheetRow(Icons.Timer, if (session.scheduled.isEmpty()) "Scheduled" else "Scheduled · ${session.scheduled.size}") { onPage("scheduled") }
         SheetRow(Icons.TextFile, "Memory") { onPage("memory") }
         if (session.isClaude) SheetRow(Icons.Globe, "Connectors") { onPage("connectors") }
@@ -634,8 +635,8 @@ private fun ChatSettings(
             onTerminal()
         }
     }
-    // Past chats are Claude Code's transcripts; other agents have none to list.
-    if (session.isClaude) {
+    // Past chats are Claude Code's transcripts and OpenCode's sessions; other agents have none to list.
+    if (session.hasHistory) {
         Group("chat", newChat, { NavRow(Icons.Message, "past chats", "open an earlier conversation and carry on", onClick = { onPage("history") }) }, terminal)
     } else {
         Group("chat", newChat, terminal)
@@ -664,7 +665,7 @@ private fun ChatSettings(
     BasicText(
         "$name runs commands in Linux without asking" +
             (if (BuildConfig.FULL_CONTROL) "; taps that send, pay or delete ask you on the phone first. " else ". ") +
-            "The menu at the top right has ${if (session.isClaude) "your chats, " else ""}scheduled tasks and memory; typing /clear starts over.",
+            "The menu at the top right has ${if (session.hasHistory) "your chats, " else ""}scheduled tasks and memory; typing /clear starts over.",
         Modifier.padding(start = 4.dp, top = 12.dp, end = 4.dp),
         style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
     )
@@ -1073,8 +1074,8 @@ private fun Games(
 private fun LongChat(session: AgentSession) {
     // Compact keeps the conversation, so it's the main way out; a new chat is the plain one.
     Banner("This chat is long (${session.contextTokens * 100 / session.contextWindow}% full)") {
-        TextButton("new chat", Palette.muted) { session.clear() }
-        TextButton("compact", Palette.accent) { session.compact() }
+        TextButton("new chat", if (session.isClaude) Palette.muted else Palette.accent) { session.clear() }
+        if (session.isClaude) TextButton("compact", Palette.accent) { session.compact() }
     }
 }
 
@@ -1246,7 +1247,7 @@ private fun ChatBar(
     // "/" opens the commands, the launcher's and the agent's, narrowed as the name is typed.
     val slash = text.trimStart().takeIf { it.startsWith("/") && ' ' !in it }?.drop(1)?.lowercase()
     if (slash != null) {
-        val launcher = LAUNCHER_COMMANDS.filter { session.isClaude || it.name !in CLAUDE_ONLY }
+        val launcher = LAUNCHER_COMMANDS.filter { session.isClaude || it.name !in CLAUDE_ONLY || (it.name == "history" && session.hasHistory) }
         val own = launcher.map { it.name }.toSet()
         val all = launcher + session.commands.filter { it.first !in own }.map { (name, what) -> SlashCommand(name, what.ifBlank { "the agent's own command" }) }
         val shown = all.filter { it.name.startsWith(slash) }

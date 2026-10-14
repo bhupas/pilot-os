@@ -31,7 +31,7 @@ private const val MODEL = "chat_model"
 private const val EFFORT = "chat_effort"
 
 /** How each agent's CLI takes a model, for those the chat can set one for; the others run their own default. */
-private val MODEL_FLAGS = mapOf("claude" to "--model", "codex" to "-m", "opencode" to "-m", "copilot" to "--model", "cursor-agent" to "--model")
+private val MODEL_FLAGS = mapOf("claude" to "--model", "codex" to "-m", "copilot" to "--model", "cursor-agent" to "--model")
 
 /**
  * Where an agent other than Claude Code (which loads it as a skill) learns what it can do in Pilot OS: use the phone,
@@ -82,7 +82,7 @@ internal const val ASSISTANT = "Pilot OS"
 val CHAT_AGENTS = AGENTS.map { it.bin }.toSet()
 
 /** Agents that carry a conversation on by themselves in their headless mode; the others are given it with each message. */
-private val CONTINUES = setOf("opencode", "crush", "pi", "cursor-agent")
+private val CONTINUES = setOf("crush", "pi", "cursor-agent")
 
 /** A terminal's colors, cursor moves and carriage returns, which a chat shows as noise. */
 private val TERMINAL_CODES = Regex("\u001B\\[[0-?]*[ -/]*[@-~]|\u001B\\][^\u0007\u001B]*(\u0007|\u001B\\\\)|\u001B[()][A-Z0-9]|\r")
@@ -205,6 +205,12 @@ class AgentSession(
     /** Codex, whose events the chat reads; the rest answer in plain text ([runPlain]). */
     val isCodex = agent.bin == "codex"
 
+    /** Pilot OS's own agent (OpenCode), spoken to over the Agent Client Protocol ([AcpEvents]). */
+    val isAcp = agent.bin == "opencode"
+
+    /** Whether earlier conversations can be listed and opened again: Claude Code's transcripts, OpenCode's sessions. */
+    val hasHistory get() = isClaude || isAcp
+
     /** What signs the agent in, in a terminal. */
     val signInCommand =
         when (agent.bin) {
@@ -302,10 +308,22 @@ class AgentSession(
 
     /** Earlier conversations, newest first, each titled by its first message. Blocking: reads the transcripts. */
     fun pastChats(): List<PastChat> =
-        if (!isClaude) emptyList() else transcripts.listFiles { f -> f.extension == "jsonl" }.orEmpty().sortedByDescending { it.lastModified() }.take(40).mapNotNull { f ->
+        if (isAcp) acpChats() else if (!isClaude) emptyList() else transcripts.listFiles { f -> f.extension == "jsonl" }.orEmpty().sortedByDescending { it.lastModified() }.take(40).mapNotNull { f ->
             val first = runCatching { f.useLines { lines -> lines.mapNotNull(::userText).firstOrNull() } }.getOrNull() ?: return@mapNotNull null
             PastChat(f.nameWithoutExtension, first.lineSequence().first().take(80), f.lastModified())
         }
+
+    /** OpenCode's conversations, by the titles it gives them, newest first; none that were opened and never used. */
+    private fun acpChats(): List<PastChat> =
+        runCatching {
+            val out = guestOutput(runtime, inAgentHome("opencode session list --format json"))
+            val a = JSONArray(out.substring(out.indexOf('['), out.lastIndexOf(']') + 1))
+            (0 until a.length()).mapNotNull { a.optJSONObject(it) }
+                .filterNot { it.optString("title").startsWith("New session - ") }
+                .sortedByDescending { it.optLong("updated") }
+                .take(40)
+                .map { PastChat(it.optString("id"), it.optString("title").take(80), it.optLong("updated")) }
+        }.getOrDefault(emptyList())
 
     /** What the user typed in a transcript line, or null for anything else (tool results, the agent's own notes). */
     private fun userText(line: String): String? {
@@ -324,6 +342,16 @@ class AgentSession(
 
     /** Opens conversation [id]: its messages on screen, and the next message carries it on. Blocking: call off the main thread. */
     fun resume(id: String) {
+        // OpenCode plays the conversation back as it loads it: shown this time, as it isn't in the chat yet.
+        if (isAcp) {
+            main.post {
+                clear()
+                sessionId = id
+                acpReplay = true
+                startAcp()
+            }
+            return
+        }
         val lines = runCatching { java.io.File(transcripts, "$id.jsonl").readLines() }.getOrDefault(emptyList())
         main.post {
             clear()
@@ -401,8 +429,8 @@ class AgentSession(
         }
     }
 
-    /** Whether the chat can set this agent's model ([MODEL_FLAGS]). */
-    val takesModel get() = agent.bin in MODEL_FLAGS
+    /** Whether the chat can set this agent's model: by its CLI's flag ([MODEL_FLAGS]), or over ACP. */
+    val takesModel get() = agent.bin in MODEL_FLAGS || isAcp
 
     /** The model as its CLI's argument, " -m gpt-…", or "" for its default. */
     private val modelArg get() = model.takeIf { it.isNotBlank() }?.let { " ${MODEL_FLAGS[agent.bin]} " + shellQuote(it) }.orEmpty()
@@ -467,7 +495,11 @@ class AgentSession(
         startTurn()
         val content = if (files.isEmpty()) t else (t.ifEmpty { "Have a look at these." } + "\n\nAttached files (read them): " + files.joinToString(", "))
         if (!isClaude) {
-            if (isCodex) runCodex(content) else runPlain(content)
+            when {
+                isCodex -> runCodex(content)
+                isAcp -> runAcp(content)
+                else -> runPlain(content)
+            }
             return true
         }
         if (process == null) start()
@@ -527,6 +559,15 @@ class AgentSession(
     /** Stops the turn in flight, a question it's waiting on included; the conversation stays. */
     fun stop() {
         if ((!thinking && ask == null) || process == null) return
+        // Pilot OS's own agent is told to cancel, and stays up; if the turn hasn't ended in a moment, its process does.
+        if (isAcp) {
+            write(JSONObject().put("jsonrpc", "2.0").put("method", "session/cancel").put("params", JSONObject().put("sessionId", sessionId)))
+            entries += ChatEntry.Work(nextId++, "stopped")
+            step = "stopping"
+            val stop = ++stops
+            main.postDelayed({ if (thinking && stops == stop) close() }, 2000)
+            return
+        }
         if (!isClaude) {
             entries += ChatEntry.Work(nextId++, "stopped")
             close()
@@ -569,7 +610,9 @@ class AgentSession(
 
     /** Starts the agent before the first message, so the reply doesn't also wait for it to start (a few seconds in proot). */
     fun warm() {
-        if (isClaude && process == null) start()
+        if (process != null) return
+        // Claude Code, and Pilot OS's own agent, say their models and commands as they start.
+        if (isClaude) start() else if (isAcp) startAcp()
     }
 
     /** Has the agent summarize the conversation so far and carry on from the summary, freeing its context. */
@@ -788,7 +831,6 @@ class AgentSession(
     ): String {
         val p = shellQuote(if (message.startsWith("-")) " $message" else message)
         return when (agent.bin) {
-            "opencode" -> "opencode run" + modelArg + (if (more) " -c" else "") + " $p"
             "crush" -> "crush run -q -y" + (if (more) " -C" else "") + " $p"
             "pi" -> "pi" + (if (more) " -c" else "") + " -p $p"
             "cursor-agent" -> "cursor-agent -p --force --output-format json" + modelArg + (sessionId?.takeIf { more }?.let { " --resume " + shellQuote(it) } ?: "") + " $p"
@@ -906,6 +948,169 @@ class AgentSession(
         }
     }
 
+    /** The ACP requests sent and waiting on an answer, by id, with what to do with it; [acpReady] once a session is up. */
+    private var acpIds = 0
+    private val acpWaiting = HashMap<Int, (JSONObject) -> Unit>()
+    private var acpReady = false
+
+    /** Loading a session replays it: those updates are already in the chat, unless it was opened from past chats. */
+    private var acpLoading = false
+    private var acpReplay = false
+
+    /** The user message being replayed, by its id, so its pieces join up. */
+    private var acpUserMessage: String? = null
+
+    /** A message sent before the session was up, sent once it is. */
+    private var acpQueued: String? = null
+
+    /** The reply this turn is writing, as its pieces come; and each tool call's command and title. */
+    private val acpText = StringBuilder()
+    private val acpTools = HashMap<String, Pair<String, String>>()
+
+    private fun acpCall(
+        method: String,
+        params: JSONObject,
+        then: (JSONObject) -> Unit = {},
+    ) {
+        val id = ++acpIds
+        acpWaiting[id] = then
+        write(JSONObject().put("jsonrpc", "2.0").put("id", id).put("method", method).put("params", params))
+    }
+
+    /** Starts `opencode acp`: the handshake, then a new session, or the conversation's own again after a restart. */
+    private fun startAcp() {
+        val p = runCatching { runtime.proot.process(inAgentHome("exec opencode acp")).start() }.getOrNull() ?: return
+        process = p
+        writer = p.outputStream.bufferedWriter()
+        acpReady = false
+        acpWaiting.clear()
+        thread(name = "acp-stdout", isDaemon = true) {
+            runCatching {
+                p.inputStream.bufferedReader().forEachLine { line ->
+                    val o = runCatching { JSONObject(line) }.getOrNull() ?: return@forEachLine
+                    main.post { if (process === p) acp(o) }
+                }
+            }
+            main.post {
+                if (process !== p) return@post
+                process = null
+                if (thinking) codex(CodexEvent.Failed("$ASSISTANT stopped unexpectedly. Send a message to pick up where it left off."))
+            }
+        }
+        val capabilities = JSONObject().put("fs", JSONObject().put("readTextFile", false).put("writeTextFile", false)).put("terminal", false)
+        acpCall("initialize", JSONObject().put("protocolVersion", 1).put("clientCapabilities", capabilities)) {
+            val params = JSONObject().put("cwd", AGENT_HOME).put("mcpServers", JSONArray())
+            val id = sessionId
+            if (id != null) {
+                acpLoading = true
+                acpCall("session/load", params.put("sessionId", id)) { r ->
+                    acpLoading = false
+                    acpReplay = false
+                    streaming = null
+                    acpSession(id, r)
+                }
+            } else {
+                acpCall("session/new", params) { r -> acpSession(r.optJSONObject("result")?.optString("sessionId"), r) }
+            }
+        }
+    }
+
+    /** The session is up: its models, the one picked in the chat's settings, and a message waiting for it. */
+    private fun acpSession(
+        id: String?,
+        r: JSONObject,
+    ) {
+        val result = r.optJSONObject("result")
+        if (id.isNullOrBlank() || result == null) {
+            val why = r.optJSONObject("error")?.optString("message") ?: "$ASSISTANT couldn't start a conversation"
+            if (thinking) codex(CodexEvent.Failed(why)) else needsSignIn = SIGN_IN.containsMatchIn(why)
+            return
+        }
+        sessionId = id
+        acpModels(result.optJSONArray("configOptions")).takeIf { it.isNotEmpty() }?.let { models = it }
+        if (model.isNotBlank()) acpCall("session/set_config_option", JSONObject().put("sessionId", id).put("configId", "model").put("value", model))
+        acpReady = true
+        acpQueued?.let {
+            acpQueued = null
+            acpPrompt(it)
+        }
+    }
+
+    /** One turn of Pilot OS's own agent; the first message of a conversation carries the user's name and memory. */
+    private fun runAcp(content: String) {
+        val first = entries.count { it is ChatEntry.User } <= 1
+        val text = (if (first) instructions().takeIf { it.isNotBlank() }?.let { "<pilot-os>\n$it\n</pilot-os>\n\n" }.orEmpty() else "") + content
+        if (process == null) startAcp()
+        if (process == null) {
+            codex(CodexEvent.Failed("$ASSISTANT couldn't start"))
+            return
+        }
+        if (acpReady) acpPrompt(text) else acpQueued = text
+    }
+
+    private fun acpPrompt(text: String) {
+        acpText.clear()
+        step = "thinking"
+        val prompt = JSONArray().put(JSONObject().put("type", "text").put("text", text))
+        acpCall("session/prompt", JSONObject().put("sessionId", sessionId).put("prompt", prompt)) { r ->
+            val error = r.optJSONObject("error")
+            if (error != null) codex(CodexEvent.Failed(error.optString("message").ifBlank { "$ASSISTANT couldn't answer" })) else codex(CodexEvent.Done(null))
+        }
+    }
+
+    /** A message from the agent: an answer to a request, a question for the client, or news about the session. */
+    private fun acp(o: JSONObject) {
+        val id = o.opt("id") as? Int
+        val method = o.optString("method")
+        when {
+            method.isEmpty() && id != null -> acpWaiting.remove(id)?.invoke(o)
+            method == "session/request_permission" && id != null -> {
+                val pick = acpAllow(o.optJSONObject("params"))
+                val outcome = if (pick != null) JSONObject().put("outcome", "selected").put("optionId", pick) else JSONObject().put("outcome", "cancelled")
+                write(JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", JSONObject().put("outcome", outcome)))
+            }
+            // Files and terminals stay the agent's own, inside Linux: the chat offers neither.
+            id != null -> write(JSONObject().put("jsonrpc", "2.0").put("id", id).put("error", JSONObject().put("code", -32601).put("message", "not offered")))
+            method == "session/update" && (!acpLoading || acpReplay) -> acpUpdate(o.optJSONObject("params")?.optJSONObject("update") ?: return)
+        }
+    }
+
+    private fun acpUpdate(u: JSONObject) {
+        when (u.optString("sessionUpdate")) {
+            // Only in a replay: what the user said then, without what the chat added to the first message.
+            "user_message_chunk" -> {
+                val piece = u.optJSONObject("content")?.takeIf { it.optString("type") == "text" }?.optString("text") ?: return
+                streaming = null
+                acpText.clear()
+                val same = u.optString("messageId").takeIf { it.isNotBlank() } == acpUserMessage && entries.lastOrNull() is ChatEntry.User
+                val text = ((if (same) (entries.last() as ChatEntry.User).text else "") + piece).replace(Regex("(?s)^<pilot-os>.*?</pilot-os>\\s*"), "")
+                if (same) entries[entries.lastIndex] = ChatEntry.User(entries.last().id, text) else if (text.isNotBlank()) entries += ChatEntry.User(nextId++, text)
+                acpUserMessage = u.optString("messageId")
+            }
+            "agent_message_chunk" -> {
+                val piece = u.optJSONObject("content")?.takeIf { it.optString("type") == "text" }?.optString("text") ?: return
+                acpText.append(piece)
+                step = null
+                stream(acpText.toString())
+            }
+            "agent_thought_chunk" -> step = "thinking"
+            "tool_call", "tool_call_update" -> {
+                // What it says after a tool is a new line of its own.
+                streaming = null
+                acpText.clear()
+                acpStep(u, acpTools)?.let(::codex)
+            }
+            "usage_update" -> {
+                contextTokens = u.optInt("used")
+                u.optInt("size").takeIf { it > 0 }?.let { contextWindow = it }
+            }
+            "available_commands_update" ->
+                u.optJSONArray("availableCommands")?.let { a ->
+                    commands = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { it.optString("name").removePrefix("/") to it.optString("description") }.filter { it.first.isNotBlank() }
+                }
+        }
+    }
+
     /** Codex's step ids to their lines in the chat, for this turn. */
     private val codexSteps = HashMap<String, Long>()
 
@@ -939,7 +1144,11 @@ class AgentSession(
                     !e.running -> {
                         when (val old = entries[idx]) {
                             is ChatEntry.Work -> entries[idx] = old.copy(label = e.label, failed = e.failed)
-                            is ChatEntry.Phone -> phoneAction = null
+                            is ChatEntry.Phone -> {
+                                // What the phone said, where the agent passes it on (ACP).
+                                e.output?.let { out -> entries[idx] = phoneDone(old, out) }
+                                phoneAction = null
+                            }
                             else -> {}
                         }
                     }

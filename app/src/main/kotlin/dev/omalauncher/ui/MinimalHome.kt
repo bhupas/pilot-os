@@ -83,25 +83,69 @@ internal fun MinimalHome(
 ) {
     val context = LocalContext.current
     // Keyed on the apps themselves, not how many: a renamed app keeps the count and must show its new name.
-    val apps = remember(runtime.androidApps.apps.toList(), runtime.usage.recent) { favourites(runtime, context) }
+    val apps = remember(runtime.androidApps.apps.toList(), runtime.linuxApps, runtime.usage.recent, runtime.homeApps.keys) { minimalApps(runtime, context) }
+    var editing by remember { mutableStateOf<AppHit?>(null) }
     // The terminal lines up with the glance card and the bar; the names sit further in.
     Column(modifier.fillMaxSize().homeGestures(state).padding(horizontal = 12.dp)) {
         val low = LauncherStyle.heroLow
         if (!low) HomeHero(runtime, state, 76.sp, 200.dp, Modifier.padding(top = 16.dp))
         Spacer(Modifier.weight(1f))
         for (app in apps) {
+            // A long press moves it, takes it off, or shows its info, as a home's app icon would.
             BasicText(
                 app.label,
-                Modifier.fillMaxWidth().clip(LauncherStyle.shape(16.dp)).clickable { onLaunch(app) }.padding(horizontal = 20.dp, vertical = 10.dp),
+                Modifier.fillMaxWidth().clip(LauncherStyle.shape(16.dp)).combinedClickable(onLongClick = { editing = app }) { onLaunch(app) }.padding(horizontal = 20.dp, vertical = 10.dp),
                 style = Mono.copy(color = Palette.wallpaperText, fontSize = 28.sp, fontWeight = FontWeight.Medium),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        if (apps.isEmpty()) {
+            BasicText(
+                "Long-press an app in the app list to add it here",
+                Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                style = Mono.copy(color = Palette.wallpaperText.copy(alpha = 0.7f), fontSize = TextSize.Item),
+            )
+        }
         if (low) HomeHero(runtime, state, 76.sp, 200.dp, Modifier.padding(top = 12.dp))
         Spacer(Modifier.height(12.dp))
     }
+    editing?.let { app ->
+        val keys = apps.map { it.key }
+        val at = keys.indexOf(app.key)
+        fun save(list: List<String>) {
+            editing = null
+            runtime.homeApps.set(list)
+        }
+        TileSheet(app.label, "On home", onDismiss = { editing = null }) {
+            if (at > 0) SheetRow(Icons.Chevron, "Move up") { save(keys.toMutableList().apply { add(at - 1, removeAt(at)) }) }
+            if (at in 0 until keys.lastIndex) SheetRow(Icons.ChevronDown, "Move down") { save(keys.toMutableList().apply { add(at + 1, removeAt(at)) }) }
+            SheetRow(Icons.Close, "Remove from home") { save(keys - app.key) }
+            (app as? AppHit.Android)?.let { a ->
+                SheetRow(Icons.Info, "App info") {
+                    editing = null
+                    runtime.androidApps.openInfo(a.app)
+                }
+            }
+        }
+    }
 }
+
+/**
+ * The minimal home's apps: those the user put there, in their order (any kind: Android's, Linux's, mini apps), or until
+ * they've changed it, the phone's apps opened most.
+ */
+internal fun minimalApps(
+    runtime: Runtime,
+    context: Context,
+): List<AppHit> =
+    runtime.homeApps.keys?.let { keys ->
+        val all = allApps(runtime)
+        keys.mapNotNull { key -> all.firstOrNull { it.key == key } }.take(MINIMAL_APPS)
+    } ?: favourites(runtime, context)
+
+/** As many apps as the minimal home lists at most: a few, large, with room for the terminal or the clock. */
+internal const val MINIMAL_APPS = 6
 
 /**
  * What the minimal and search homes show besides their apps and bar: Linux's terminal, or in its place the clock or a

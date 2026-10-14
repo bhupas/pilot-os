@@ -330,6 +330,9 @@ object Icons {
     /** Points up; rotate it for the other arrow keys. */
     val Chevron by lazy { icon("chevron", "M7.41,15.41L12,10.83l4.59,4.58L18,14l-6,-6 -6,6z") }
 
+    /** Material's expand_more: moving something down. */
+    val ChevronDown by lazy { icon("chevron_down", "M16.59,8.59L12,13.17 7.41,8.59 6,10l6,6 6,-6z") }
+
     /** Material's touch_app: settings' gestures. */
     val Touch by lazy {
         icon(
