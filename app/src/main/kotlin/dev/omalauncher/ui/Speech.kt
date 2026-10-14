@@ -195,13 +195,11 @@ class Speech(
         // The user speaks: whatever was being read aloud stops.
         Voice.stop()
         heardLanguage = null
-        // The language picked in the chat's settings, or every one the user speaks; which recognizer knows them is
-        // looked up again each time (a quick check), as a pick or the phone's languages may have changed.
-        forced = VoiceLanguage.get(context)
+        // The language picked in the chat's settings, or every one the user speaks; a new pick is looked up again.
+        val picked = VoiceLanguage.get(context)
+        if (picked != forced) language = null
+        forced = picked
         spoken = spokenLanguages(context)
-        language = null
-        onDevice = true
-        offline = false
         listen()
     }
 
@@ -236,14 +234,10 @@ class Speech(
     private var forced: String? = null
     private var spoken: List<String> = emptyList()
 
-    /** The connection failed: on the phone's own recognizer from then on, with what it has. */
-    private var offline = false
-
     private fun listen() {
         recognizer?.destroy()
-        val local = onDevice && onDeviceAvailable
         val r =
-            if (local) {
+            if (onDevice && onDeviceAvailable) {
                 SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
             } else {
                 SpeechRecognizer.createSpeechRecognizer(context)
@@ -251,26 +245,25 @@ class Speech(
         recognizer = r
         r.setRecognitionListener(Listener(r))
         if (language != null || Build.VERSION.SDK_INT < 33) return r.startListening(intent())
+        // Some recognizers answer the check twice (an error, then the result): it starts listening once, as a second
+        // start fails the whole thing ("listening is in progress").
+        var started = false
         r.checkRecognitionSupport(
             intent(),
             context.mainExecutor,
             object : RecognitionSupportCallback {
                 override fun onSupportResult(support: RecognitionSupport) {
-                    if (r !== recognizer) return
-                    // The phone's own recognizer hears only the languages it has installed: one it lacks (Danish, with
-                    // only English there) comes out as another. Then the regular one listens, which knows them all.
-                    if (local && !offline && lacksAny(support.installedOnDeviceLanguages)) {
-                        Log.i(TAG, "not every language is on the phone, using the regular recognizer")
-                        onDevice = false
-                        return listen()
-                    }
+                    if (r !== recognizer || started) return
+                    started = true
                     language = closestLanguage(support)
                     Log.i(TAG, "recognizing ${language ?: "the default language"}")
                     r.startListening(intent())
                 }
 
                 override fun onError(error: Int) {
-                    if (r === recognizer) r.startListening(intent())
+                    if (r !== recognizer || started) return
+                    started = true
+                    r.startListening(intent())
                 }
             },
         )
@@ -293,10 +286,6 @@ class Speech(
                     putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES, ArrayList(spoken))
                 }
             }
-
-    /** Whether a language listened for (the one picked, or all the user's) isn't in [installed]. */
-    private fun lacksAny(installed: List<String>) =
-        (forced?.let(::listOf) ?: spoken).any { wanted -> installed.none { it.substringBefore('-').equals(wanted.substringBefore('-'), ignoreCase = true) } }
 
     /**
      * The phone's language-region if supported, else the same language in another
@@ -383,16 +372,7 @@ class Speech(
                         fail("Speech isn't available in this language")
                     }
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> fail("Needs the microphone")
-                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                    // Offline, the phone's own recognizer still hears the languages it has.
-                    if (!onDevice && onDeviceAvailable && !offline) {
-                        offline = true
-                        onDevice = true
-                        language = null
-                        listen()
-                    } else {
-                        fail("Needs a connection")
-                    }
+                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> fail("Needs a connection")
                 else -> fail("Didn't catch that").also { Log.w(TAG, "speech recognition failed ($code)") }
             }
         }
