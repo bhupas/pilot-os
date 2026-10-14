@@ -71,6 +71,17 @@ android {
             // Play's policy forbids the Accessibility API for agents: the Play build can't use the screen for them.
             buildConfigField("boolean", "FULL_CONTROL", "false")
         }
+        // The debug app built as the release is (shrunk, optimized, not debuggable), under the same id and key, so it
+        // installs over a debug install and keeps its data: Compose runs several times slower in a debuggable build,
+        // so motion is judged on this one (./gradlew assembleFast).
+        create("fast") {
+            initWith(getByName("debug"))
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            matchingFallbacks += listOf("release")
+        }
         // For outside Play: the release, plus full control of the phone for agents (src/agent).
         create("agent") {
             initWith(getByName("release"))
@@ -82,6 +93,11 @@ android {
     sourceSets {
         // Debug builds test the agent build's full control too.
         getByName("debug") {
+            kotlin.srcDir("src/agent/kotlin")
+            res.srcDir("src/agent/res")
+            manifest.srcFile("src/agent/AndroidManifest.xml")
+        }
+        getByName("fast") {
             kotlin.srcDir("src/agent/kotlin")
             res.srcDir("src/agent/res")
             manifest.srcFile("src/agent/AndroidManifest.xml")

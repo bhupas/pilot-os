@@ -159,7 +159,18 @@ internal object BackSwipe {
     var target by mutableStateOf<String?>(null)
     var progress by mutableFloatStateOf(0f)
     var fromLeft by mutableStateOf(true)
+
+    /** How far the finger has moved up or down since the swipe began, in px: the page follows it a little. */
+    var lift by mutableFloatStateOf(0f)
 }
+
+/** The full-screen pages by their names in Back's order: home comes forward as the last of them goes. */
+internal val PAGE_NAMES = setOf("settings", "store", "style", "packages", "agents", "permissions", "hidden apps", "licenses", "linux", "shared", "sharing", "mini app")
+
+/** A back swipe's progress as Android's own pages follow it: quick at first, settling as the finger goes further. */
+internal fun backEased(progress: Float) = BackEasing.transform(progress.coerceIn(0f, 1f))
+
+private val BackEasing = CubicBezierEasing(0.1f, 0.1f, 0f, 1f)
 
 /** Follows [BackSwipe] while it's on the page named [back]; once the page is leaving, it stays as the swipe left it. */
 @Composable
@@ -168,19 +179,26 @@ private fun Modifier.backSwipe(
     scope: AnimatedVisibilityScope,
 ): Modifier {
     if (back == null) return this
-    // Progress and side, as last drawn: plain values, written while drawing.
-    val held = remember { floatArrayOf(0f, 1f) }
+    // Progress, side and the finger's lift, as last drawn: plain values, written while drawing.
+    val held = remember { floatArrayOf(0f, 1f, 0f) }
     return graphicsLayer {
         if (scope.transition.targetState != EnterExitState.PostExit) {
-            held[0] = if (BackSwipe.target == back) BackSwipe.progress else 0f
+            val on = BackSwipe.target == back
+            held[0] = if (on) BackSwipe.progress else 0f
             held[1] = if (BackSwipe.fromLeft) 1f else -1f
+            held[2] = if (on) BackSwipe.lift else 0f
         }
-        val p = held[0]
+        val p = backEased(held[0])
         if (p > 0f) {
+            // As Android's own pages: smaller, leaning away from the edge swiped from, following the finger up or down
+            // a little (less the further it goes), its corners rounding as soon as it moves.
             scaleX = 1f - BACK_SHRINK * p
             scaleY = scaleX
-            translationX = held[1] * p * (size.width / 20f - 8.dp.toPx()).coerceAtLeast(0f)
-            shape = RoundedCornerShape(BACK_CORNER * p)
+            val margin = 8.dp.toPx()
+            translationX = held[1] * p * (size.width / 20f - margin).coerceAtLeast(0f)
+            val reach = (kotlin.math.abs(held[2]) / (size.height / 2f)).coerceAtMost(1f)
+            translationY = kotlin.math.sign(held[2]) * (1f - (1f - reach) * (1f - reach)) * (size.height / 20f - margin).coerceAtLeast(0f)
+            shape = RoundedCornerShape(BACK_CORNER * (p * 4f).coerceAtMost(1f))
             clip = true
         }
     }
