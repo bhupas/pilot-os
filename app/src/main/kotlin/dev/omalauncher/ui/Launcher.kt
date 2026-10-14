@@ -11,6 +11,7 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.AnimatedContent
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.drop
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.animation.fadeOut
@@ -194,13 +195,19 @@ private fun DesktopScreen(
         ).count { it }
     val pageDepth = remember { Animatable(0f) }
     LaunchedEffect(openPages > 0) { pageDepth.animateTo(if (openPages > 0) 1f else 0f, depthMotion()) }
-    // How far home has come forward under a back swipe on the last page: what it's drawn at.
-    val homeBack = remember(state) { { if (openPages == 1 && BackSwipe.target in PAGE_NAMES) backEased(BackSwipe.progress) else 0f } }
+    // Under a back swipe on the last page, with the finger; let go of for Back, on from there as the page goes.
+    val pagesOpen = rememberUpdatedState(openPages)
+    LaunchedEffect(Unit) {
+        snapshotFlow { if (BackSwipe.swiping && pagesOpen.value == 1 && BackSwipe.target in PAGE_NAMES) 1f - backEased(BackSwipe.progress) else null }
+            .collect { v -> v?.let { pageDepth.snapTo(it) } }
+    }
     PredictiveBackHandler { swipe ->
         val (page, close) = backStep()
         // The app list sinks a little as the swipe goes, as Pixel's does, and closes from there.
         val panel = page == PANEL && state.drawer.value > 0f
+        BackSwipe.reset()
         BackSwipe.target = page
+        BackSwipe.swiping = true
         var startY = Float.NaN
         try {
             swipe.collect { e ->
@@ -210,9 +217,10 @@ private fun DesktopScreen(
                 BackSwipe.lift = e.touchY - startY
                 if (panel) state.drawer.snapTo(1f - e.progress * PANEL_BACK)
             }
-            // Home goes on coming forward from where the swipe left it, not from where it sat.
-            pageDepth.snapTo(pageDepth.value * (1f - homeBack()))
+            // Let go of for Back: the page leaves from where it got to (its page clears BackSwipe once it's gone).
+            BackSwipe.swiping = false
             close()
+            if (page !in PAGE_NAMES && page != "settings page") BackSwipe.reset()
         } catch (e: CancellationException) {
             // Let go of: back into place.
             withContext(NonCancellable) {
@@ -224,12 +232,9 @@ private fun DesktopScreen(
                     BackSwipe.progress = v
                     BackSwipe.lift = if (from > 0f) lift * v / from else 0f
                 }
+                BackSwipe.reset()
             }
             throw e
-        } finally {
-            BackSwipe.target = null
-            BackSwipe.progress = 0f
-            BackSwipe.lift = 0f
         }
     }
 
@@ -303,8 +308,7 @@ private fun DesktopScreen(
                     val open = state.drawer.value.coerceIn(0f, 1f)
                     alpha = (1f - open) * (0.5f + back * 0.5f)
                     // Sinks a little as the app list or a page comes over it, for depth, and rises back as it goes.
-                    val page = pageDepth.value * (1f - homeBack())
-                    scaleX = (0.95f + back * 0.05f) * (1f - open * 0.06f) * (1f - page * 0.05f)
+                    scaleX = (0.95f + back * 0.05f) * (1f - open * 0.06f) * (1f - pageDepth.value * PAGE_DEPTH)
                     scaleY = scaleX
                 }.safePadding(),
         ) {

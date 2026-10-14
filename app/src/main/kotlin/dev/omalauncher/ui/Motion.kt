@@ -5,10 +5,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.runtime.CompositionLocalProvider
 import android.os.Build
 import android.os.SystemClock
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.AnimatedVisibilityScope
-import androidx.compose.animation.EnterExitState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.mutableFloatStateOf
@@ -21,11 +18,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
@@ -36,9 +32,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlin.math.roundToInt
@@ -114,8 +112,10 @@ internal fun <T : Any> PageTransitionFor(
 ) {
     val last = remember { arrayOfNulls<Any>(1) }
     if (value != null) last[0] = value
+    // Opened again while it was still leaving a back swipe: whole again.
+    LaunchedEffect(value != null) { if (value != null && BackSwipe.target == back && !BackSwipe.swiping) BackSwipe.reset() }
     AnimatedVisibility(value != null, enter = enter, exit = exit, label = "page") {
-        Box(Modifier.backSwipe(back, this)) {
+        Box(Modifier.backSwipe(back)) {
             // A page covers the bar: its sheets rise from the bottom rather than standing on it.
             CompositionLocalProvider(LocalSheetDock provides null) {
                 @Suppress("UNCHECKED_CAST")
@@ -126,27 +126,48 @@ internal fun <T : Any> PageTransitionFor(
 }
 
 /**
- * Pages within one screen (settings' list and its categories): one further in ([page] not null) slides in from the
- * end over the one before, and Back slides it out the way it came, from where a predictive back swipe on [back] left
- * it, while the page before comes back from just behind it, as Android's settings do.
+ * Pages within one screen: a top page ([content] of null, settings' list) and pages further in ([page]). One further in
+ * comes over the top page from the end, and the top page sinks a little behind it, as home does behind full pages. Back
+ * peels it off from where a predictive back swipe on [back] got it to, with the top page already there behind it,
+ * coming forward with the finger, as Android's own screens do. The top page is only kept while it shows.
  */
 @Composable
 internal fun <T : Any> PageSwitch(
     page: T?,
     back: String,
     content: @Composable (T?) -> Unit,
-) = AnimatedContent(
-    page,
-    transitionSpec = {
-        // Material's shared axis, as Android's settings: the old page fades out first and quickly, then the new one fades
-        // in, both a short step along the way they go, so the two never show through each other.
-        val side = if (targetState != null) 1 else -1
-        (slideInHorizontally(tween(PAGE_MS, easing = Motion.EmphasizedDecelerate)) { side * it / 14 } + fadeIn(tween(PAGE_MS - AXIS_OUT_MS, delayMillis = AXIS_OUT_MS))) togetherWith
-            (slideOutHorizontally(tween(PAGE_MS, easing = Motion.EmphasizedDecelerate)) { -side * it / 14 } + fadeOut(tween(AXIS_OUT_MS)))
-    },
-    contentKey = { it != null },
-    label = "page",
-) { shown -> Box(if (shown != null) Modifier.backSwipe(back, this) else Modifier) { content(shown) } }
+) {
+    val front = remember { MutableTransitionState(page != null) }
+    front.targetState = page != null
+    val last = remember { arrayOfNulls<Any>(1) }
+    if (page != null) last[0] = page
+    LaunchedEffect(page != null) { if (page != null && BackSwipe.target == back && !BackSwipe.swiping) BackSwipe.reset() }
+    // How far the top page has sunk: 1 under a page, 0 on its own; with the finger under a back swipe.
+    val depth = remember { Animatable(if (page != null) 1f else 0f) }
+    LaunchedEffect(page != null) { depth.animateTo(if (page != null) 1f else 0f, depthMotion()) }
+    LaunchedEffect(back) {
+        snapshotFlow { if (BackSwipe.swiping && BackSwipe.target == back) 1f - backEased(BackSwipe.progress) else null }.collect { v -> v?.let { depth.snapTo(it) } }
+    }
+    Box {
+        if (page == null || !front.isIdle || BackSwipe.target == back) {
+            Box(
+                Modifier.graphicsLayer {
+                    scaleX = 1f - PAGE_DEPTH * depth.value
+                    scaleY = scaleX
+                },
+            ) { content(null) }
+        }
+        AnimatedVisibility(front, enter = SubPageEnter, exit = PageExit, label = "page") {
+            Box(Modifier.backSwipe(back)) {
+                @Suppress("UNCHECKED_CAST")
+                (last[0] as T?)?.let { content(it) }
+            }
+        }
+    }
+}
+
+/** How much smaller what's behind a page is drawn: home behind full pages, a screen's top page behind its others. */
+internal const val PAGE_DEPTH = 0.05f
 
 /**
  * A predictive back swipe going on (Android 14 and newer): how far it has come, 0 to 1, from which edge, and the page
@@ -160,6 +181,20 @@ internal object BackSwipe {
 
     /** How far the finger has moved up or down since the swipe began, in px: the page follows it a little. */
     var lift by mutableFloatStateOf(0f)
+
+    /**
+     * The finger is on it (or it's springing back): what's behind follows. Let go of for Back, the rest stays as it was
+     * until the page has gone, so it leaves from there: cleared at once, the page was drawn whole and square for a
+     * frame before it left, a flicker.
+     */
+    var swiping by mutableStateOf(false)
+
+    fun reset() {
+        target = null
+        progress = 0f
+        lift = 0f
+        swiping = false
+    }
 }
 
 /** The full-screen pages by their names in Back's order: home comes forward as the last of them goes. */
@@ -170,32 +205,24 @@ internal fun backEased(progress: Float) = BackEasing.transform(progress.coerceIn
 
 private val BackEasing = CubicBezierEasing(0.1f, 0.1f, 0f, 1f)
 
-/** Follows [BackSwipe] while it's on the page named [back]; once the page is leaving, it stays as the swipe left it. */
+/** Follows [BackSwipe] while it's on the page named [back], and holds where it got to as the page leaves after Back. */
 @Composable
-private fun Modifier.backSwipe(
-    back: String?,
-    scope: AnimatedVisibilityScope,
-): Modifier {
+private fun Modifier.backSwipe(back: String?): Modifier {
     if (back == null) return this
-    // Progress, side and the finger's lift, as last drawn: plain values, written while drawing.
-    val held = remember { floatArrayOf(0f, 1f, 0f) }
+    DisposableEffect(back) { onDispose { if (BackSwipe.target == back && !BackSwipe.swiping) BackSwipe.reset() } }
     return graphicsLayer {
-        if (scope.transition.targetState != EnterExitState.PostExit) {
-            val on = BackSwipe.target == back
-            held[0] = if (on) BackSwipe.progress else 0f
-            held[1] = if (BackSwipe.fromLeft) 1f else -1f
-            held[2] = if (on) BackSwipe.lift else 0f
-        }
-        val p = backEased(held[0])
+        if (BackSwipe.target != back) return@graphicsLayer
+        val p = backEased(BackSwipe.progress)
         if (p > 0f) {
             // As Android's own pages: smaller, leaning away from the edge swiped from, following the finger up or down
             // a little (less the further it goes), its corners rounding as soon as it moves.
             scaleX = 1f - BACK_SHRINK * p
             scaleY = scaleX
             val margin = 8.dp.toPx()
-            translationX = held[1] * p * (size.width / 20f - margin).coerceAtLeast(0f)
-            val reach = (kotlin.math.abs(held[2]) / (size.height / 2f)).coerceAtMost(1f)
-            translationY = kotlin.math.sign(held[2]) * (1f - (1f - reach) * (1f - reach)) * (size.height / 20f - margin).coerceAtLeast(0f)
+            translationX = (if (BackSwipe.fromLeft) 1f else -1f) * p * (size.width / 20f - margin).coerceAtLeast(0f)
+            val lift = BackSwipe.lift
+            val reach = (kotlin.math.abs(lift) / (size.height / 2f)).coerceAtMost(1f)
+            translationY = kotlin.math.sign(lift) * (1f - (1f - reach) * (1f - reach)) * (size.height / 20f - margin).coerceAtLeast(0f)
             shape = RoundedCornerShape(BACK_CORNER * (p * 4f).coerceAtMost(1f))
             clip = true
         }
@@ -211,6 +238,8 @@ private val BACK_CORNER = 32.dp
  * back swipe the page goes on from where the finger let go of it rather than stopping first; and it's gone quickly.
  */
 private val PageEnter get() = fadeIn(tween(PAGE_MS - AXIS_OUT_MS, easing = LinearOutSlowInEasing)) + scaleIn(tween(PAGE_MS, easing = Motion.EmphasizedDecelerate), initialScale = 0.92f)
+/** A page further in, over its screen's top page (which sinks behind it): a short step from the end as it fades in. */
+private val SubPageEnter get() = slideInHorizontally(tween(PAGE_MS, easing = Motion.EmphasizedDecelerate)) { it / 14 } + fadeIn(tween(PAGE_MS - AXIS_OUT_MS, easing = LinearOutSlowInEasing))
 private val PageExit get() = fadeOut(tween(PAGE_FADE_OUT_MS, easing = LinearOutSlowInEasing)) + scaleOut(tween(PAGE_MS, easing = Motion.EmphasizedDecelerate), targetScale = 0.9f)
 
 /** How long a page takes to come or go, how long the old one takes to fade under a new one, and a page to fade away, in ms. */
