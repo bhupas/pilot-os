@@ -932,7 +932,7 @@ private const val CONTACTS_DECLINED = "contacts_declined"
 private val PanelTop = 20.dp
 
 /** Fades what's drawn in from transparent over its top [height], as rows scroll away under the card's edge. */
-private fun Modifier.fadeTop(height: Dp) =
+internal fun Modifier.fadeTop(height: Dp) =
     graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
         drawContent()
         drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black), endY = height.toPx()), blendMode = BlendMode.DstIn)
@@ -1443,7 +1443,7 @@ private fun NothingFound(
 internal const val SEARCH_APPS = 4
 
 /** The list's card: rounded on top, square where it meets the bar's card. */
-private val PanelShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+internal val PanelShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 
 /** A list row's icon. */
 private val RowIconSize = 32.dp

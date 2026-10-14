@@ -1,5 +1,13 @@
 package dev.omalauncher.ui
 
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.SizeTransform
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.togetherWith
@@ -134,12 +142,12 @@ import kotlinx.coroutines.launch
 import java.util.Calendar
 
 /**
- * The chat with the agent, part of search: it slides up from the search bar as the app panel does and goes back down
- * with a swipe (or Back). Laid out as Gemini's: a menu at the top left (chats, the chat's pages, settings), a new chat
- * at the top right, a greeting with things to start with before the first message, and the bar at the bottom. It
- * shows the user's lines, the agent's replies as formatted text, a quiet line per tool it runs, its phone actions set
- * apart, and its questions as tappable options. While it works, what it's doing and for how long sit above the bar,
- * with a game to play in the meantime. Closing it keeps the session running.
+ * The chat with the agent, part of the bar's card as the app list is: the conversation comes up out of it with the
+ * list's motion, over the list's shade, and its own line to type into takes the field's place on the card, the glance
+ * folding away above it as it opens. A drag down on its handle (or past the conversation's start), a tap beside it or
+ * Back sends it back into the bar. It shows the user's lines, the agent's replies as formatted text, a quiet line per
+ * tool it runs, its phone actions set apart, and its questions as tappable options. While it works, what it's doing and
+ * for how long sit above the bar, with a game to play in the meantime. Closing it keeps the session running.
  */
 @Composable
 fun AgentChatScreen(
@@ -148,10 +156,10 @@ fun AgentChatScreen(
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val height = with(LocalDensity.current) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
-    // How far down the chat is: from the bottom when it opens, back there when swiped away.
-    val offset = remember { Animatable(height) }
-    LaunchedEffect(Unit) { offset.animateTo(0f, Motion.enter()) }
+    // How far it has come out of the bar, 0 to 1, on the app list's springs.
+    val shown = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { shown.animateTo(1f, BarRise.open()) }
+    var cardHeight by remember { mutableFloatStateOf(1f) }
     // Felt as the agent finishes, or stops to ask something.
     val haptics = rememberHaptics()
     var wasBusy by remember { mutableStateOf(session.thinking) }
@@ -160,18 +168,19 @@ fun AgentChatScreen(
         wasBusy = session.thinking
     }
 
-    fun dragBy(dy: Float) = scope.launch { offset.snapTo((offset.value + dy).coerceAtLeast(0f)) }
-
-    fun settle(velocity: Float) =
+    fun close(velocity: Float = 0f) =
         scope.launch {
-            if (offset.value > height * 0.2f || velocity > 2000f) {
-                offset.animateTo(height, Motion.exit())
-                onDismiss()
-            } else {
-                offset.animateTo(0f, Motion.spatial())
-            }
+            shown.animateTo(0f, BarRise.close(), initialVelocity = velocity)
+            onDismiss()
         }
-    // Pulling down past the start of the chat drags it closed, as the app panel does past its end.
+
+    fun dragBy(dy: Float) = scope.launch { shown.snapTo((shown.value - dy / cardHeight).coerceIn(0f, 1f)) }
+
+    // Let go of: back into the bar past a quarter of the way down, or on a fling down; else back up.
+    fun settle(velocity: Float) {
+        if (shown.value < 0.75f || velocity > 1500f) close(-velocity / cardHeight) else scope.launch { shown.animateTo(1f, BarRise.open(), initialVelocity = -velocity / cardHeight) }
+    }
+    // Pulling down past the start of the chat takes it down, as the app list does past its end.
     val pullToClose =
         remember {
             object : NestedScrollConnection {
@@ -179,11 +188,10 @@ fun AgentChatScreen(
                     available: Offset,
                     source: NestedScrollSource,
                 ): Offset {
-                    // Partway closed and pushed back up: reopen before scrolling the chat.
-                    if (source != NestedScrollSource.UserInput || available.y >= 0f || offset.value <= 0f) return Offset.Zero
-                    val used = maxOf(available.y, -offset.value)
-                    dragBy(used)
-                    return Offset(0f, used)
+                    // Partway down and pushed back up: up again before scrolling the chat.
+                    if (source != NestedScrollSource.UserInput || available.y >= 0f || shown.value >= 1f) return Offset.Zero
+                    dragBy(available.y)
+                    return Offset(0f, available.y)
                 }
 
                 override fun onPostScroll(
@@ -197,7 +205,7 @@ fun AgentChatScreen(
                 }
 
                 override suspend fun onPreFling(available: Velocity): Velocity {
-                    if (offset.value <= 0f) return Velocity.Zero
+                    if (shown.value >= 1f) return Velocity.Zero
                     settle(available.y)
                     return available
                 }
@@ -208,7 +216,7 @@ fun AgentChatScreen(
     var game by remember { mutableStateOf<String?>(null) }
     // The chat's pages open over it, the last on top: "settings", "scheduled", "history", "memory" or "connectors".
     val pages = remember { mutableStateListOf<String>() }
-    // The menu from the left.
+    // The chat's menu, a sheet as the launcher's own menus are.
     var menu by remember { mutableStateOf(false) }
     // The scheduled task being edited (NEW_TASK for a new one), from its page, the strip or a suggestion.
     var editing by remember { mutableStateOf<Scheduled?>(null) }
@@ -223,7 +231,9 @@ fun AgentChatScreen(
         pages.clear()
         pages += page
     }
-    BackHandler(enabled = menu || pages.isNotEmpty()) { if (menu) menu = false else pages.removeAt(pages.lastIndex) }
+    BackHandler(enabled = pages.isNotEmpty()) { pages.removeAt(pages.lastIndex) }
+    // Back, with nothing over it, sends it down into the bar.
+    BackHandler(enabled = pages.isEmpty() && !menu && editing == null) { close() }
     // On screen only while the launcher is in front: the agent may have opened another app.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(session, lifecycle) {
@@ -249,114 +259,170 @@ fun AgentChatScreen(
     LaunchedEffect(session.entries.size, session.ask, session.entries.lastOrNull()) {
         if (list.firstVisibleItemIndex <= 1 || session.entries.lastOrNull() is ChatEntry.User) list.animateScrollToItem(0)
     }
+    val border = Palette.border
+    // The glance stays on the bar's card until the chat comes up and is back as it goes down, as with the app list.
+    val glanceOn = LauncherStyle.glanceCard && LauncherStyle.glancePages.isNotEmpty()
+    val glance by remember { derivedStateOf { shown.value < 0.35f && !(shown.isRunning && shown.targetValue >= 1f) } }
 
-    Box(Modifier.fillMaxSize().graphicsLayer { translationY = offset.value }) {
-        Glass(Palette.background)
-        Column(
+    Box(Modifier.fillMaxSize()) {
+        // The app list's shade, deepening as the chat comes up; a tap on it sends the chat back down.
+        Box(
             Modifier
-                .fillMaxSize()
-                // Taps on the chat don't reach the home screen behind it.
-                .pointerInput(Unit) { detectTapGestures { } }
-                .safeDrawingPadding()
-                .padding(horizontal = 16.dp),
-        ) {
-            // The top, as Gemini's: a handle to swipe it away by, the menu, and a new chat; no title, it's part of search.
-            Column(
+                .matchParentSize()
+                .graphicsLayer { alpha = shown.value.coerceIn(0f, 1f) }
+                .background(Palette.background.copy(alpha = LauncherStyle.drawerTransparency.alpha))
+                .pointerInput(Unit) { detectTapGestures { close() } },
+        )
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            // The conversation, on the bar's card grown upward: its outline open at the bottom, where the bar goes on.
+            Box(
                 Modifier
+                    .weight(1f)
                     .fillMaxWidth()
-                    .draggable(rememberDraggableState { dragBy(it) }, Orientation.Vertical, onDragStopped = { settle(it) }),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .padding(start = EdgeGap, end = EdgeGap, top = 20.dp)
+                    .onSizeChanged { cardHeight = it.height.toFloat().coerceAtLeast(1f) }
+                    .riseFromBar { shown.value }
+                    .clip(PanelShape)
+                    .drawWithContent {
+                        drawContent()
+                        drawPath(openOutline(size, BarCorner.toPx(), 1.dp.toPx(), openTop = false), border, style = Stroke(1.dp.toPx()))
+                    }
+                    // Taps on the chat don't reach the shade behind it.
+                    .pointerInput(Unit) { detectTapGestures { } },
             ) {
-                Box(Modifier.padding(top = 8.dp).size(width = 36.dp, height = 4.dp).clip(CircleShape).background(Palette.border))
-                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    // 48 square, as everything tappable (../docs/DESIGN_SYSTEM.md).
-                    IconButton(Icons.Menu, "menu", Modifier.size(48.dp)) {
-                        focus.clearFocus()
-                        menu = true
+                Glass()
+                Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+                    // The handle and the title, as the app list has them: a drag on them takes the chat down.
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .draggable(rememberDraggableState { dragBy(it) }, Orientation.Vertical, onDragStopped = { settle(it) }),
+                    ) {
+                        Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 10.dp).size(width = 36.dp, height = 4.dp).clip(CircleShape).background(Palette.muted))
+                        Row(Modifier.fillMaxWidth().padding(start = 6.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            BasicText(session.agent.name, Modifier.weight(1f), style = Mono.copy(fontSize = 24.sp, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            IconButton(Icons.NewChat, "new chat", Modifier.size(48.dp), tint = if (session.entries.isEmpty()) Palette.muted else Palette.foreground) {
+                                if (session.entries.isNotEmpty()) session.clear()
+                            }
+                            IconButton(Icons.More, "more", Modifier.size(48.dp)) {
+                                focus.clearFocus()
+                                menu = true
+                            }
+                        }
                     }
-                    Spacer(Modifier.weight(1f))
-                    IconButton(Icons.NewChat, "new chat", Modifier.size(48.dp), tint = if (session.entries.isEmpty()) Palette.muted else Palette.foreground) {
-                        if (session.entries.isNotEmpty()) session.clear()
+                    ScheduledStrip(session, onEdit = { editing = it }, onAll = { open("scheduled") })
+                    Box(Modifier.fillMaxWidth().weight(1f).fadeTop(12.dp)) {
+                        if (session.entries.isEmpty() && !working && session.ask == null) {
+                            Greeting(
+                                runtime.userName,
+                                // Scrolls when the keyboard leaves little room; pulling it down takes the chat down, as the messages do.
+                                Modifier.fillMaxSize().nestedScroll(pullToClose).verticalScroll(rememberScrollState()),
+                                onStart = { starter ->
+                                    session.draft = starter
+                                    // Not there while the bar is in its voice view.
+                                    runCatching { input.requestFocus() }
+                                    keyboard?.show()
+                                },
+                                onSchedule = { editing = NEW_TASK },
+                            )
+                        } else {
+                            LazyColumn(
+                                state = list,
+                                modifier = Modifier.fillMaxSize().nestedScroll(pullToClose),
+                                reverseLayout = true,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+                            ) {
+                                session.ask?.let { ask -> item(key = "ask") { AskView(ask) { session.answer(it) } } }
+                                // A new message fades and slides into place rather than appearing.
+                                items(session.entries.asReversed(), key = { it.id }) {
+                                    Box(Modifier.animateItem(placementSpec = Motion.spatial())) { if (it is ChatEntry.Made) MadeCard(runtime, it, onDismiss) else Entry(it) }
+                                }
+                            }
+                        }
+                        // While the agent uses the phone, a banner says what it's doing, so it's never a mystery.
+                        session.phoneAction?.let { p ->
+                            Row(
+                                Modifier.align(Alignment.TopCenter).padding(top = 4.dp).clip(CircleShape).background(Palette.surface).padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Image(Icons.Phone, null, Modifier.padding(end = 8.dp).size(16.dp), colorFilter = ColorFilter.tint(Palette.accent))
+                                BasicText("Using your phone · ${p.action}", style = Mono.copy(fontSize = TextSize.Small), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                     }
+                    AnimatedVisibility(working, enter = expandVertically(Motion.spatial()) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.exit()) + fadeOut(Motion.fade())) { Working(session) }
+                    // Signed out, or the sign-in expired: one tap to sign in again.
+                    if (session.needsSignIn && !working) {
+                        Banner("Sign in to ${session.agent.name} to keep chatting") {
+                            TextButton("sign in", Palette.accent) {
+                                signIn(runtime, session)
+                                onDismiss()
+                            }
+                        }
+                    }
+                    // A long conversation makes answers slower and less sharp: say so, with the two ways out.
+                    if (session.isClaude && !working && session.ask == null && session.contextTokens > session.contextWindow * 0.6) LongChat(session)
+                    // The games while it works; one that's open stays, after the reply too, until it's closed.
+                    AnimatedVisibility(working || game != null, enter = expandVertically(Motion.spatial()) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.exit()) + fadeOut(Motion.fade())) {
+                        Games(game, onGame = { game = if (game == it) null else it }, onClose = { game = null })
+                    }
+                    Spacer(Modifier.height(8.dp))
                 }
             }
-            ScheduledStrip(session, onEdit = { editing = it }, onAll = { open("scheduled") })
-            Box(Modifier.fillMaxWidth().weight(1f)) {
-                if (session.entries.isEmpty() && !working && session.ask == null) {
-                    Greeting(
-                        runtime.userName,
-                        // Scrolls when the keyboard leaves little room; pulling it down closes the chat, as the messages do.
-                        Modifier.fillMaxSize().nestedScroll(pullToClose).verticalScroll(rememberScrollState()),
-                        onStart = { starter ->
-                            session.draft = starter
-                            // Not there while the bar is in its voice view.
-                            runCatching { input.requestFocus() }
-                            keyboard?.show()
+            // The bar's card, the chat's line in the field's place; its top squares where the conversation meets it.
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = EdgeGap, end = EdgeGap, bottom = EdgeGap)
+                    .graphicsLayer {
+                        shape = barShape(squared(shown.value * cardHeight, BarCorner.toPx()))
+                        clip = true
+                    }.drawWithContent {
+                        drawContent()
+                        val stroke = 1.dp.toPx()
+                        val square = squared(shown.value * cardHeight, BarCorner.toPx())
+                        if (square >= 1f) {
+                            drawPath(openOutline(size, BarCorner.toPx(), stroke, openTop = true), border, style = Stroke(stroke))
+                        } else {
+                            drawOutline(barShape(square).createOutline(size, layoutDirection, this), border, style = Stroke(stroke))
+                        }
+                    }.pointerInput(Unit) { detectTapGestures { } },
+            ) {
+                Glass()
+                Column(Modifier.fillMaxWidth()) {
+                    AnimatedContent(
+                        glanceOn && glance,
+                        transitionSpec = {
+                            (fadeIn(tween(Motion.MEDIUM, delayMillis = BAR_SWAP_OUT)) + slideInVertically(Motion.spatial()) { it / 4 }) togetherWith
+                                fadeOut(tween(BAR_SWAP_OUT)) using SizeTransform(clip = true) { _, _ -> Motion.spatial() }
                         },
-                        onSchedule = { editing = NEW_TASK },
-                    )
-                } else {
-                    LazyColumn(
-                        state = list,
-                        modifier = Modifier.fillMaxSize().nestedScroll(pullToClose),
-                        reverseLayout = true,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(vertical = 12.dp),
-                    ) {
-                        session.ask?.let { ask -> item(key = "ask") { AskView(ask) { session.answer(it) } } }
-                        // A new message fades and slides into place rather than appearing.
-                        items(session.entries.asReversed(), key = { it.id }) {
-                            Box(Modifier.animateItem(placementSpec = Motion.spatial())) { if (it is ChatEntry.Made) MadeCard(runtime, it, onDismiss) else Entry(it) }
+                        label = "chat bar top",
+                    ) { on -> if (on) SearchCard(runtime, framed = false) else Spacer(Modifier.fillMaxWidth()) }
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+                        ChatBar(session, input) { name, arg ->
+                            when (name) {
+                                "new", "clear" -> session.clear()
+                                "compact" -> if (session.isClaude) session.compact() else return@ChatBar false
+                                "widget" -> session.send("Make me a widget: $arg")
+                                "app" -> session.send("Make me an app: $arg")
+                                "schedule" -> editing = NEW_TASK.copy(text = arg)
+                                "memory", "settings" -> open(name)
+                                "connectors", "history" -> if (session.isClaude) open(name) else return@ChatBar false
+                                "terminal" -> {
+                                    openInTerminal(runtime, session)
+                                    onDismiss()
+                                }
+                                // The agent's own commands go to it as they are.
+                                else -> return@ChatBar false
+                            }
+                            true
                         }
                     }
                 }
-                // While the agent uses the phone, a banner says what it's doing, so it's never a mystery.
-                session.phoneAction?.let { p ->
-                    Row(
-                        Modifier.align(Alignment.TopCenter).padding(top = 4.dp).clip(CircleShape).background(Palette.surface).padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Image(Icons.Phone, null, Modifier.padding(end = 8.dp).size(16.dp), colorFilter = ColorFilter.tint(Palette.accent))
-                        BasicText("Using your phone · ${p.action}", style = Mono.copy(fontSize = TextSize.Small), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-            AnimatedVisibility(working, enter = expandVertically(Motion.spatial()) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.exit()) + fadeOut(Motion.fade())) { Working(session) }
-            // Signed out, or the sign-in expired: one tap to sign in again.
-            if (session.needsSignIn && !working) {
-                Banner("Sign in to ${session.agent.name} to keep chatting") {
-                    TextButton("sign in", Palette.accent) {
-                        signIn(runtime, session)
-                        onDismiss()
-                    }
-                }
-            }
-            // A long conversation makes answers slower and less sharp: say so, with the two ways out.
-            if (session.isClaude && !working && session.ask == null && session.contextTokens > session.contextWindow * 0.6) LongChat(session)
-            // The games while it works; one that's open stays, after the reply too, until it's closed.
-            AnimatedVisibility(working || game != null, enter = expandVertically(Motion.spatial()) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.exit()) + fadeOut(Motion.fade())) {
-                Games(game, onGame = { game = if (game == it) null else it }, onClose = { game = null })
-            }
-            ChatBar(session, input) { name, arg ->
-                when (name) {
-                    "new", "clear" -> session.clear()
-                    "compact" -> if (session.isClaude) session.compact() else return@ChatBar false
-                    "widget" -> session.send("Make me a widget: $arg")
-                    "app" -> session.send("Make me an app: $arg")
-                    "schedule" -> editing = NEW_TASK.copy(text = arg)
-                    "memory", "settings" -> open(name)
-                    "connectors", "history" -> if (session.isClaude) open(name) else return@ChatBar false
-                    "terminal" -> {
-                        openInTerminal(runtime, session)
-                        onDismiss()
-                    }
-                    // The agent's own commands go to it as they are.
-                    else -> return@ChatBar false
-                }
-                true
             }
         }
-        ChatMenu(menu, runtime, session, onClose = { menu = false }, onPage = ::open)
+        if (menu) ChatMenu(runtime, session, onClose = { menu = false }, onPage = ::open)
         pages.lastOrNull()?.let { page ->
             val back: () -> Unit = { pages.removeAt(pages.lastIndex) }
             // Keyed, so each page starts at its top.
@@ -422,103 +488,27 @@ private fun Banner(
     actions()
 }
 
-/**
- * The menu from the left, as Gemini's: a new chat, the recent chats (a tap carries one on), the chat's pages, and at
- * the bottom the user, which opens settings. A tap beside it, or Back, closes it.
- */
+/** The chat's menu, a sheet as the launcher's own menus are: a new chat, the chats before, its pages and settings. */
 @Composable
 private fun ChatMenu(
-    open: Boolean,
     runtime: Runtime,
     session: AgentSession,
     onClose: () -> Unit,
     onPage: (String) -> Unit,
 ) {
-    AnimatedVisibility(open, enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade())) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)).pointerInput(Unit) { detectTapGestures { onClose() } })
-    }
-    val width = (LocalConfiguration.current.screenWidthDp * 0.85f).coerceAtMost(360f).dp
-    AnimatedVisibility(open, enter = slideInHorizontally(Motion.enter()) { -it }, exit = slideOutHorizontally(Motion.exit()) { -it }) {
-        // Read again each time it opens, so the chat just had is there.
-        val chats by produceState<List<PastChat>?>(null, session) { value = withContext(Dispatchers.IO) { session.pastChats() } }
-        Column(
-            Modifier
-                .width(width)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp))
-                .background(Palette.surface)
-                // Taps on it don't close it.
-                .pointerInput(Unit) { detectTapGestures { } }
-                .safeDrawingPadding()
-                .padding(horizontal = 12.dp, vertical = 12.dp),
-        ) {
-            MenuRow(Icons.NewChat, "New chat") {
-                session.clear()
-                onClose()
-            }
-            // Only Claude Code's conversations can be listed and carried on from here; the others' would stay empty.
-            if (session.isClaude) {
-                BasicText(
-                    "Recent",
-                    Modifier.padding(start = 16.dp, top = 20.dp, bottom = 8.dp),
-                    style = Mono.copy(color = Palette.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
-                )
-                LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-                    if (chats?.isEmpty() == true) {
-                        item { BasicText("Your chats show up here", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small)) }
-                    }
-                    items(chats.orEmpty(), key = { it.id }) { c ->
-                        MenuRow(null, c.title, selected = c.id == session.sessionId) {
-                            // Not in this menu's scope: closing it would cancel the load.
-                            kotlin.concurrent.thread(name = "resume-chat") { session.resume(c.id) }
-                            onClose()
-                        }
-                    }
-                }
-            } else {
-                Spacer(Modifier.weight(1f))
-            }
-            Box(Modifier.padding(vertical = 8.dp).fillMaxWidth().height(1.dp).background(Palette.border))
-            MenuRow(Icons.Timer, "Scheduled", session.scheduled.size.takeIf { it > 0 }?.toString()) { onPage("scheduled") }
-            MenuRow(Icons.TextFile, "Memory") { onPage("memory") }
-            if (session.isClaude) MenuRow(Icons.Globe, "Connectors") { onPage("connectors") }
-            // The account, as Google's apps show it: the user's initial and name, opening settings.
-            val user = runtime.userName
-            Row(
-                Modifier.padding(top = 4.dp).fillMaxWidth().heightIn(min = 56.dp).clip(CircleShape).clickable { onPage("settings") }.padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (user.isBlank()) RowIcon(Icons.Gear) else Initial(user, 36.dp, Modifier.padding(end = 14.dp))
-                Column(Modifier.weight(1f)) {
-                    BasicText(user.ifBlank { "Settings" }, style = Mono.copy(fontSize = TextSize.Large), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (user.isNotBlank()) BasicText("Settings", style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
-                }
-            }
+    val user = runtime.userName
+    TileSheet(session.agent.name, user.ifBlank { null }, onDismiss = onClose) {
+        SheetRow(Icons.NewChat, "New chat") {
+            session.clear()
+            onClose()
         }
+        // Only Claude Code's conversations can be listed and carried on from here; the others' would stay empty.
+        if (session.isClaude) SheetRow(Icons.Message, "Past chats") { onPage("history") }
+        SheetRow(Icons.Timer, if (session.scheduled.isEmpty()) "Scheduled" else "Scheduled · ${session.scheduled.size}") { onPage("scheduled") }
+        SheetRow(Icons.TextFile, "Memory") { onPage("memory") }
+        if (session.isClaude) SheetRow(Icons.Globe, "Connectors") { onPage("connectors") }
+        SheetRow(Icons.Gear, "Settings") { onPage("settings") }
     }
-}
-
-/** A row of the chat's menu: a pill, tonal for the chat that's open, with an optional count at its end. */
-@Composable
-private fun MenuRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector?,
-    label: String,
-    detail: String? = null,
-    selected: Boolean = false,
-    onClick: () -> Unit,
-) = Row(
-    Modifier
-        .fillMaxWidth()
-        .heightIn(min = 52.dp)
-        .clip(CircleShape)
-        .background(if (selected) Palette.tonal else Color.Transparent)
-        .clickable(onClick = onClick)
-        .padding(horizontal = 16.dp),
-    verticalAlignment = Alignment.CenterVertically,
-) {
-    icon?.let { Image(it, null, Modifier.padding(end = 14.dp).size(22.dp), colorFilter = ColorFilter.tint(Palette.foreground)) }
-    BasicText(label, Modifier.weight(1f), style = Mono.copy(fontSize = TextSize.Large), maxLines = 1, overflow = TextOverflow.Ellipsis)
-    detail?.let { BasicText(it, Modifier.padding(start = 8.dp), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small)) }
 }
 
 /**
@@ -583,8 +573,8 @@ private fun ChatSettings(
 }
 
 /**
- * Before the first message, as Gemini greets: hello by first name (in the accent), what it asks, and a few things to
- * start with. A starter goes into the bar for the user to finish; scheduling opens the task editor.
+ * Before the first message: a line by first name, and what to start with as rows, as search lists its commands. A
+ * starter goes into the bar for the user to finish; scheduling opens the task editor.
  */
 @Composable
 private fun Greeting(
@@ -594,34 +584,25 @@ private fun Greeting(
     onSchedule: () -> Unit,
 ) {
     val first = user.trim().substringBefore(' ')
-    Column(modifier.padding(start = 4.dp, end = 4.dp, top = 24.dp, bottom = 12.dp)) {
-        BasicText(if (first.isEmpty()) "Hello" else "Hello, $first", style = Mono.copy(color = Palette.accent, fontSize = 30.sp, fontWeight = FontWeight.Bold))
-        BasicText("What can I do for you?", Modifier.padding(top = 4.dp), style = Mono.copy(color = Palette.muted, fontSize = 30.sp, fontWeight = FontWeight.Bold))
-        FlowRow(Modifier.padding(top = 28.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Suggestion(Icons.Toolbox, "Make a widget") { onStart("/widget ") }
-            Suggestion(Icons.Apps, "Make an app") { onStart("/app ") }
-            Suggestion(Icons.Timer, "Schedule a task", onSchedule)
-            // Only builds that aren't for Play let agents use the phone (see AndroidBridge).
-            if (BuildConfig.FULL_CONTROL) Suggestion(Icons.Phone, "Do something on my phone") { onStart("On my phone, ") }
-            Suggestion(Icons.TextFile, "Remember something") { onStart("Remember that ") }
-        }
+    // A line under the title, then what to start with as rows on one card, as search lists its commands.
+    Column(modifier.padding(bottom = 12.dp)) {
+        BasicText(
+            if (first.isEmpty()) "What can I do for you?" else "Hi $first, what can I do for you?",
+            Modifier.padding(start = 6.dp, end = 6.dp, top = 2.dp),
+            style = Mono.copy(color = Palette.muted, fontSize = TextSize.Item),
+        )
+        Section("Start with")
+        val rows =
+            listOfNotNull<@Composable () -> Unit>(
+                { ResultRow("Make a widget", "A tile for home that opens as a mini app", icon = { RowIcon(Icons.Toolbox, Palette.tonal) }, onClick = { onStart("/widget ") }) },
+                { ResultRow("Make an app", "A web app in the app list", icon = { RowIcon(Icons.Apps, Palette.tonal) }, onClick = { onStart("/app ") }) },
+                // Only builds that aren't for Play let agents use the phone (see AndroidBridge).
+                if (BuildConfig.FULL_CONTROL) ({ ResultRow("Use my phone", "Open apps, tap and type for you", icon = { RowIcon(Icons.Phone, Palette.tonal) }, onClick = { onStart("On my phone, ") }) }) else null,
+                { ResultRow("Schedule a task", "Something to do later, or every day", icon = { RowIcon(Icons.Timer, Palette.tonal) }, onClick = onSchedule) },
+                { ResultRow("Remember something", "Kept for every chat", icon = { RowIcon(Icons.TextFile, Palette.tonal) }, onClick = { onStart("Remember that ") }) },
+            )
+        ResultCard(*rows.toTypedArray())
     }
-}
-
-/** A suggestion chip under the greeting: an icon and a few words on the surface, so it isn't taken for the user's own (tonal) message. */
-@Composable
-private fun Suggestion(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    onClick: () -> Unit,
-) = Row(
-    remember { MutableInteractionSource() }.let { press ->
-        Modifier.heightIn(min = 48.dp).pressScale(press).clip(RoundedCornerShape(12.dp)).background(Palette.surface).clickable(press, LocalIndication.current, onClick = onClick).padding(horizontal = 16.dp)
-    },
-    verticalAlignment = Alignment.CenterVertically,
-) {
-    Image(icon, null, Modifier.size(18.dp), colorFilter = ColorFilter.tint(Palette.foreground))
-    BasicText(label, Modifier.padding(start = 10.dp), style = Mono.copy(fontSize = TextSize.Item))
 }
 
 /** Earlier conversations, newest first; a tap brings one back into the chat. */
@@ -1186,8 +1167,8 @@ private fun ChatBar(
             }
         }
     }
-    Box(Modifier.padding(vertical = 8.dp).frame(2.dp, if (listening || focused) Palette.accent else Palette.border, radius = 34.dp)) {
-        Glass()
+    // The field on the bar's card, as home's is: no frame of its own, and no ring when it's tapped (the cursor says so).
+    Box(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().heightIn(min = PromptBarHeight).padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             // Photos and files for the agent to look at.
             RoundButton(Icons.Plus, "attach", androidx.compose.ui.graphics.Color.Transparent, Palette.foreground) { pick.launch("*/*") }

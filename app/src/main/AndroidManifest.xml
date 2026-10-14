@@ -20,6 +20,8 @@
     <!-- android.calendar: the phone's events, for calendar widgets; asked for when one is tapped. -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+    <!-- Agents set alarms and timers with `android alarm` and `android timer`, as the clock's own intents do. -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
 
     <!-- A swipe down on home pulls down the notifications, as stock launchers do. -->
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />

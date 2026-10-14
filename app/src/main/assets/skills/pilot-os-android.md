@@ -8,6 +8,20 @@ description: Use the Android phone this Linux runs on with the `android` command
 This Arch Linux runs inside Pilot OS, the phone's launcher. The `android` command lets you use
 the phone as the user would. Run `android help` for every command.
 
+## Straight to it first
+
+Many jobs need no screen at all. These are quicker and can't tap the wrong thing, so use them
+whenever they fit, and drive the screen only for what they don't cover:
+
+- `android alarm 7:30 "Gym"` sets an alarm; `android timer 10m "Pasta"` starts a timer.
+- `android events [days]` lists the calendar's next events; `android event "Dentist" "2026-10-20 15:00" 16:00`
+  adds one (`android event "Trip" 2026-10-24` for a whole day).
+- `android contacts anna` finds people and their numbers; `android call anna` and
+  `android message anna "On my way"` open the dialer or the message written, then
+  `android tap "Call"` or `android tap "Send"` finishes it.
+- `android notifications` lists what's in the shade (private: quote only what was asked for).
+- `android link https://…`, `android link "geo:0,0?q=coffee"` or `mailto:` opens the right app.
+
 ## The loop
 
 1. **Open an app:** `android open <name>` (for example `android open clock`). Use `android apps`

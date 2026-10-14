@@ -431,8 +431,9 @@ private fun DesktopScreen(
                     )
                 }
             }
-            // Hidden while a terminal tile types: it would sit on the keyboard, over the tile.
-            if (runtime.terminals.active == null) {
+            // Hidden while a terminal tile types: it would sit on the keyboard, over the tile. The chat has the bar's card
+            // to itself while it's open, its own line in the field's place.
+            if (runtime.terminals.active == null && state.chatOpen == null) {
                 // Insets itself by the grid gap, so it lines up with the tiles and the gap still takes taps.
                 PromptBar(
                     runtime,
@@ -586,7 +587,7 @@ private fun StyleErrors(style: StyleStore) {
 private const val MAX_ERRORS = 3
 
 /** How long the bar card's top takes to fade out before the other one comes in, in ms. */
-private const val BAR_SWAP_OUT = 90
+internal const val BAR_SWAP_OUT = 90
 
 /** What's on the bar's card over the field. */
 private enum class BarTop { Glance, Shortcuts, None }
@@ -620,7 +621,8 @@ private fun ThemesOverlay(
     }
     // Claude Code's chat, in the launcher's own UI; closing it keeps the session running for next time.
     // The chat rises by itself as it opens; closed with Back, it sinks away as a swipe down sends it.
-    PageTransitionFor(state.chatOpen, back = "chat", enter = EnterTransition.None, exit = slideOutVertically(Motion.exit()) { it } + fadeOut(Motion.exit())) { session ->
+    // The chat comes out of the bar and goes back into it by itself (AgentChatScreen); closed from outside, it fades.
+    PageTransitionFor(state.chatOpen, enter = EnterTransition.None, exit = fadeOut(tween(Motion.SHORT))) { session ->
         AgentChatScreen(runtime, session, onDismiss = { state.chatOpen = null })
     }
     // A long press on home: what stock launchers offer there, each one tap away.

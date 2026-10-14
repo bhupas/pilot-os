@@ -545,7 +545,7 @@ internal fun openOutline(
  * How square the bar's top corners are as the list comes out of it, [risen] px (about): round while the list's own
  * rounded top is still coming out, so the two curves meet, then square as its straight sides reach the bar.
  */
-private fun squared(
+internal fun squared(
     risen: Float,
     corner: Float,
 ): Float {
@@ -554,7 +554,7 @@ private fun squared(
 }
 
 /** The bar's card, its top corners squared off by [square] (0 round, 1 square, joined to the list above). */
-private fun barShape(square: Float) =
+internal fun barShape(square: Float) =
     when {
         square <= 0f -> LoneBar
         square >= 1f -> JoinedBar

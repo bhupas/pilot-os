@@ -1,7 +1,6 @@
 package dev.omalauncher.agent
 
 import android.animation.ValueAnimator
-import android.graphics.BlurMaskFilter
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -23,6 +22,8 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.AccelerateInterpolator
+import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -31,14 +32,11 @@ import dev.omalauncher.R
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.sentenceCase
 
-/** The glow's colors, as the voice view's waveform has them. */
-private val GLOW = intArrayOf(0xFF4F8BFF.toInt(), 0xFFA66BFF.toInt(), 0xFFFF6B9A.toInt(), 0xFFFFB45C.toInt(), 0xFF4F8BFF.toInt())
-
 /**
- * What the agent shows over other apps while it uses the phone, as AI assistants do: a pill at the top saying what it's
- * doing, colors running round its edge while it works, a tap on which opens the chat ([onOpen]), with a button that
- * stops the agent there and then ([onStop]); and its questions as a card with the options to tap.
- * Main thread only.
+ * What the agent shows over other apps while it uses the phone, in the launcher's own look: a pill at the top saying
+ * what it's doing, the accent running round its edge while it works, a tap on which opens the chat ([onOpen]), with a
+ * button that stops the agent there and then ([onStop]); and its questions as a card that comes up from the bottom as
+ * the launcher's sheets do, its options as rows to tap. Main thread only.
  */
 class AgentOverlay(
     private val context: Context,
@@ -69,12 +67,21 @@ class AgentOverlay(
         if (text == null) {
             pill?.let {
                 (it.background as GlowEdge).on = false
-                runCatching { wm.removeView(it) }
+                // Up and away, as it came.
+                it.animate().cancel()
+                it.animate().alpha(0f).translationY(-px(8).toFloat()).setDuration(EXIT_MS).setInterpolator(AccelerateInterpolator()).withEndAction { runCatching { wm.removeView(it) } }
             }
             pill = null
             return
         }
-        val p = pill ?: pill().also { add(it, top(touchable = true)) }
+        val p =
+            pill ?: pill().also {
+                add(it, top(touchable = true))
+                // Down into place from just above it.
+                it.alpha = 0f
+                it.translationY = -px(8).toFloat()
+                it.animate().alpha(1f).translationY(0f).setDuration(ENTER_MS).setInterpolator(DecelerateInterpolator(2f))
+            }
         pill = p
         (p.getChildAt(1) as TextView).text = sentenceCase(text)
         p.getChildAt(2).visibility = if (done) View.GONE else View.VISIBLE
@@ -102,17 +109,26 @@ class AgentOverlay(
         val view =
             LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(px(20), px(18), px(20), px(10))
-                // The chat's question card over any app: the theme's surface, a hairline to stand off what's under it.
+                setPadding(px(20), px(10), px(20), px(16))
+                // As the launcher's sheets: the theme's surface, its top corners round, a hairline to stand off the app under it.
                 background = rounded(Palette.surface.toArgb(), 28f, stroke = Palette.border.toArgb())
-                addView(label(title, 14f, Palette.accent.toArgb(), bold = true))
-                addView(label(question, 18f, Palette.foreground.toArgb()).apply { setPadding(0, px(6), 0, px(14)) })
+                // The sheets' handle.
+                addView(
+                    View(context).apply { background = rounded(Palette.muted.toArgb(), 2f) },
+                    LinearLayout.LayoutParams(px(36), px(4)).apply {
+                        gravity = Gravity.CENTER_HORIZONTAL
+                        bottomMargin = px(14)
+                    },
+                )
+                addView(label(sentenceCase(title), 14f, Palette.accent.toArgb(), bold = true))
+                addView(label(question, 18f, Palette.foreground.toArgb()).apply { setPadding(0, px(4), 0, px(14)) })
                 for (option in options) {
                     addView(
                         label(option, 16f, Palette.foreground.toArgb()).apply {
-                            background = rounded(Color.TRANSPARENT, 16f, stroke = Palette.border.toArgb())
+                            // Outlined, tonal while pressed, as the chat's own options.
+                            background = pressable(rounded(Color.TRANSPARENT, 16f, stroke = Palette.border.toArgb()), rounded(Palette.tonal.toArgb(), 16f))
                             gravity = Gravity.CENTER_VERTICAL
-                            minHeight = px(48)
+                            minHeight = px(52)
                             setPadding(px(16), px(12), px(16), px(12))
                             setOnClickListener {
                                 dismissAsk()
@@ -123,16 +139,27 @@ class AgentOverlay(
                     )
                 }
                 addView(
-                    // The chat has the same options, not a field for another answer: it only opens it.
-                    label(if (options.isEmpty()) "Answer in the chat" else "Open the chat", 14f, Palette.accent.toArgb(), bold = true).apply {
+                    // The chat has the same options, not a field for another answer: it only opens it. A tonal pill, as
+                    // the launcher's second buttons are.
+                    label(if (options.isEmpty()) "Answer in the chat" else "Open the chat", 15f, Palette.foreground.toArgb(), bold = true).apply {
+                        background = pressable(rounded(Palette.tonal.toArgb(), 24f), rounded(Palette.accent.copy(alpha = 0.35f).toArgb(), 24f))
                         gravity = Gravity.CENTER
                         minHeight = px(48)
+                        setPadding(px(24), 0, px(24), 0)
                         setOnClickListener {
                             dismissAsk()
                             onAnswer(null)
                         }
                     },
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        gravity = Gravity.END
+                        topMargin = px(6)
+                    },
                 )
+                // Up from the bottom, as a sheet comes.
+                alpha = 0f
+                translationY = px(80).toFloat()
+                animate().alpha(1f).translationY(0f).setDuration(ENTER_MS).setInterpolator(DecelerateInterpolator(2f))
             }
         add(
             view,
@@ -155,7 +182,10 @@ class AgentOverlay(
     }
 
     fun dismissAsk() {
-        card?.let { runCatching { wm.removeView(it) } }
+        card?.let {
+            it.animate().cancel()
+            it.animate().alpha(0f).translationY(px(80).toFloat()).setDuration(EXIT_MS).setInterpolator(AccelerateInterpolator()).withEndAction { runCatching { wm.removeView(it) } }
+        }
         card = null
     }
 
@@ -166,7 +196,7 @@ class AgentOverlay(
             // 48 tall, Stop's tap filling its height, inside the room its glow takes.
             setPadding(px(16 + GLOW_ROOM), px(GLOW_ROOM), px(4 + GLOW_ROOM), px(GLOW_ROOM))
             minimumHeight = px(48 + 2 * GLOW_ROOM)
-            background = GlowEdge(Palette.surface.toArgb(), Palette.border.toArgb(), dp)
+            background = GlowEdge(Palette.surface.toArgb(), Palette.border.toArgb(), Palette.accent.toArgb(), dp)
             setOnClickListener { onOpen() }
             addView(View(context).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL } }, LinearLayout.LayoutParams(px(9), px(9)).apply { marginEnd = px(10) })
             addView(
@@ -229,6 +259,15 @@ class AgentOverlay(
 
     private fun px(v: Int) = (v * dp).toInt()
 
+    /** [normal], and [pressed] while a finger is on it. */
+    private fun pressable(
+        normal: Drawable,
+        pressed: Drawable,
+    ) = android.graphics.drawable.StateListDrawable().apply {
+        addState(intArrayOf(android.R.attr.state_pressed), pressed)
+        addState(intArrayOf(), normal)
+    }
+
     private fun add(
         view: View,
         params: WindowManager.LayoutParams,
@@ -256,27 +295,31 @@ class AgentOverlay(
         }
 }
 
-/** Room round the pill for its glow, in dp. */
+/** Room round the pill for its edge, in dp. */
 private const val GLOW_ROOM = 8
 
+/** How long the pill and the card take to come and to go, in ms: the launcher's short moves. */
+private const val ENTER_MS = 260L
+private const val EXIT_MS = 180L
+
 /**
- * The pill's background: the theme's surface, and while [on] colors running round its edge, a blurred stroke and a
- * thin bright one, read as a glow; off, a hairline to stand off the app under it. It keeps [GLOW_ROOM] round it free.
+ * The pill's background: the theme's surface, and while [on] the accent running round its edge, a comet fading out
+ * behind; off, a hairline to stand off the app under it. It keeps [GLOW_ROOM] round it free.
  */
 private class GlowEdge(
     private val fill: Int,
     private val border: Int,
+    private val accent: Int,
     private val dp: Float,
 ) : Drawable() {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val blur = BlurMaskFilter(5 * dp, BlurMaskFilter.Blur.NORMAL)
     private val spin = Matrix()
     private val box = RectF()
     private var angle = 0f
     private var colors: SweepGradient? = null
     private val turn =
         ValueAnimator.ofFloat(0f, 360f).apply {
-            duration = 3000
+            duration = 1600
             repeatCount = ValueAnimator.INFINITE
             interpolator = LinearInterpolator()
             addUpdateListener {
@@ -285,7 +328,7 @@ private class GlowEdge(
             }
         }
 
-    /** Whether the colors run; set false before the pill goes, so the animation stops with it. */
+    /** Whether the accent runs; set false before the pill goes, so the animation stops with it. */
     var on = false
         set(value) {
             field = value
@@ -294,38 +337,29 @@ private class GlowEdge(
         }
 
     override fun onBoundsChange(bounds: Rect) {
-        colors = SweepGradient(bounds.exactCenterX(), bounds.exactCenterY(), GLOW, null)
+        val clear = accent and 0x00FFFFFF
+        colors = SweepGradient(bounds.exactCenterX(), bounds.exactCenterY(), intArrayOf(clear, clear, accent, clear), floatArrayOf(0f, 0.55f, 0.98f, 1f))
     }
 
     override fun draw(canvas: Canvas) {
         box.set(bounds)
         box.inset(GLOW_ROOM * dp, GLOW_ROOM * dp)
         val r = box.height() / 2
-        if (on) {
-            spin.setRotate(angle, box.centerX(), box.centerY())
-            colors?.setLocalMatrix(spin)
-            paint.shader = colors
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 4 * dp
-            paint.alpha = 200
-            paint.maskFilter = blur
-            canvas.drawRoundRect(box, r, r, paint)
-            paint.maskFilter = null
-        }
         paint.shader = null
         paint.style = Paint.Style.FILL
         paint.color = fill
         canvas.drawRoundRect(box, r, r, paint)
         paint.style = Paint.Style.STROKE
-        if (on) {
-            paint.shader = colors
-            paint.alpha = 255
-            paint.strokeWidth = 2 * dp
-        } else {
-            paint.color = border
-            paint.strokeWidth = dp
-        }
+        paint.color = border
+        paint.strokeWidth = dp
         canvas.drawRoundRect(box, r, r, paint)
+        if (on) {
+            spin.setRotate(angle, box.centerX(), box.centerY())
+            colors?.setLocalMatrix(spin)
+            paint.shader = colors
+            paint.strokeWidth = 2 * dp
+            canvas.drawRoundRect(box, r, r, paint)
+        }
     }
 
     override fun setAlpha(alpha: Int) {}

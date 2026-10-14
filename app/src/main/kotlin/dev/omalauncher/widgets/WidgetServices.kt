@@ -398,7 +398,7 @@ class WidgetServices(
         writeCalendar { it.contentResolver.delete(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, event), null, null) }
     }
 
-    /** An event's title and times as the calendar stores them: all-day ones from midnight UTC of their day. */
+    /** [calendarEvent] from a widget's values: Unix seconds, and an all-day flag. */
     private fun eventValues(
         title: String,
         start: Value?,
@@ -406,22 +406,7 @@ class WidgetServices(
         allDay: Value?,
     ): android.content.ContentValues? {
         val begin = ((start as? Num)?.v ?: return null).times(1000).toLong()
-        return android.content.ContentValues().apply {
-            put(CalendarContract.Events.TITLE, title)
-            if (allDay?.truthy == true) {
-                val day = java.time.Instant.ofEpochMilli(begin).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
-                val midnight = day.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
-                put(CalendarContract.Events.DTSTART, midnight)
-                put(CalendarContract.Events.DTEND, midnight + 86_400_000L)
-                put(CalendarContract.Events.ALL_DAY, 1)
-                put(CalendarContract.Events.EVENT_TIMEZONE, "UTC")
-            } else {
-                put(CalendarContract.Events.DTSTART, begin)
-                put(CalendarContract.Events.DTEND, (end as? Num)?.v?.times(1000)?.toLong() ?: (begin + 3_600_000L))
-                put(CalendarContract.Events.ALL_DAY, 0)
-                put(CalendarContract.Events.EVENT_TIMEZONE, java.util.TimeZone.getDefault().id)
-            }
-        }
+        return calendarEvent(title, begin, (end as? Num)?.v?.times(1000)?.toLong(), allDay?.truthy == true)
     }
 
     /** Writes to the calendar now, or, without leave yet, asks and writes once it's given. */
@@ -610,8 +595,31 @@ class WidgetServices(
             if (granted) runCatching { write(context) }.onFailure { Log.w("widgets", "cannot change the calendar", it) }
         }
 
+        /** An event's title and times (ms) as the calendar stores them: all-day ones from midnight UTC of their day. */
+        internal fun calendarEvent(
+            title: String,
+            start: Long,
+            end: Long?,
+            allDay: Boolean,
+        ) = android.content.ContentValues().apply {
+            put(CalendarContract.Events.TITLE, title)
+            if (allDay) {
+                val day = java.time.Instant.ofEpochMilli(start).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+                val midnight = day.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+                put(CalendarContract.Events.DTSTART, midnight)
+                put(CalendarContract.Events.DTEND, midnight + 86_400_000L)
+                put(CalendarContract.Events.ALL_DAY, 1)
+                put(CalendarContract.Events.EVENT_TIMEZONE, "UTC")
+            } else {
+                put(CalendarContract.Events.DTSTART, start)
+                put(CalendarContract.Events.DTEND, end ?: (start + 3_600_000L))
+                put(CalendarContract.Events.ALL_DAY, 0)
+                put(CalendarContract.Events.EVENT_TIMEZONE, java.util.TimeZone.getDefault().id)
+            }
+        }
+
         /** Into the calendar it names, else the phone's primary one or the first visible one it may add to; says so when there's none. */
-        private fun insertEvent(
+        internal fun insertEvent(
             context: Context,
             event: android.content.ContentValues,
         ) {
