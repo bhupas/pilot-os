@@ -238,9 +238,24 @@ class Media(
             "next" -> t.skipToNext()
             "previous" -> t.skipToPrevious()
             // send() throws CanceledException, which isn't a RuntimeException: the tap handler wouldn't catch it.
-            "open" -> c.sessionActivity?.let { runCatching { it.send() } } ?: context.packageManager.getLaunchIntentForPackage(c.packageName)?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            // The playing app's own screen for it; Android 14 on only starts it if the launcher, in front, lends it
+            // that right. Else the app itself.
+            "open" -> {
+                val opened = c.sessionActivity?.let { runCatching { it.send(context, 0, null, null, null, null, startFromForeground()) }.isSuccess } == true
+                if (!opened) context.packageManager.getLaunchIntentForPackage(c.packageName)?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }
         }
     }
+
+    /** Options that let an app's PendingIntent start its activity as the launcher could itself (Android 14 on). */
+    private fun startFromForeground(): android.os.Bundle? =
+        when {
+            Build.VERSION.SDK_INT >= 35 -> android.app.ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS).toBundle()
+            Build.VERSION.SDK_INT >= 34 ->
+                @Suppress("DEPRECATION")
+                android.app.ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle()
+            else -> null
+        }
 
     fun openAccessSettings() {
         val list = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

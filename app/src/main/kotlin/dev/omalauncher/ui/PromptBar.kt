@@ -1,5 +1,6 @@
 package dev.omalauncher.ui
 
+import androidx.compose.ui.graphics.lerp
 import kotlin.math.abs
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.mutableFloatStateOf
@@ -350,20 +351,22 @@ internal fun PromptBar(
         Box(
             Modifier
                 .graphicsLayer {
-                    shape = barShape(joined() > 0f)
+                    shape = barShape(squared(joined()))
                     clip = true
                 }.drawWithContent {
                     drawContent()
                     // Joined, its outline goes on from the list's, open at the top, so the two have one outline and no seam.
                     val stroke = 1.dp.toPx()
-                    if (joined() > 0f) {
+                    val square = squared(joined())
+                    if (square >= 1f) {
                         drawPath(openOutline(size, BarCorner.toPx(), stroke, openTop = true), border, style = Stroke(stroke))
                     } else {
-                        drawOutline(LoneBar.createOutline(size, layoutDirection, this), border, style = Stroke(stroke))
+                        drawOutline(barShape(square).createOutline(size, layoutDirection, this), border, style = Stroke(stroke))
                     }
                 },
         ) {
-            Glass()
+            // A shade lighter than the list on it, as a dock is: the two read as one card, the bar on top of the order.
+            Glass(lerp(Palette.surface, Palette.foreground, DOCK_LIFT))
             Column {
             top()
             // Voice, on the same card: the field turns into what's heard over the waveform, then back.
@@ -513,12 +516,29 @@ internal fun openOutline(
     }
 }
 
-/** The bar's card, its top corners square while the list sits on it ([joined]), so the two read as one card. */
-private fun barShape(joined: Boolean) = if (joined) JoinedBar else LoneBar
+/** How square the bar's top corners are as the list opens ([opened], 0 to 1): eased over the first stretch, as the list comes out. */
+private fun squared(opened: Float): Float {
+    val t = (opened / SQUARE_BY).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+/** The bar's card, its top corners squared off by [square] (0 round, 1 square, joined to the list above). */
+private fun barShape(square: Float) =
+    when {
+        square <= 0f -> LoneBar
+        square >= 1f -> JoinedBar
+        else -> RoundedCornerShape(topStart = BarCorner * (1f - square), topEnd = BarCorner * (1f - square), bottomStart = BarCorner, bottomEnd = BarCorner)
+    }
+
+/** How far the list opens (a share) by when the bar's top corners are square. */
+private const val SQUARE_BY = 0.2f
 
 internal val BarCorner = 28.dp
 private val LoneBar = RoundedCornerShape(BarCorner)
 private val JoinedBar = RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp, bottomStart = BarCorner, bottomEnd = BarCorner)
+
+/** How much lighter the bar's card is than the list's, toward the foreground. */
+private const val DOCK_LIFT = 0.05f
 
 /** How long why voice didn't work stays in the field, in ms. */
 private const val SPEECH_ERROR_MS = 3000L

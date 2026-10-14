@@ -1,5 +1,6 @@
 package dev.omalauncher.ui
 
+import kotlinx.coroutines.delay
 import android.content.Context
 import android.graphics.SurfaceTexture
 import android.os.Handler
@@ -156,6 +157,9 @@ class EmbeddedTerminal internal constructor(
 
     private var closed = false
 
+    /** It was closed to start again, with the theme's new colors. */
+    private var restarting = false
+
     fun start() {
         if (running || closed) return
         running = true
@@ -163,8 +167,20 @@ class EmbeddedTerminal internal constructor(
             main.post {
                 running = false
                 window = null
+                if (restarting) {
+                    restarting = false
+                    start()
+                }
             }
         }
+    }
+
+    /** Starts foot again, as it reads the theme's colors only as it starts: the theme changed. */
+    fun restart() {
+        if (closed) return
+        val w = window ?: return start()
+        restarting = true
+        tiles.close(w)
     }
 
     /** Ends the terminal (the widget was removed or changed); foot closes its shell. */
@@ -184,6 +200,9 @@ class EmbeddedTerminal internal constructor(
     }
 }
 
+/** How long a terminal waits after a theme change before starting again, for Linux's config to have the new colors. */
+private const val THEME_SETTLE_MS = 800L
+
 /** The tile's content: the terminal's pixels; a tap opens it full screen, if it's [interactive]. */
 @Composable
 fun TerminalView(
@@ -197,6 +216,14 @@ fun TerminalView(
     val window = term.window
     LaunchedEffect(term) { term.start() }
     val background = Palette.surface.toArgb()
+    // A new theme: foot starts again to take its colors, once Linux's own config has them (a moment later).
+    val startedOn = remember(term) { intArrayOf(background) }
+    LaunchedEffect(term, background) {
+        if (background == startedOn[0]) return@LaunchedEffect
+        delay(THEME_SETTLE_MS)
+        startedOn[0] = background
+        term.restart()
+    }
     Box(modifier) {
         AndroidView(
             factory = { EmbeddedWindowView(it, tiles) },
