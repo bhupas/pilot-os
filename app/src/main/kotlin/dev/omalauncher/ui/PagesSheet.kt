@@ -78,7 +78,7 @@ internal fun PagesSheet(
     }
 }
 
-/** A page in the sheet: its number and what's on it, and a bin to remove it. */
+/** A page in the sheet: its number and what's on it, and a quiet × to remove it (one with tiles asks first). */
 @Composable
 private fun PageRow(
     title: String,
@@ -95,7 +95,7 @@ private fun PageRow(
             BasicText(title, style = Mono.copy(fontSize = TextSize.Item))
             BasicText(detail, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (onRemove != null) IconButton(Icons.Delete, "Remove $title", tint = Palette.red, onClick = onRemove)
+        if (onRemove != null) IconButton(Icons.Close, "Remove $title", tint = Palette.muted, onClick = onRemove)
     }
 }
 

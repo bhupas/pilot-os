@@ -348,7 +348,7 @@ internal fun SheetRow(
         Box(Modifier.padding(end = 14.dp).size(36.dp).clip(CircleShape).background(color.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
             Image(icon, null, Modifier.size(18.dp), colorFilter = ColorFilter.tint(color))
         }
+        // No chevron: a sheet's rows are actions, and an arrow on every one of them is only noise.
         BasicText(sentenceCase(label), Modifier.weight(1f), style = Mono.copy(color = color, fontSize = TextSize.Item), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Image(Icons.Forward, null, Modifier.size(18.dp), colorFilter = ColorFilter.tint(Palette.muted))
     }
 }

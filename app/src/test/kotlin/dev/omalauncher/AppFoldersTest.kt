@@ -34,6 +34,19 @@ class AppFoldersTest {
         assertEquals(emptyList<AppFolder>(), FolderData(listOf(games)).delete("GAMES").folders)
     }
 
+    @Test fun aPickedIconStaysThroughARename() {
+        val d = FolderData(listOf(games)).withIcon("games", "star").rename("Games", "Play")
+        assertEquals(AppFolder("Play", listOf("a", "b"), "star"), d.folders.single())
+        assertNull(d.withIcon("Play", "no such icon").folders.single().icon)
+    }
+
+    @Test fun theIconFollowsTheNameUntilOneIsPicked() {
+        assertEquals("games", games.shownIcon)
+        assertEquals("work", AppFolder("Productivity", emptyList()).shownIcon)
+        assertEquals("folder", AppFolder("Stuff", emptyList()).shownIcon)
+        assertEquals("music", AppFolder("Stuff", emptyList(), "music").shownIcon)
+    }
+
     @Test fun sortingNeedsTwoForANewFolder() {
         val d = FolderData(listOf(games)).autoSorted(listOf("c" to "Games", "d" to "Money", "e" to "Music", "f" to "Music", "g" to null))
         assertEquals(listOf(AppFolder("Games", listOf("a", "b", "c")), AppFolder("Music", listOf("e", "f"))), d.folders)

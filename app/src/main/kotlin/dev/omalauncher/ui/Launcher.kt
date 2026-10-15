@@ -177,6 +177,7 @@ private fun DesktopScreen(
             state.styleOpen -> "style" to { state.styleOpen = false }
             state.packagesOpen -> "packages" to { state.packagesOpen = false }
             // Only while settings shows: a page left over from settings closed another way mustn't swallow a Back.
+            state.settingsOpen && state.settingsPage?.parent != null -> "settings subpage" to { state.settingsPage = state.settingsPage?.parent }
             state.settingsOpen && state.settingsPage != null -> "settings page" to { state.settingsPage = null }
             state.settingsOpen -> "settings" to { state.settingsOpen = false }
             runtime.widgets.openScreen != null -> "mini app" to { runtime.widgets.openScreen = null }
@@ -221,7 +222,7 @@ private fun DesktopScreen(
             // Let go of for Back: the page leaves from where it got to (its page clears BackSwipe once it's gone).
             BackSwipe.swiping = false
             close()
-            if (page !in PAGE_NAMES && page != "settings page") BackSwipe.reset()
+            if (page !in PAGE_NAMES && page != "settings page" && page != "settings subpage") BackSwipe.reset()
         } catch (e: CancellationException) {
             // Let go of: back into place.
             withContext(NonCancellable) {
@@ -829,7 +830,7 @@ private fun ThemesOverlay(
             runtime.agents.installed,
             state.currentPage,
             runtime.themes.picked,
-            onMake = { state.describing = true },
+            onMake = { make(runtime, state, Making.Widget, it) },
             // Home, with the new tile on the page that was showing.
             onAdded = { state.closeScreens() },
             onDismiss = { state.storeOpen = false },

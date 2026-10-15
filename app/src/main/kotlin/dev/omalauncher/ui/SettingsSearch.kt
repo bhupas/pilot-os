@@ -14,10 +14,11 @@ internal class SettingEntry(
 internal val SETTING_ENTRIES =
     listOf(
         SettingEntry("Home style", SettingsPage.Home, listOf("layout", "minimal", "pages", "bar", "clock")),
-        SettingEntry("Widget Store", SettingsPage.Home, listOf("widgets", "add", "store", "tiles")),
+        SettingEntry("Widget Store", SettingsPage.Making, listOf("widgets", "add", "store", "tiles")),
         SettingEntry("Pages", SettingsPage.Home, listOf("screens", "home pages")),
         SettingEntry("Status bar", SettingsPage.Home, listOf("notifications", "battery", "time")),
-        SettingEntry("Glance card above search", SettingsPage.Home, listOf("at a glance", "calendar", "weather", "card")),
+        SettingEntry("Glance card above search", SettingsPage.Glance, listOf("at a glance", "calendar", "weather", "card", "world clock")),
+        SettingEntry("Search shortcuts", SettingsPage.Search, listOf("search in apps", "youtube", "maps", "commands", "web")),
         SettingEntry("App list style", SettingsPage.AppList, listOf("text", "icons", "grid", "drawer", "all apps")),
         SettingEntry("Open single match", SettingsPage.AppList, listOf("search", "launch", "automatically")),
         SettingEntry("Hidden apps", SettingsPage.AppList, listOf("hide", "unhide", "show apps")),

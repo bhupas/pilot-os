@@ -91,8 +91,8 @@ fun StoreScreen(
     page: Int,
     /** The Omarchy theme in use, so previews show widgets in its colors. */
     theme: String?,
-    /** Asks what to make, then has the agent make the widget or tool. */
-    onMake: () -> Unit,
+    /** Has the agent make a widget: this one (what was searched for and isn't here), or "" to ask what first. */
+    onMake: (String) -> Unit,
     /** Something was added to home: back there, to see it. */
     onAdded: () -> Unit,
     onDismiss: () -> Unit,
@@ -233,7 +233,7 @@ fun StoreScreen(
                 SearchField(query, { query = it }, onGo = { keyboard?.hide() }, placeholder = "Search widgets")
                 LazyColumn(Modifier.fillMaxSize(), listState, contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp)) {
                     // Making one comes first: describe it, and the assistant builds a tile with its own screen.
-                    if (q.isEmpty()) item(key = "make") { MakeCard(ASSISTANT.takeIf { agents.isNotEmpty() }, onMake) }
+                    if (q.isEmpty()) item(key = "make") { MakeCard(ASSISTANT.takeIf { agents.isNotEmpty() }) { onMake("") } }
 
                     // What the user (or their agent) made: tools and widgets, on home or taken off it and kept.
                     if (q.isEmpty() || own.isNotEmpty() || ownRemoved.isNotEmpty()) {
@@ -405,7 +405,13 @@ fun StoreScreen(
                     }
 
                     if (q.isNotEmpty() && own.isEmpty() && ownRemoved.isEmpty() && builtIn.isEmpty() && store.isEmpty() && shownApps.isNullOrEmpty() && !shell && terminals.isEmpty()) {
-                        item(key = "none") { Note("No widgets match \"${query.trim()}\".") }
+                        // Not here: the assistant can make it, from what was searched for.
+                        item(key = "none") {
+                            Column(horizontalAlignment = Alignment.Start) {
+                                Note("No widgets match \"${query.trim()}\".")
+                                Box(Modifier.padding(start = 8.dp)) { ActionButton("Make \"${query.trim()}\"", Palette.accent) { onMake(query.trim()) } }
+                            }
+                        }
                     }
                 }
             }

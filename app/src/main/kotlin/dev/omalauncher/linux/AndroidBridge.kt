@@ -371,14 +371,14 @@ class AndroidBridge(
     /** The app list's folders and their apps (Android's by name, others by their id), then how many apps are in none. */
     private fun folders(): Pair<Int, String> {
         val names = apps.apps.associate { it.listKey to it.label }
-        val lines = folders.folders.map { f -> "${f.name}: " + f.apps.joinToString(", ") { names[it] ?: it.substringAfter(':') } }
+        val lines = folders.folders.map { f -> "${f.name} (${f.shownIcon}): " + f.apps.joinToString(", ") { names[it] ?: it.substringAfter(':') } }
         val loose = apps.apps.count { folders.folderOf(it.listKey) == null }
         return 0 to (lines.ifEmpty { listOf("no folders") } + "Android apps not in a folder: $loose").joinToString("\n")
     }
 
     /** The app list's folders, made and changed: apps into one (made if new), out of theirs, renamed, removed, sorted. */
     private fun folder(args: List<String>): Pair<Int, String> {
-        val usage = "usage: android folder <name> <app>... | rename <old> <new> | remove <name> | out <app>... | sort"
+        val usage = "usage: android folder <name> <app>... | rename <old> <new> | icon <name> [emoji] | remove <name> | out <app>... | sort"
         when (args.firstOrNull()) {
             null -> return 2 to usage
             "sort" -> return 0 to "put ${folders.sort(apps.apps.map { it.listKey to apps.autoFolderOf(it) })} apps in folders by what they are; apps in folders stayed\n" + folders().second
@@ -387,6 +387,14 @@ class AndroidBridge(
                 if (folders.folders.none { it.name.equals(args[1], ignoreCase = true) }) return 1 to "android: no folder called \"${args[1]}\"; see android folders"
                 folders.rename(args[1], args[2])
                 return 0 to "renamed ${args[1]} to ${args[2]}"
+            }
+            "icon" -> {
+                if (args.size !in 2..3) return 2 to usage
+                if (folders.folders.none { it.name.equals(args[1], ignoreCase = true) }) return 1 to "android: no folder called \"${args[1]}\"; see android folders"
+                val icon = args.getOrNull(2)?.lowercase()
+                if (icon != null && icon !in dev.omalauncher.FOLDER_ICONS) return 1 to "android: no icon called \"$icon\"; icons: ${dev.omalauncher.FOLDER_ICONS.joinToString(" ")}"
+                folders.setIcon(args[1], icon)
+                return 0 to (icon?.let { "${args[1]} shows the $it icon" } ?: "${args[1]} shows the icon its name suggests again")
             }
             "remove" -> {
                 if (args.size != 2) return 2 to usage
@@ -863,7 +871,8 @@ class AndroidBridge(
               apps                    installed apps: name, then package
               folders                 the app list's folders and their apps
               folder <name> <app>...  put apps (by package or name) in a folder, made if new; also
-                                      folder rename <old> <new>, folder remove <name>, folder out <app>..., folder sort
+                                      folder rename <old> <new>, folder icon <name> [icon], folder remove <name>,
+                                      folder out <app>..., folder sort
               open <name|package>     open an app
               webapp <dir>            open the web app in dir (index.html) as the app list does
               screen                  what's on screen: numbered elements, their text, position and what they do

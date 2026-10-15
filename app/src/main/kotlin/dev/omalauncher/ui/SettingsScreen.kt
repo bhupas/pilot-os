@@ -73,6 +73,8 @@ import dev.omalauncher.linux.LinuxState
 /** Settings' categories, each a page of its own off the top one, as Android's Settings app has them. */
 enum class SettingsPage(
     val title: String,
+    /** The page Back goes to: a category's own page for one inside it, else the top. */
+    val parent: SettingsPage? = null,
 ) {
     Home("home screen"),
     AppList("app list"),
@@ -81,6 +83,10 @@ enum class SettingsPage(
     Making("assistant & making"),
     Linux("linux"),
     About("about"),
+
+    /** Inside Home: the glance card's pages, and the search bar's shortcuts. */
+    Glance("glance card", Home),
+    Search("search shortcuts", Home),
 }
 
 /**
@@ -131,8 +137,8 @@ fun SettingsScreen(
 
     // A category slides in from the end and Back slides it out the way it came, following a back swipe, as
     // Android's settings do, rather than the one page cut to the other.
-    PageSwitch(page, back = "settings page") { page ->
-        if (page == null) {
+    PageSwitch(page?.let { it.parent ?: it }, back = "settings page") { top ->
+        if (top == null) {
             OverlayPanel("settings", onDismiss, contentWidth = ReadingWidth) {
                 Column(Modifier.verticalScroll(topScroll).padding(bottom = 24.dp)) {
                     val results = remember(search) { searchSettingEntries(search) }
@@ -140,7 +146,14 @@ fun SettingsScreen(
                     if (search.isNotBlank()) {
                         // Every matching row across the pages; a tap opens its page.
                         if (results.isEmpty()) {
-                            BasicText("No settings match", Modifier.fillMaxWidth().padding(vertical = 32.dp), style = Mono.copy(color = Palette.muted, textAlign = TextAlign.Center))
+                            // Not Pilot OS's: maybe the phone's, which its own settings pages answer.
+                            val phone = remember(search) { searchSettings(search) }
+                            BasicText("No Pilot OS settings match", Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 12.dp), style = Mono.copy(color = Palette.muted, textAlign = TextAlign.Center))
+                            if (phone.isNotEmpty()) {
+                                SettingsCard(phone, onDone = {})
+                            } else {
+                                GroupCard({ NavRow(Icons.Gear, "android settings", "look for it in the phone's own") { context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } })
+                            }
                         } else {
                             Spacer(Modifier.height(4.dp))
                             GroupCard(*results.map { entry -> @Composable { NavRow(pageIcon(entry.page), entry.title, entry.page?.title ?: "permissions") { open(entry) } } }.toTypedArray())
@@ -153,7 +166,10 @@ fun SettingsScreen(
             return@PageSwitch
         }
 
-        OverlayPanel(page.title, onDismiss = { onPage(null) }, contentWidth = ReadingWidth) {
+        // A page inside a category's (Home's glance card) comes over it the same way, and Back takes it off again.
+        PageSwitch(page?.takeIf { it.parent == top }, back = "settings subpage") { sub ->
+        val page = sub ?: top
+        OverlayPanel(page.title, onDismiss = { onPage(page.parent) }, contentWidth = ReadingWidth) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
                 when (page) {
                     SettingsPage.Home -> {
@@ -162,10 +178,21 @@ fun SettingsScreen(
                         HomeStyleGrid(store, store.wallpaper)
                         Group(
                             "layout",
-                            { NavRow(Icons.Toolbox, "Widget Store", "widgets and mini apps: built in, yours, reviewed ones, or Android's", onStore) },
                             { ChoiceRow(Icons.Copy, "pages", listOf("automatic", "1", "2", "3", "4", "5"), LauncherStyle.pageCount.coerceIn(0, 5)) { store.setPageCount(it) } },
                             { SwitchRow(Icons.Info, "status bar", LauncherStyle.statusBar, store::setStatusBar) },
                         )
+                        // The two lists of things to pick and order, each on its own page, so this one stays short.
+                        val glancePages = LauncherStyle.glanceOrder.filter { it !in LauncherStyle.glanceHidden }
+                        val shortcuts = LauncherStyle.shortcutOrder.filter { it !in LauncherStyle.shortcutHidden }
+                        Group(
+                            "above the bar",
+                            { NavRow(Icons.Agent, "glance card", if (glancePages.size == 1) "today" else "today and ${glancePages.size - 1} more pages") { onPage(SettingsPage.Glance) } },
+                            {
+                                NavRow(Icons.Search, "search shortcuts", if (LauncherStyle.shortcuts) "${shortcuts.size} above the field while searching" else "off") { onPage(SettingsPage.Search) }
+                            },
+                        )
+                    }
+                    SettingsPage.Glance -> {
                         // What the card above search swipes through, and in what order; a page with settings has a gear. Today's
                         // is always there and first: it's where the assistant, the time and the weather are.
                         val order = LauncherStyle.glanceOrder
@@ -197,8 +224,8 @@ fun SettingsScreen(
                                 store.setWeatherPlace(i, place)
                             }
                         }
-                        // Each list puts its rows in order by dragging them by their handles.
-                        GroupTitle("glance card")
+                        // Its rows go in order by dragging them by their handles.
+                        GroupTitle("pages, in order")
                         DragGroupCard(
                             order.size,
                             onMove = { from, to -> store.setGlancePages(order.moved(from, to), LauncherStyle.glanceHidden) },
@@ -215,10 +242,12 @@ fun SettingsScreen(
                                 locked = page == GlancePage.Date,
                             )
                         }
+                    }
+                    SettingsPage.Search -> {
                         // The bar's shortcuts while searching, as the glance card's pages: which, and in what order.
                         val shortcutOrder = LauncherStyle.shortcutOrder
                         val shortcutHidden = LauncherStyle.shortcutHidden
-                        GroupTitle("search shortcuts")
+                        GroupTitle("above the field, in order")
                         DragGroupCard(
                             if (LauncherStyle.shortcuts) shortcutOrder.size else 0,
                             onMove = { from, to -> store.setShortcutOrder(shortcutOrder.moved(from, to), shortcutHidden) },
@@ -257,7 +286,7 @@ fun SettingsScreen(
                                 )
                             }
                         }
-                    }
+                                        }
                     SettingsPage.AppList -> {
                         Group(
                             "look",
@@ -267,7 +296,7 @@ fun SettingsScreen(
                         Group(
                             "folders",
                             {
-                                NavRow(Icons.Folder, "sort into folders", "files Android apps that aren't in a folder by what they are; yours stay put") {
+                                NavRow(Icons.Folder, "sort into folders", "files apps that aren't in one; yours stay put") {
                                     val filed = runtime.folders.sort(apps.apps.map { it.listKey to apps.autoFolderOf(it) })
                                     android.widget.Toast.makeText(context, if (filed == 0) "Nothing new to sort" else "Sorted $filed apps into folders", android.widget.Toast.LENGTH_SHORT).show()
                                 }
@@ -325,16 +354,16 @@ fun SettingsScreen(
                     SettingsPage.Making -> {
                         Group(
                             "make",
-                            { NavRow(Icons.Agent, "make a widget", "a widget for home that opens as a mini app; or type /wi in search", onNewWidget) },
-                            { NavRow(Icons.Terminal, "make an app", "a web app your agent builds; or type /ap in search", onNewApp) },
+                            { NavRow(Icons.Agent, "make a widget", "a tile for home that opens as a mini app", onNewWidget) },
+                            { NavRow(Icons.Terminal, "make an app", "a web app the assistant builds", onNewApp) },
                         )
                         Group(
                             "stores",
-                            { NavRow(Icons.Toolbox, "Widget Store", "widgets and mini apps: built in, yours, reviewed ones, or Android's", onStore) },
-                            { NavRow(Icons.Folder, "Linux apps", if (installed) "install apps and tools from Arch Linux and the AUR" else "needs Linux: set it up first", if (installed) onPackages else onLinux) },
+                            { NavRow(Icons.Toolbox, "Widget Store", "widgets and mini apps to add", onStore) },
+                            { NavRow(Icons.Folder, "Linux apps", if (installed) "from Arch Linux and the AUR" else "needs Linux: set it up first", if (installed) onPackages else onLinux) },
                         )
                         // Letting agents use the phone is in Permissions, with the rest of what Android has to allow.
-                        Group("assistants", { NavRow(Icons.Search, "assistants and search", "install assistants, and pick what the search bar asks", onAgents) }, { PhoneAssistantRow() })
+                        Group("assistants", { NavRow(Icons.Search, "assistants and search", "install assistants, pick a search engine", onAgents) }, { PhoneAssistantRow() })
                     }
                     SettingsPage.Linux -> {
                         if (installed) {
@@ -360,6 +389,7 @@ fun SettingsScreen(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -403,8 +433,8 @@ private fun TopPageRows(
     }
     Spacer(Modifier.height(4.dp))
     GroupCard(
-        { CategoryRow(Icons.Apps, SettingsPage.Home, "${LauncherStyle.home.label} home, widgets, status bar", onPage) },
-        { CategoryRow(Icons.TextFile, SettingsPage.AppList, "${if (LauncherStyle.textAppList) "text" else "icons"}, widget row, hidden apps", onPage) },
+        { CategoryRow(Icons.Apps, SettingsPage.Home, "${LauncherStyle.home.label} home, glance card, search shortcuts", onPage) },
+        { CategoryRow(Icons.TextFile, SettingsPage.AppList, "${if (LauncherStyle.textAppList) "text" else "icons"}, folders, hidden apps", onPage) },
         { CategoryRow(Icons.Appearance, SettingsPage.Style, "$theme, icon pack, blur", onPage) },
         { CategoryRow(Icons.Touch, SettingsPage.Gestures, "swipe down, double tap, long press, haptics", onPage) },
     )
@@ -425,6 +455,8 @@ private fun TopPageRows(
 private fun pageIcon(page: SettingsPage?): ImageVector =
     when (page) {
         SettingsPage.Home -> Icons.Apps
+        SettingsPage.Glance -> Icons.Agent
+        SettingsPage.Search -> Icons.Search
         SettingsPage.AppList -> Icons.TextFile
         SettingsPage.Style -> Icons.Appearance
         SettingsPage.Gestures -> Icons.Touch
@@ -465,7 +497,7 @@ internal fun Group(
     GroupCard(*rows)
 }
 
-/** Something a list picks and orders (the glance card's pages, the widget row's widgets): on or off, and an arrow moving it a place earlier (the first has none). */
+/** Something a list picks and orders (the glance card's pages, the search shortcuts): on or off, and an arrow moving it a place earlier (the first has none). */
 @Composable
 private fun PickRow(
     icon: ImageVector,

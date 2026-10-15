@@ -13,23 +13,23 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.border
-import androidx.compose.ui.window.Dialog
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.draw.shadow
 import android.net.Uri
 import android.content.Intent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.positionOnScreen
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.animation.core.Animatable
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.geometry.Size
@@ -129,12 +129,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.graphics.ColorFilter
 import dev.omalauncher.AndroidApp
+import dev.omalauncher.FOLDER_ICONS
 import androidx.compose.runtime.collectAsState
 import dev.omalauncher.Runtime
 import dev.omalauncher.WEBAPP_COMMAND
@@ -582,7 +582,7 @@ private fun AppHit.icons(runtime: Runtime): Triple<ImageBitmap?, ImageBitmap?, I
 
 /**
  * One app in the icon grid, as Pixel's drawer: its icon over its name on one line. Tonal while Enter in the bar would
- * open it; a long press opens its menu ([AppSheet]).
+ * open it; a long press opens its menu ([AppMenu]).
  */
 @Composable
 private fun HitCell(
@@ -815,7 +815,7 @@ internal fun AppPanel(
                         when {
                             scoped == null -> NoMatch(runtime, state, query, ::done)
                             scoped.second.isEmpty() -> NothingFound(scoped.first.title, "Type what to find")
-                            else -> NothingFound("Nothing called “${scoped.second}”", "Among ${scoped.first.title.lowercase()}")
+                            else -> NothingFound("Nothing called “${scoped.second}”", "Among ${scoped.first.title.lowercase()}", "Search everything") { state.query = scoped.second }
                         }
                     } else {
                         // What's found sits at the bottom, by the bar, the best right over it.
@@ -1249,7 +1249,7 @@ private fun AppList(
     val allLinux = if (!work && linuxState == LinuxState.Installed) linuxHits(runtime) else emptyList()
     val pool = allLauncher + allWidgets + allLinux + allAndroid
     val byKey = pool.associateBy { it.key }
-    val folders = runtime.folders.folders.mapNotNull { f -> f.apps.mapNotNull(byKey::get).takeIf { it.isNotEmpty() }?.let { FolderSlot(f.name, it) } }
+    val folders = runtime.folders.folders.mapNotNull { f -> f.apps.mapNotNull(byKey::get).takeIf { it.isNotEmpty() }?.let { FolderSlot(f.name, it, f.shownIcon) } }
     val filed = folders.flatMapTo(HashSet()) { f -> f.hits.map { it.key } }
     val android = allAndroid.filter { it.key !in filed }
     val entries = remember(android) { textEntries(android.map(::AppSlot)) }
@@ -1264,17 +1264,41 @@ private fun AppList(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val indexed = letters.size > 2
-    // The folder open over the list, and where its tile is in the list's box: it grows out of it and goes back into it.
-    var openFolder by remember { mutableStateOf<Pair<String, Rect>?>(null) }
-    var listOrigin by remember { mutableStateOf(Offset.Zero) }
-    val openAt = { name: String, tile: Rect -> openFolder = name to tile.translate(-listOrigin) }
-    BoxWithConstraints(modifier.fillMaxWidth().onGloballyPositioned { listOrigin = it.positionInRoot() }) {
+    // The folder open in the list's place, as Searcho opens them; it closes once it's gone (emptied, or removed).
+    var openFolder by remember { mutableStateOf<String?>(null) }
+    val open = folders.firstOrNull { it.name == openFolder }
+    LaunchedEffect(open == null) { if (open == null) openFolder = null }
+    BackHandler(enabled = open != null) { openFolder = null }
+    // A folder's long-press menu, and what it starts: renaming it, or adding apps to it.
+    var folderMenu by remember { mutableStateOf<Pair<String, Rect>?>(null) }
+    var renaming by remember { mutableStateOf<String?>(null) }
+    var adding by remember { mutableStateOf<String?>(null) }
+    var picking by remember { mutableStateOf<String?>(null) }
+    val openIt = { name: String -> openFolder = name }
+    val menuAt = { name: String, at: Rect -> folderMenu = name to at }
+    BoxWithConstraints(modifier.fillMaxWidth()) {
         // The letters run along the bottom, under the apps; the grid has the whole width.
         val columns = gridColumns(maxWidth)
         // Android's apps in the list's order, as the grid's rows.
         // The list starts near the card's top, under its title, so as many apps as fit show; scrolling takes the title away.
         val reach = maxHeight * 0.06f
         val androidRows = remember(entries, columns) { entries.map { it.slot }.chunked(columns) }
+        // Into a folder as into a page of settings: in from the side, and back out the way it came.
+        AnimatedContent(
+            open,
+            Modifier.fillMaxSize(),
+            transitionSpec = {
+                val sign = if (targetState != null) 1 else -1
+                (slideInHorizontally(Motion.spatial()) { it / 8 * sign } + fadeIn(Motion.fade())) togetherWith
+                    (slideOutHorizontally(Motion.spatial()) { -it / 8 * sign } + fadeOut(Motion.fade()))
+            },
+            contentKey = { it?.name },
+            label = "folder",
+        ) { folder ->
+        if (folder != null) {
+            FolderView(runtime, folder, handlers, icons, columns, reach, onBack = { openFolder = null }, onRename = { renaming = folder.name }, onAdd = { adding = folder.name }, onIcon = { picking = folder.name })
+            return@AnimatedContent
+        }
         Column(Modifier.fillMaxSize()) {
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth().nestedScroll(pullToClose),
@@ -1292,7 +1316,7 @@ private fun AppList(
                             Box(Modifier.weight(1f)) {
                                 when (slot) {
                                     is AppSlot -> HitCell(runtime, slot.hit, handlers)
-                                    is FolderSlot -> FolderCell(runtime, slot, openAt)
+                                    is FolderSlot -> FolderCell(slot, openIt, menuAt)
                                 }
                             }
                         }
@@ -1320,7 +1344,7 @@ private fun AppList(
                     if (icons) {
                         folders.chunked(columns).forEachIndexed { r, cells -> iconRow("folders:$r", cells) }
                     } else {
-                        items(folders, key = { it.key }) { folder -> FolderRow(runtime, folder, null, openAt) }
+                        items(folders, key = { it.key }) { folder -> FolderRow(folder, openIt, menuAt) }
                     }
                 }
                 // Pilot OS's own apps: the chat, the store, Linux apps and settings.
@@ -1370,8 +1394,29 @@ private fun AppList(
                 }
             }
         }
-        openFolder?.let { (name, tile) -> FolderOverlay(runtime, name, tile, handlers, pool) { openFolder = null } }
+        }
     }
+    folderMenu?.let { (name, at) ->
+        val actions =
+            listOf(
+                AppAction(Icons.Edit, "Rename") { renaming = name },
+                AppAction(Icons.Image, "Change icon", short = "Icon") { picking = name },
+                AppAction(Icons.Plus, "Add apps", short = "Add apps") { adding = name },
+                AppAction(Icons.Delete, "Remove folder", red = true, short = "Remove") { runtime.folders.delete(name) },
+            )
+        ActionMenu(at, actions) { folderMenu = null }
+    }
+    renaming?.let { name ->
+        TextDialog("Rename folder", name, "save", onDismiss = { renaming = null }) { new ->
+            renaming = null
+            runtime.folders.rename(name, new)
+            // Into one already called that, it's that one now; an open folder stays open under its new name.
+            val now = runtime.folders.folders.firstOrNull { it.name.equals(new.trim(), ignoreCase = true) }?.name
+            if (openFolder == name) openFolder = now
+        }
+    }
+    adding?.let { name -> AddAppsSheet(runtime, name, pool) { adding = null } }
+    picking?.let { name -> FolderIconSheet(runtime, name) { picking = null } }
 }
 
 /** The strip's marks for the list's top (folders, the row and the launcher's apps), mini apps, web apps and Linux's apps, above A to Z. */
@@ -1463,6 +1508,8 @@ private data class AppSlot(
 private data class FolderSlot(
     val name: String,
     val hits: List<AppHit>,
+    /** Its icon's id (AppFolder.shownIcon). */
+    val icon: String = "folder",
 ) : Slot {
     override val label get() = name
     override val key get() = "f:$name"
@@ -1499,6 +1546,9 @@ internal val LocalIconPlate = androidx.compose.runtime.staticCompositionLocalOf<
 private fun NothingFound(
     title: String,
     line: String,
+    /** Somewhere else to look, as a button under the line. */
+    action: String? = null,
+    onAction: () -> Unit = {},
 ) = Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.entrance(from = 0.96f)) {
         Image(Icons.Search, null, Modifier.size(28.dp), colorFilter = ColorFilter.tint(Palette.muted))
@@ -1514,6 +1564,7 @@ private fun NothingFound(
             Modifier.padding(top = 4.dp),
             style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small, textAlign = TextAlign.Center),
         )
+        if (action != null) Box(Modifier.padding(top = 16.dp)) { ActionButton(action, Palette.accent, onAction) }
     }
 }
 
@@ -1822,50 +1873,34 @@ private const val MENU_ROW = 6
 /** Where this is on the screen, for a popup to stand by it. */
 private fun androidx.compose.ui.layout.LayoutCoordinates.screenBounds() = Rect(positionOnScreen(), Size(size.width.toFloat(), size.height.toFloat()))
 
-/** A folder's icon, as One UI draws them: a soft square holding its first four apps, small. */
-@Composable
-private fun FolderIcon(
-    runtime: Runtime,
-    hits: List<AppHit>,
-    size: Dp,
-) {
-    val pad = size * 0.12f
-    val gap = size * 0.06f
-    val mini = (size - pad * 2 - gap) / 2
-    Box(Modifier.size(size).clip(LauncherStyle.shape(size * 0.3f)).background(Palette.foreground.copy(alpha = 0.12f)).padding(pad)) {
-        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-            for (row in hits.take(4).chunked(2)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                    for (hit in row) {
-                        val (icon, mask, glyph) = hit.icons(runtime)
-                        AppIcon(hit.label, icon, mask, glyph, mini, emoji = hit.emoji)
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** A folder in the icon grid, as an app is there: its icon over its name. A tap opens it over the list ([FolderOverlay]). */
+/** A folder in the icon grid, as an app is there: a folder in an app icon's shape over its name. A tap opens it, a long press its menu. */
 @Composable
 private fun FolderCell(
-    runtime: Runtime,
     folder: FolderSlot,
-    onOpen: (String, Rect) -> Unit,
+    onOpen: (String) -> Unit,
+    onMenu: (String, Rect) -> Unit,
 ) {
     val press = remember { MutableInteractionSource() }
+    val haptics = LocalHapticFeedback.current
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Column(
         Modifier
             .fillMaxWidth()
-            .onGloballyPositioned { bounds = it.boundsInRoot() }
+            .onGloballyPositioned { bounds = it.screenBounds() }
             .pressScale(press)
             .clip(LauncherStyle.shape(16.dp))
-            .clickable(press, LocalIndication.current) { onOpen(folder.name, bounds) }
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+            .combinedClickable(
+                interactionSource = press,
+                indication = LocalIndication.current,
+                onClick = { onOpen(folder.name) },
+                onLongClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onMenu(folder.name, bounds)
+                },
+            ).padding(horizontal = 4.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        FolderIcon(runtime, folder.hits, 48.dp)
+        AppIcon(folder.name, null, null, folderGlyph(folder.icon), 48.dp)
         Spacer(Modifier.height(4.dp))
         BasicText(folder.name, style = Mono.copy(fontSize = TextSize.Small, textAlign = TextAlign.Center), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -1874,26 +1909,32 @@ private fun FolderCell(
 /** A folder in the list by name, as an app is there: its icon, its name and how many apps it holds. */
 @Composable
 private fun FolderRow(
-    runtime: Runtime,
     folder: FolderSlot,
-    letter: Char?,
-    onOpen: (String, Rect) -> Unit,
+    onOpen: (String) -> Unit,
+    onMenu: (String, Rect) -> Unit,
 ) {
     val press = remember { MutableInteractionSource() }
+    val haptics = LocalHapticFeedback.current
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 44.dp)
-            .onGloballyPositioned { bounds = it.boundsInRoot() }
+            .onGloballyPositioned { bounds = it.screenBounds() }
             .pressScale(press, to = 0.98f)
             .clip(CircleShape)
-            .clickable(press, LocalIndication.current) { onOpen(folder.name, bounds) }
-            .padding(end = 8.dp, top = 4.dp, bottom = 4.dp),
+            .combinedClickable(
+                interactionSource = press,
+                indication = LocalIndication.current,
+                onClick = { onOpen(folder.name) },
+                onLongClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onMenu(folder.name, bounds)
+                },
+            ).padding(start = LetterGutter, end = 8.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BasicText(letter?.toString().orEmpty(), Modifier.width(LetterGutter), style = Mono.copy(color = Palette.accent, fontSize = TextSize.Small, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center))
-        FolderIcon(runtime, folder.hits, RowIconSize)
+        AppIcon(folder.name, null, null, folderGlyph(folder.icon), RowIconSize)
         Spacer(Modifier.width(14.dp))
         BasicText(folder.name, Modifier.weight(1f, fill = false), style = Mono.copy(fontSize = 19.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
         BasicText("  ${folder.hits.size}", style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
@@ -1901,114 +1942,56 @@ private fun FolderRow(
 }
 
 /**
- * An open folder, part of the list as One UI's are: the list steps back under a scrim, and a card grows out of the
- * folder's [tile] with the list's own spring, its name at its top (a tap renames it), its apps in a grid (each with its
- * menu, where it can leave) and Add apps. A tap beside it or Back sends it back into its tile; it closes by itself once
- * its last app has left.
+ * An open folder in the list's place on its card, as Searcho opens them: a round back button, its icon (a tap changes
+ * it) and name where the list's title is (a tap renames it) and a button to add apps, over its apps as the list shows
+ * them (icons, or icon and name), each with its menu, where it can leave.
  */
 @Composable
-private fun FolderOverlay(
+private fun FolderView(
     runtime: Runtime,
-    name: String,
-    tile: Rect,
+    folder: FolderSlot,
     handlers: AppHandlers,
-    /** Every app the list shows, of every kind: what the folder's keys are looked up in, and Add apps offers. */
-    pool: List<AppHit>,
-    onClose: () -> Unit,
+    icons: Boolean,
+    columns: Int,
+    /** The list title's height, so the name sits where "Apps" was. */
+    reach: Dp,
+    onBack: () -> Unit,
+    onRename: () -> Unit,
+    onAdd: () -> Unit,
+    onIcon: () -> Unit,
 ) {
-    val folders = runtime.folders
-    var current by remember { mutableStateOf(name) }
-    val byKey = pool.associateBy { it.key }
-    val hits = folders.folders.firstOrNull { it.name == current }?.apps?.mapNotNull(byKey::get).orEmpty()
-    val shown = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
-    var closing by remember { mutableStateOf(false) }
-    fun close() {
-        if (closing) return
-        closing = true
-        scope.launch {
-            shown.animateTo(0f, BarRise.close())
-            onClose()
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 8.dp)) {
+        item(key = "head") {
+            Row(Modifier.fillMaxWidth().height(reach.coerceAtLeast(48.dp)).padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.Bottom) {
+                IconButton(Icons.Back, "Back", onClick = onBack)
+                Box(Modifier.padding(bottom = 6.dp).clip(CircleShape).clickable(onClickLabel = "Change icon", onClick = onIcon).padding(4.dp)) {
+                    AppIcon(folder.name, null, null, folderGlyph(folder.icon), 32.dp)
+                }
+                BasicText(
+                    folder.name,
+                    Modifier.weight(1f).padding(bottom = 6.dp).clip(CircleShape).clickable(onClickLabel = "Rename", onClick = onRename).padding(horizontal = 6.dp, vertical = 4.dp),
+                    style = Mono.copy(fontSize = 24.sp, fontWeight = FontWeight.SemiBold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                IconButton(Icons.Plus, "Add apps", onClick = onAdd)
+            }
         }
-    }
-    LaunchedEffect(Unit) { shown.animateTo(1f, BarRise.open()) }
-    LaunchedEffect(hits.isEmpty()) { if (hits.isEmpty()) close() }
-    BackHandler { close() }
-    var renaming by remember { mutableStateOf(false) }
-    var adding by remember { mutableStateOf(false) }
-    var card by remember { mutableStateOf(Rect.Zero) }
-    Box(Modifier.fillMaxSize()) {
-        // The list behind, stepping back as the folder comes forward: a tap there closes it.
-        Box(
-            Modifier
-                .matchParentSize()
-                .graphicsLayer { alpha = shown.value.coerceIn(0f, 1f) }
-                .background(Palette.background.copy(alpha = 0.72f))
-                .clickable(interactionSource = null, indication = null) { close() },
-        )
-        Column(
-            Modifier
-                .align(Alignment.Center)
-                .padding(horizontal = 16.dp)
-                .widthIn(max = 440.dp)
-                .fillMaxWidth()
-                .onGloballyPositioned { card = it.boundsInParent() }
-                .graphicsLayer {
-                    // Out of the tile: as small as it, on it, at first; its own size and place once open.
-                    val t = shown.value
-                    if (card.width > 0f && tile.width > 0f) {
-                        val from = (tile.width / card.width).coerceIn(0.05f, 1f)
-                        val s = from + (1f - from) * t
-                        scaleX = s
-                        scaleY = s
-                        translationX = (tile.center.x - card.center.x) * (1f - t)
-                        translationY = (tile.center.y - card.center.y) * (1f - t)
+        item(key = "count") { Section(if (folder.hits.size == 1) "1 app" else "${folder.hits.size} apps") }
+        if (icons) {
+            folder.hits.chunked(columns).forEachIndexed { r, row ->
+                item(key = "r:$r") {
+                    Row(Modifier.fillMaxWidth()) {
+                        for (hit in row) Box(Modifier.weight(1f)) { HitCell(runtime, hit, handlers) }
+                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                     }
-                    alpha = (t * 2.5f).coerceIn(0f, 1f)
-                    shape = RoundedCornerShape(28.dp)
-                    clip = true
-                }.background(Palette.popover)
-                .clickable(interactionSource = null, indication = null) {}
-                .padding(horizontal = 8.dp, vertical = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            BasicText(
-                current,
-                Modifier.clip(CircleShape).clickable { renaming = true }.padding(horizontal = 14.dp, vertical = 6.dp),
-                style = Mono.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(8.dp))
-            for (row in hits.chunked(FOLDER_COLUMNS)) {
-                Row(Modifier.fillMaxWidth()) {
-                    for (hit in row) Box(Modifier.weight(1f)) { HitCell(runtime, hit, handlers) }
-                    repeat(FOLDER_COLUMNS - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ActionButton("Add apps", Palette.accent) { adding = true }
-                ActionButton("Remove folder", Palette.red) {
-                    folders.delete(current)
-                    close()
-                }
-            }
+        } else {
+            items(folder.hits, key = { it.key }) { hit -> TextAppRow(runtime, hit, handlers) }
         }
     }
-    if (renaming) {
-        TextDialog("Rename folder", current, "save", onDismiss = { renaming = false }) { new ->
-            renaming = false
-            folders.rename(current, new)
-            // Into one already called that, it's that one now.
-            folders.folders.firstOrNull { it.name.equals(new.trim(), ignoreCase = true) }?.let { current = it.name }
-        }
-    }
-    if (adding) AddAppsSheet(runtime, current, pool) { adding = false }
 }
-
-/** How many apps an open folder shows in a row, as One UI's do. */
-private const val FOLDER_COLUMNS = 4
 
 /** Every app with a check by those in folder [name], as One UI's Add apps: a tap puts one in, or takes it out. */
 @Composable
@@ -2048,6 +2031,70 @@ private fun AddAppsSheet(
         }
     }
 }
+
+/** A folder's icon, picked among [FOLDER_ICONS], drawn as the launcher's own apps are (on the icon pack's plate, with one). */
+@Composable
+private fun FolderIconSheet(
+    runtime: Runtime,
+    name: String,
+    onDismiss: () -> Unit,
+) {
+    val folders = runtime.folders
+    val current = folders.folders.firstOrNull { it.name == name }?.shownIcon
+    TileSheet("Folder icon", name, onDismiss) {
+        for (row in FOLDER_ICONS.chunked(ICON_COLUMNS)) {
+            Row(Modifier.fillMaxWidth()) {
+                for (id in row) {
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .clip(LauncherStyle.shape(16.dp))
+                            .background(if (id == current) Palette.tonal else Color.Transparent)
+                            .clickable(onClickLabel = id) {
+                                folders.setIcon(name, id)
+                                onDismiss()
+                            }.padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { AppIcon(id, null, null, folderGlyph(id), 40.dp) }
+                }
+                repeat(ICON_COLUMNS - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+private const val ICON_COLUMNS = 6
+
+/** The glyph for a folder icon's id ([FOLDER_ICONS]); a folder for one this version doesn't know. */
+private fun folderGlyph(id: String): ImageVector =
+    when (id) {
+        "apps" -> Icons.Apps
+        "games" -> Icons.Games
+        "money" -> Icons.Money
+        "music" -> Icons.Music
+        "video" -> Icons.Play
+        "social" -> Icons.People
+        "messages" -> Icons.Message
+        "internet" -> Icons.Globe
+        "shopping" -> Icons.Cart
+        "food" -> Icons.Food
+        "travel" -> Icons.Flight
+        "health" -> Icons.Heart
+        "photos" -> Icons.Image
+        "work" -> Icons.Work
+        "docs" -> Icons.TextFile
+        "calendar" -> Icons.Calendar
+        "tools" -> Icons.Toolbox
+        "settings" -> Icons.Gear
+        "ai" -> Icons.Agent
+        "code" -> Icons.Terminal
+        "security" -> Icons.Shield
+        "star" -> Icons.Star
+        "home" -> Icons.Home
+        "phone" -> Icons.Phone
+        "book" -> Icons.Book
+        else -> Icons.Folder
+    }
 
 /** Which folder [hit] goes in, from an app's menu: one of the folders, or a new one (named as what it is, to start). */
 @Composable

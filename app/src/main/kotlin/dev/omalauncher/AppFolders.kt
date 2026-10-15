@@ -9,11 +9,28 @@ import dev.omalauncher.upgrade.Versioned
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** A folder in the app list, as One UI's drawer has them: its name, and its apps (any kind) by their list key, as put in. */
+/**
+ * A folder in the app list, as One UI's drawer has them: its name, its apps (any kind) by their list key, as put in,
+ * and the icon picked for it (one of [FOLDER_ICONS]; null for the one its name suggests, [shownIcon]).
+ */
 data class AppFolder(
     val name: String,
     val apps: List<String>,
-)
+    val icon: String? = null,
+) {
+    /** The icon it shows: the one picked, or the one for what it's called ("Games", "Music"), or a folder. */
+    val shownIcon get() = icon ?: name.lowercase().let { ICON_FOR_NAME[it] ?: it.takeIf { it in FOLDER_ICONS } } ?: "folder"
+}
+
+/** The icons a folder can have, as the launcher's own glyphs (Icons): saved by these ids, so never rename one. */
+val FOLDER_ICONS =
+    listOf(
+        "folder", "apps", "games", "money", "music", "video", "social", "messages", "internet", "shopping", "food", "travel",
+        "health", "photos", "work", "docs", "calendar", "tools", "settings", "ai", "code", "security", "star", "home", "phone", "book",
+    )
+
+/** Folder names (as sorting names them, [autoFolder]) whose icon isn't simply the one of that name. */
+private val ICON_FOR_NAME = mapOf("productivity" to "work", "news" to "docs", "messaging" to "messages")
 
 /** The app list's folders. Every change is a new value: the edits below are plain functions, so they're tested on the JVM. */
 data class FolderData(
@@ -61,6 +78,15 @@ data class FolderData(
 
     /** The folder [name] gone, its apps back in the list. */
     fun delete(name: String) = FolderData(folders.filter { it != named(name) })
+
+    /** The folder [name] shown as [icon] (one of [FOLDER_ICONS]), or (null) as its name suggests again. */
+    fun withIcon(
+        name: String,
+        icon: String?,
+    ): FolderData {
+        val f = named(name) ?: return this
+        return FolderData(folders.map { if (it == f) it.copy(icon = icon?.takeIf { it in FOLDER_ICONS }) else it })
+    }
 
     /**
      * [apps] (each app's key and what [autoFolder] says it is, or null) filed, once, when the user asks: an app in no
@@ -113,6 +139,12 @@ class AppFolders(
     /** The folder gone, its apps back in the list. */
     fun delete(name: String) = edit { it.delete(name) }
 
+    /** The folder shown as one of [FOLDER_ICONS], or (null) as its name suggests. */
+    fun setIcon(
+        name: String,
+        icon: String?,
+    ) = edit { it.withIcon(name, icon) }
+
     /** Files [apps] (list key, what [autoFolder] says) that are in no folder; those in folders stay. Returns how many. */
     fun sort(apps: List<Pair<String, String?>>): Int {
         val before = folders.sumOf { it.apps.size }
@@ -121,7 +153,10 @@ class AppFolders(
     }
 }
 
-/** Where [FolderData] is kept: `{"v": 1, "data": {"folders": [{"name", "apps"}]}}` in the "apps" preferences. */
+/**
+ * Where [FolderData] is kept: `{"v": 1, "data": {"folders": [{"name", "apps", "icon"?}]}}` in the "apps" preferences.
+ * "icon" came later and is optional, so version 1 reads with or without it.
+ */
 internal class FolderStore(
     context: Context,
 ) {
@@ -134,14 +169,14 @@ internal class FolderStore(
                 (0 until a.length()).mapNotNull { i ->
                     val f = a.optJSONObject(i) ?: return@mapNotNull null
                     val name = f.optString("name").takeIf(String::isNotBlank) ?: return@mapNotNull null
-                    AppFolder(name, f.optJSONArray("apps").strings())
+                    AppFolder(name, f.optJSONArray("apps").strings(), f.optString("icon").takeIf(String::isNotBlank))
                 }
             }.orEmpty()
         return FolderData(folders)
     }
 
     fun write(data: FolderData) {
-        val folders = JSONArray(data.folders.map { JSONObject().put("name", it.name).put("apps", JSONArray(it.apps)) })
+        val folders = JSONArray(data.folders.map { JSONObject().put("name", it.name).put("apps", JSONArray(it.apps)).putOpt("icon", it.icon) })
         prefs.edit().putString(KEY, Versioned.write(VERSION, JSONObject().put("folders", folders))).apply()
     }
 

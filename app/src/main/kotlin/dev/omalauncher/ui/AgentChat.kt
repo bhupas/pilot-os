@@ -709,7 +709,7 @@ internal fun PhoneAssistantRow() {
     fun held() = context.getSystemService(android.app.role.RoleManager::class.java)?.isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT) == true
     var assistant by remember { mutableStateOf(held()) }
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { assistant = held() }
-    NavRow(Icons.Bolt, "your phone's assistant", if (assistant) "on · the assistant gesture opens the chat" else "off · pick Pilot OS as the digital assistant app, and its gesture opens the chat") {
+    NavRow(Icons.Bolt, "your phone's assistant", if (assistant) "on · the assistant gesture opens the chat" else "off · make Pilot OS the phone's assistant app") {
         val page = Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { context.startActivity(page) }.onFailure { runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
     }
