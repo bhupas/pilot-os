@@ -101,8 +101,10 @@ private class Painter(
 ) {
     var ops = 0
 
-    /** An op's number arguments; see draw(). */
-    private val numbers = FloatArray(MAX_ARGS)
+    /** Each nesting level's op's number arguments; see draw(). */
+    private val numbersByDepth = ArrayList<FloatArray>()
+
+    private var depth = 0
 
     fun eval(
         ev: dev.omalauncher.widgets.lang.Ev,
@@ -186,12 +188,26 @@ private class Painter(
         env: Env,
     ) {
         if (++ops > MAX_OPS) throw WidgetError("more than $MAX_OPS drawing calls in one frame")
+        // A buffer per nesting level, kept across frames: an op nested in a translate, clip or layer can't overwrite
+        // the numbers of the op around it.
+        if (depth == numbersByDepth.size) numbersByDepth += FloatArray(MAX_ARGS)
+        val v = numbersByDepth[depth++]
+        try {
+            drawOp(n, env, v)
+        } finally {
+            depth--
+        }
+    }
+
+    private fun DrawScope.drawOp(
+        n: WNode.Draw,
+        env: Env,
+        v: FloatArray,
+    ) {
         // The first argument of these is a value (points, text, a src, art); every other one is a number,
-        // read straight off the numeric fast path into a buffer every op shares. That's safe: an op reads
-        // its numbers before drawing the ops nested in it.
+        // read straight off the numeric fast path into [v].
         val values = if (n.op == "path" || n.op == "text" || n.op == "image" || n.op == "sprite") 1 else 0
         val first = if (values > 0) eval(n.args[0], env) else Null
-        val v = numbers
         for (i in values until n.args.size) v[i] = n.args[i].num(env, 0.0).toFloat()
         // Transforms take no paint: skip evaluating it (this runs per op, per frame).
         when (n.op) {
