@@ -33,8 +33,8 @@ data class SurfaceHit(
  * surface of its activity's SurfaceView. It runs on its own thread, paced by
  * vsync: each frame snapshots the scene under the server lock (no pixels
  * move under it), redraws only what changed (see [BufferDamage]), posts, and then tells the
- * clients the frame is done, so they draw at most once per display frame
- * and not at all while the window is hidden.
+ * clients the frame is done, so they draw at most once per display frame,
+ * 60 times a second at most, and not at all while the window is hidden.
  */
 class WindowRenderer(
     private val server: WaylandServer,
@@ -44,6 +44,7 @@ class WindowRenderer(
     private val handler = Handler(thread.looper)
     private var choreographer: Choreographer? = null
     private val frameRequested = AtomicBoolean(false)
+    private var lastFrame = 0L
 
     /** Guards [native]: a frame and the view's surface going away never overlap. */
     private val lock = ReentrantLock()
@@ -115,6 +116,12 @@ class WindowRenderer(
     }
 
     private fun frame(nanos: Long) {
+        // Too soon after the last: the next vsync, still requested, and the clients wait for it too.
+        if (nanos - lastFrame < MIN_INTERVAL) {
+            choreographer?.postFrameCallback(callback)
+            return
+        }
+        lastFrame = nanos
         frameRequested.set(false)
         lock.withLock {
             if (native == 0L) return
@@ -243,4 +250,13 @@ class WindowRenderer(
 
     /** Whether this window has a popup open; a tap elsewhere closes it. */
     val hasPopups get() = scene.any { it.inPopup }
+
+    private companion object {
+        /**
+         * At most 60 frames a second, whatever the screen's rate: Linux apps draw in software under proot, and on a
+         * 120 Hz screen following it took twice the CPU and battery. The least time between frames, less a quarter so
+         * a frame a little early still takes its vsync.
+         */
+        const val MIN_INTERVAL = 1_000_000_000L / 60 * 3 / 4
+    }
 }
