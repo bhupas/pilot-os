@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -64,6 +65,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -276,7 +278,7 @@ private fun Element(
             val gap = (p.observe("gap")?.num() ?: 4.0).dp
             val align = p.observe("align")?.toString()
             Column(
-                mod.then(if (p.observe("scroll")?.truthy == true) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+                mod.then(if (p.observe("scroll")?.truthy == true) Modifier.scrolls(rememberScrollState()) else Modifier),
                 verticalArrangement = vertical(p.observe("justify")?.toString(), gap),
                 horizontalAlignment =
                     when (align) {
@@ -488,6 +490,26 @@ private fun boxAlign(a: String?) =
         "bottomEnd" -> Alignment.BottomEnd
         else -> Alignment.TopStart
     }
+
+/**
+ * A Column's `scroll: true`. Inside something that already scrolls up and down it has no limit to its height, and
+ * Compose throws on a scroll measured so, which took home down (upstream's most reported Play crash). There it's as
+ * tall as its rows and what it's in scrolls.
+ */
+private fun Modifier.scrolls(state: ScrollState): Modifier =
+    layout { measurable, constraints ->
+        val bounded =
+            if (constraints.hasBoundedHeight) {
+                constraints
+            } else {
+                Constraints.fitPrioritizingWidth(constraints.minWidth, constraints.maxWidth, constraints.minHeight, UNBOUNDED_HEIGHT_PX)
+            }
+        val placeable = measurable.measure(bounded)
+        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    }.verticalScroll(state)
+
+/** Taller than any Column gets, and small enough to fit a Constraints next to any screen's width. */
+private const val UNBOUNDED_HEIGHT_PX = 1 shl 17
 
 private fun padding(v: Value?): PaddingValues? {
     val n = v?.num()
