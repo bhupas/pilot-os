@@ -16,6 +16,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
 import android.Manifest
 import android.app.TimePickerDialog
 import android.content.pm.PackageManager
@@ -86,6 +87,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -164,8 +169,16 @@ fun AgentChatScreen(
     DisposableEffect(session) { onDispose { Voice.stop() } }
     // How far it has come out of the bar, 0 to 1, on the app list's springs.
     val shown = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { shown.animateTo(1f, BarRise.open()) }
     var cardHeight by remember { mutableFloatStateOf(1f) }
+    // Once it's laid out and drawn (a long chat takes a moment to build), so it comes up from the bar rather than
+    // first showing part of the way up; never waiting long.
+    LaunchedEffect(Unit) {
+        withTimeoutOrNull(RISE_WAIT_MS) {
+            snapshotFlow { cardHeight > 1f }.first { it }
+            withFrameNanos { }
+        }
+        shown.animateTo(1f, BarRise.open())
+    }
     // Felt as the agent finishes, or stops to ask something.
     val haptics = rememberHaptics()
     var wasBusy by remember { mutableStateOf(session.thinking) }
@@ -315,7 +328,8 @@ fun AgentChatScreen(
                     // Taps on the chat don't reach the shade behind it.
                     .pointerInput(Unit) { detectTapGestures { } },
             ) {
-                Glass()
+                // The blur under where it comes to rest, sliding up with it: not blurred again every frame of the way.
+                Glass(drift = { Offset(0f, ((1f - shown.value.coerceIn(0f, 1f)) * cardHeight).roundToInt().toFloat()) })
                 Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
                     // The handle and the title, as the app list has them: a drag on them takes the chat down.
                     Column(
@@ -748,6 +762,9 @@ private fun Greeting(
 /** Between one starter row coming in and the next. */
 private const val STAGGER_MS = 35
 
+/** Longest the chat waits for its first layout and frame before it comes up anyway, in ms. */
+private const val RISE_WAIT_MS = 300L
+
 /** Earlier conversations, newest first; a tap brings one back into the chat. */
 @Composable
 private fun PastChats(
@@ -941,7 +958,8 @@ private fun Entry(
                 )
             }
         is ChatEntry.Assistant ->
-            Column(Modifier.fillMaxWidth()) {
+            // As a reply streams in, each new line rolls up into view rather than pushing the chat up a line at a time.
+            Column(Modifier.fillMaxWidth().animateContentSize(Motion.fastSpatial())) {
                 Markdown(entry.text, Modifier.fillMaxWidth().then(copies(entry.text)).padding(horizontal = 2.dp))
                 // Under a finished reply, as ChatGPT has them: copy it, and read it aloud (or stop it).
                 if (actions) ReplyActions(entry)
