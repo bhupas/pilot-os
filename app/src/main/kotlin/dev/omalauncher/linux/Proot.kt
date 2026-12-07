@@ -91,8 +91,9 @@ class Proot(
 
     /**
      * Resets what only lives as long as our process (guest processes die with
-     * it): /tmp, the runtime dir, a stale pacman lock. Writes the host-side
-     * stand-ins every guest command needs. Call once, before any guest runs.
+     * it): /tmp, the runtime dir, a stale pacman lock and the database entries
+     * of a pacman killed mid-install. Writes the host-side stand-ins every
+     * guest command needs. Call once, before any guest runs.
      */
     fun prepare() {
         discardTmp()
@@ -100,7 +101,7 @@ class Proot(
         runtimeDir.mkdirs()
         // proot skips a bind whose host directory is missing, and the guest would then write into the rootfs.
         for ((_, host) in dataBinds) host.mkdirs()
-        File(rootfs, "var/lib/pacman/db.lck").delete()
+        releasePacman()
         prepareRootfs()
         for (sub in listOf("devices/system/cpu", "class", "block", "bus", "dev", "fs", "kernel")) File(sysDir, sub).mkdirs()
         val shim = context.assets.open("bwrap-shim.sh").use { it.readBytes() }
@@ -215,8 +216,13 @@ class Proot(
     fun stop() {
         stopped = true
         killAll()
-        // A pacman killed mid-install leaves its lock, which would refuse the next one.
+        releasePacman()
+    }
+
+    /** What a pacman killed mid-install leaves: its lock, which would refuse the next one, and unfinished entries. */
+    private fun releasePacman() {
         File(rootfs, "var/lib/pacman/db.lck").delete()
+        Pacman.dropUnfinished(File(rootfs, "var/lib/pacman/local")).takeIf { it.isNotEmpty() }?.let { Log.w("proot", "unfinished pacman entries dropped: $it") }
     }
 
     /**
