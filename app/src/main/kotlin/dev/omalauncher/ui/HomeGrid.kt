@@ -1,6 +1,7 @@
 package dev.omalauncher.ui
 
 import androidx.compose.runtime.SideEffect
+import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.Stable
 import androidx.compose.foundation.pager.PagerState
 import android.os.SystemClock
@@ -645,11 +646,27 @@ internal fun HomeGrid(
                 }
             }
 
-            // The open folder, over the page it's on.
-            val openFolder = arrange.folder?.let { key -> pagesAt(pager.currentPage, pages, grid).firstNotNullOfOrNull { p -> itemsOn(p).firstOrNull { it.key == key } as? Folder } }
-            if (openFolder != null) {
-                val fg = FolderGeometry(width * per, grid.height, grid.cellW, grid.cellH, gap, openFolder.apps.size, density)
-                FolderPanel(openFolder, fg, render, onRename = { onRenameFolder(openFolder.key, it) }, carried = arrange.carry?.item?.key)
+            // The open folder, over the page it's on: it grows out of its tile and goes back into it.
+            val shown = pagesAt(pager.currentPage, pages, grid)
+            val openFolder = arrange.folder?.let { key -> shown.firstNotNullOfOrNull { p -> itemsOn(p).firstOrNull { it.key == key } as? Folder } }
+            val folderOpen = remember { Animatable(0f) }
+            LaunchedEffect(openFolder != null) { folderOpen.animateTo(if (openFolder != null) 1f else 0f, if (openFolder != null) Motion.spatial() else Motion.spatialExit()) }
+            val showing by remember { derivedStateOf { folderOpen.value > 0f } }
+            // The last one open stays while it closes, with the tile it goes back into.
+            val lastFolder = remember { arrayOfNulls<Pair<Folder, IntRect?>>(1) }
+            if (openFolder != null) lastFolder[0] = openFolder to layout.cell(openFolder.key)?.let { grid.screen(grid.rect(grid.fit(it, openFolder)), sideOf(openFolder.key, shown)) }
+            lastFolder[0]?.takeIf { openFolder != null || showing }?.let { (folder, tile) ->
+                val fg = FolderGeometry(width * per, grid.height, grid.cellW, grid.cellH, gap, folder.apps.size, density)
+                FolderPanel(
+                    folder,
+                    fg,
+                    render,
+                    onRename = { onRenameFolder(folder.key, it) },
+                    tile = tile,
+                    progress = { folderOpen.value },
+                    open = openFolder != null,
+                    carried = arrange.carry?.item?.key,
+                )
             }
 
             // The carried tile floats above the pager, so it stays put while pages turn, and above an open folder it's sorting.

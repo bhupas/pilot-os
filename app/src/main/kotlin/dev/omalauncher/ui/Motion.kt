@@ -86,6 +86,9 @@ internal object Motion {
     /** Positions and sizes: settles with the slightest overshoot. */
     fun <T> spatial(): SpringSpec<T> = spring(dampingRatio = 0.8f, stiffness = 380f)
 
+    /** Positions and sizes as something goes back where it came from: quicker than [spatial], with no overshoot. */
+    fun <T> spatialExit(): SpringSpec<T> = spring(stiffness = 700f)
+
     /** Small, quick moves: a press, a toggle's knob. */
     fun <T> fastSpatial(): SpringSpec<T> = spring(dampingRatio = 0.9f, stiffness = 1400f)
 }

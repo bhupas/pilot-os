@@ -21,6 +21,10 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
@@ -1277,7 +1281,15 @@ private fun AppList(
     var renaming by remember { mutableStateOf<String?>(null) }
     var adding by remember { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf<String?>(null) }
-    val openIt = { name: String -> openFolder = name }
+    // Where the open folder's icon is in the list's place, which it grows out of and goes back into.
+    var folderFrom by remember { mutableStateOf(TransformOrigin.Center) }
+    val frame = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val openIt = { name: String, at: Rect ->
+        frame[0]?.takeIf { it.isAttached }?.screenBounds()?.takeIf { it.width > 0f && it.height > 0f }?.let { box ->
+            folderFrom = TransformOrigin((at.center.x - box.left) / box.width, (at.center.y - box.top) / box.height)
+        }
+        openFolder = name
+    }
     val menuAt = { name: String, at: Rect -> folderMenu = name to at }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         // The letters run along the bottom, under the apps; the grid has the whole width.
@@ -1286,14 +1298,23 @@ private fun AppList(
         // The list starts near the card's top, under its title, so as many apps as fit show; scrolling takes the title away.
         val reach = maxHeight * 0.06f
         val androidRows = remember(entries, columns) { entries.map { it.slot }.chunked(columns) }
-        // Into a folder as into a page of settings: in from the side, and back out the way it came.
+        // A folder grows out of its icon as the list fades past it, and shrinks back into the icon over the list.
         AnimatedContent(
             open,
-            Modifier.fillMaxSize(),
+            Modifier.fillMaxSize().onPlaced { frame[0] = it },
             transitionSpec = {
-                val sign = if (targetState != null) 1 else -1
-                (slideInHorizontally(Motion.spatial()) { it / 8 * sign } + fadeIn(Motion.fade())) togetherWith
-                    (slideOutHorizontally(Motion.spatial()) { -it / 8 * sign } + fadeOut(Motion.fade()))
+                val pivot = folderFrom
+                val opening = targetState != null
+                val transform =
+                    if (opening) {
+                        (fadeIn(Motion.fade()) + scaleIn(Motion.spatial(), initialScale = FOLDER_FROM, transformOrigin = pivot)) togetherWith
+                            (fadeOut(Motion.fade()) + scaleOut(Motion.spatial(), targetScale = LIST_PAST, transformOrigin = pivot))
+                    } else {
+                        (fadeIn(Motion.fade()) + scaleIn(Motion.spatialExit(), initialScale = LIST_PAST, transformOrigin = pivot)) togetherWith
+                            (fadeOut(Motion.fade()) + scaleOut(Motion.spatialExit(), targetScale = FOLDER_FROM, transformOrigin = pivot))
+                    }
+                // The folder stays on top both ways.
+                transform.apply { targetContentZIndex = if (opening) 1f else -1f }
             },
             contentKey = { it?.name },
             label = "folder",
@@ -1421,6 +1442,10 @@ private fun AppList(
     adding?.let { name -> AddAppsSheet(runtime, name, pool) { adding = null } }
     picking?.let { name -> FolderIconSheet(runtime, name) { picking = null } }
 }
+
+/** How small an open folder starts out at its icon, and how far past its size the list grows as it fades behind it. */
+private const val FOLDER_FROM = 0.6f
+private const val LIST_PAST = 1.05f
 
 /** The strip's marks for the list's top (folders, the row and the launcher's apps), mini apps, web apps and Linux's apps, above A to Z. */
 private const val TOP = '★'
@@ -1880,7 +1905,7 @@ private fun androidx.compose.ui.layout.LayoutCoordinates.screenBounds() = Rect(p
 @Composable
 private fun FolderCell(
     folder: FolderSlot,
-    onOpen: (String) -> Unit,
+    onOpen: (String, Rect) -> Unit,
     onMenu: (String, Rect) -> Unit,
 ) {
     val press = remember { MutableInteractionSource() }
@@ -1895,7 +1920,7 @@ private fun FolderCell(
             .combinedClickable(
                 interactionSource = press,
                 indication = LocalIndication.current,
-                onClick = { onOpen(folder.name) },
+                onClick = { onOpen(folder.name, bounds) },
                 onLongClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     onMenu(folder.name, bounds)
@@ -1913,7 +1938,7 @@ private fun FolderCell(
 @Composable
 private fun FolderRow(
     folder: FolderSlot,
-    onOpen: (String) -> Unit,
+    onOpen: (String, Rect) -> Unit,
     onMenu: (String, Rect) -> Unit,
 ) {
     val press = remember { MutableInteractionSource() }
@@ -1929,7 +1954,7 @@ private fun FolderRow(
             .combinedClickable(
                 interactionSource = press,
                 indication = LocalIndication.current,
-                onClick = { onOpen(folder.name) },
+                onClick = { onOpen(folder.name, bounds) },
                 onLongClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     onMenu(folder.name, bounds)
