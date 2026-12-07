@@ -91,8 +91,10 @@ class Parser private constructor(
                     if (!top) fail("'$word' is only allowed at the top of the widget")
                     next()
                     val e = expr()
+                    val each = word == "on" && t.type == T.Ident && t.text == "each"
+                    if (each) next()
                     if (!t.isP("{")) fail("expected '{' with the statements to run: $word ... { ... }")
-                    decls += Decl.Trigger(word, e, handler(), start.pos)
+                    decls += Decl.Trigger(word, e, handler(), start.pos, each)
                 }
                 word == "if" -> items += ifItem()
                 word == "for" -> items += forItem()

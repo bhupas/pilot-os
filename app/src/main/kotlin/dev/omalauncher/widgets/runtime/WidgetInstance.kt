@@ -58,6 +58,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import java.io.File
@@ -79,7 +80,22 @@ interface Services {
         timeoutSeconds: Int,
         body: ByteArray? = null,
         method: String = "POST",
+        /** `pin:`: the only certificate trusted, by its SHA-256; a pinned request follows no redirects. */
+        pin: String? = null,
     ): ShellResult
+
+    /**
+     * A ws(...) source's connection: [opened] gets a way to send once it's open, and [onText] and [onBinary] run on
+     * its own thread. Returns when the connection ends, throws an IOException when it breaks.
+     */
+    suspend fun webSocket(
+        url: String,
+        headers: Map<String, String>,
+        pin: String?,
+        opened: ((String) -> Boolean) -> Unit,
+        onText: (String) -> Unit,
+        onBinary: () -> Unit,
+    ): Unit = throw java.io.IOException("WebSockets aren't available here")
 
     /** Encrypts a widget's secrets with a key that never leaves the phone; null when there's no key. */
     fun seal(plain: ByteArray): ByteArray? = null
@@ -382,6 +398,7 @@ class WidgetInstance(
         headers: Map<String, String>,
         slot: Int?,
         method: String,
+        pin: String?,
     ) {
         val json = if (body is Obj || body is Lst) Json.write(body) else null
         val bytes = (json ?: if (body == Null) "" else body.toString()).toByteArray()
@@ -389,7 +406,7 @@ class WidgetInstance(
         val scope = scope ?: return
         val n = slot?.let { posts.merge(it, 1, Int::plus) }
         scope.launch {
-            val r = services.http(url, sent, POST_TIMEOUT_S, bytes, method)
+            val r = services.http(url, sent, POST_TIMEOUT_S, bytes, method, pin)
             val ok = r.code in 200..299
             if (!ok && slot == null) report("post: ${if (r.code > 0) "HTTP ${r.code}" else "request failed"}: ${r.err}")
             if (slot != null && posts[slot] == n) {
@@ -556,7 +573,11 @@ class WidgetInstance(
                 val wasSecret = (old.program.globals.getOrNull(j) as? Global.State)?.secret == true
                 val isSecret = (g as? Global.State)?.secret == true
                 if ((wasSecret || isSecret) && (wasSecret != isSecret || old.program.secretHosts[g.name] != program.secretHosts[g.name])) return@forEachIndexed
-                if (j >= 0) write(i, old.read(j))
+                if (j < 0) return@forEachIndexed
+                // A connection of the old one's doesn't carry over: the new one connects anew.
+                val v = old.read(j)
+                val closed = (g as? Global.Source)?.takeIf { it.kind == "ws" && it.status }?.let { (v as? Obj)?.let { o -> Obj(o.fields + ("open" to bool(false))) } }
+                write(i, closed ?: v)
             }
         }
         // What triggers last saw, so saving the file doesn't run a `when` again for a condition that was already true.
@@ -623,6 +644,7 @@ class WidgetInstance(
                                         sample(g)
                                     }
                                 }
+                            g.kind == "ws" -> untilPaused(active, g) { listen(slot, g) }
                             g.kind == "stream" -> {
                                 val command = eval(g.arg!!, root, g.name).toString()
                                 // Off screen: stop listening (the process stops once nobody listens).
@@ -700,6 +722,103 @@ class WidgetInstance(
         return ended
     }
 
+    /** Each connected ws(...) source's way to send, by slot; set from its connection's thread. */
+    private val senders = ConcurrentHashMap<Int, (String) -> Boolean>()
+
+    /**
+     * A ws(...) source: connected while its page is live, again when its URL, headers or pin change, and after a drop,
+     * waiting a second and then longer each time it fails, up to a minute. Each message becomes its value, or `out`
+     * with `status`, and runs its `on x each` triggers in the order they came.
+     */
+    private suspend fun listen(
+        slot: Int,
+        g: Global.Source,
+    ) {
+        var out: Value = (read(slot) as? Obj)?.fields?.get("out") ?: Null
+
+        fun status(
+            open: Boolean,
+            err: String,
+        ) {
+            if (g.status) write(slot, Obj(mapOf("out" to out, "open" to bool(open), "err" to Str(err))))
+        }
+        val each = program.triggers.withIndex().filter { it.value.each == slot }
+        snapshotFlow {
+            val url = eval(g.arg!!, root, g.name)
+            val headers = (g.headers?.let { eval(it, root, g.name) } as? Obj)?.fields.orEmpty().mapValues { it.value.toString() }
+            Triple(url, headers, g.pin?.let { eval(it, root, g.name) }?.takeIf { it != Null }?.toString())
+        }.collectLatest { (url, headers, pin) ->
+            if (url == Null) return@collectLatest status(false, "")
+            val job = currentCoroutineContext()[Job]
+            var wait = WS_RETRY_MS
+            while (true) {
+                val began = System.currentTimeMillis()
+                var err = ""
+                // null: the connection opened.
+                val messages = WsInbox<Value?>(MAX_WS_QUEUE, MAX_WS_QUEUE_TEXT)
+                val binary = java.util.concurrent.atomic.AtomicBoolean()
+                try {
+                    coroutineScope {
+                        launch {
+                            var binaryTold = false
+                            messages.take({ report("${g.name}: messages came faster than the widget took them; the oldest were skipped") }) { m ->
+                                if (!binaryTold && binary.get()) {
+                                    binaryTold = true
+                                    report("${g.name}: the server sends binary messages, which ws(...) skips; only text ones become its value")
+                                }
+                                if (m == null) return@take status(true, "")
+                                if (g.status) {
+                                    out = m
+                                    status(true, "")
+                                } else {
+                                    write(slot, m)
+                                }
+                                sample(g)
+                                for ((i, t) in each) fire(i, t, listOf(m, Null))
+                            }
+                        }
+                        try {
+                            services.webSocket(
+                                url.toString(),
+                                headers,
+                                pin,
+                                opened = { send ->
+                                    if (job?.isActive != false) {
+                                        senders[slot] = send
+                                        messages.put(null, 0)
+                                    }
+                                },
+                                onText = { text -> messages.put(if (g.json) Json.parseOrText(text) else Str(text), text.length) },
+                                onBinary = { if (binary.compareAndSet(false, true)) messages.put(null, 0) },
+                            )
+                        } finally {
+                            messages.close()
+                        }
+                    }
+                } catch (e: java.io.IOException) {
+                    err = e.message ?: e.toString()
+                    if (!g.status) report("${g.name}: $err")
+                } finally {
+                    senders.remove(slot)
+                    status(false, err)
+                }
+                // A connection that held for a while starts over at a second; one failing again and again waits longer.
+                if (System.currentTimeMillis() - began > WS_STEADY_MS) wait = WS_RETRY_MS
+                delay(wait)
+                wait = (wait * 2).coerceAtMost(WS_MAX_RETRY_MS)
+            }
+        }
+    }
+
+    override fun send(
+        slot: Int,
+        message: Value,
+    ) {
+        val text = if (message is Obj || message is Lst) Json.write(message) ?: return report("send: a message with colors or functions in it isn't JSON") else message.toString()
+        val send = senders[slot] ?: return report("send: ${program.globals[slot].name} isn't connected")
+        if (!send(text)) report("send: ${program.globals[slot].name}'s connection is closing")
+    }
+
     /** Per trigger, what it last saw: the time an `at` ran for, whether a `when` held, the value an `on` had. */
     private val seen = arrayOfNulls<Value>(program.triggers.size)
 
@@ -716,6 +835,8 @@ class WidgetInstance(
         active: () -> Boolean,
     ) {
         program.triggers.forEachIndexed { i, t ->
+            // Run by their source's messages, see listen().
+            if (t.each != null) return@forEachIndexed
             scope.launch {
                 when (t.kind) {
                     "every" -> {
@@ -770,8 +891,12 @@ class WidgetInstance(
             windows[i] = now
             runs[i] = 0
         }
-        if (++runs[i] > MAX_TRIGGER_RUNS) {
-            if (runs[i] == MAX_TRIGGER_RUNS + 1) report("${t.kind} ran over $MAX_TRIGGER_RUNS times in a second; does it change what it watches?")
+        // Messages may come many to the second, but not without end.
+        val max = if (t.each != null) MAX_EACH_RUNS else MAX_TRIGGER_RUNS
+        if (++runs[i] > max) {
+            if (runs[i] == max + 1) {
+                report(if (t.each != null) "on … each ran over $max times in a second; the messages past that were skipped" else "${t.kind} ran over $max times in a second; does it change what it watches?")
+            }
             return
         }
         t.action.run(root, values)
@@ -938,6 +1063,19 @@ class WidgetInstance(
 
         /** Runs per trigger per second before it's held back. */
         private const val MAX_TRIGGER_RUNS = 10
+
+        /** Runs per `on x each` per second: one per message. */
+        private const val MAX_EACH_RUNS = 100
+
+        /** Messages a ws(...) source holds that its widget hasn't taken yet, and their characters in all. */
+        private const val MAX_WS_QUEUE = 256
+        private const val MAX_WS_QUEUE_TEXT = 2L shl 20
+
+        private const val WS_RETRY_MS = 1_000L
+        private const val WS_MAX_RETRY_MS = 60_000L
+
+        /** A connection that held this long starts its retries over at [WS_RETRY_MS]. */
+        private const val WS_STEADY_MS = 30_000L
 
         /** Distinct sprites kept per widget. */
         private const val MAX_SPRITES = 64

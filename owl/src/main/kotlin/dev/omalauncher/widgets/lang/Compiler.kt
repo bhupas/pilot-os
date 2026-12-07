@@ -22,7 +22,7 @@ class Compiler private constructor(
          * instead of failing on what they don't know. Bump it with every
          * addition a widget could depend on: nodes, properties, builtins.
          */
-        const val LEVEL = 12
+        const val LEVEL = 17
         private const val MAX_ASSET_BYTES = 2 shl 20
 
         fun compile(src: String): Program =
@@ -119,7 +119,15 @@ class Compiler private constructor(
                 // that declares it means the same here; a level with nothing listed has nothing new in this launcher.
                 // owl 12: tokens kept encrypted, which only go into requests, and the requests that send them. post(...) is
                 // Omalauncher's owl 8, which means something else here, so it comes with the secrets it sends.
-                listOf(SECRET, "Input.password", "post", POST_METHOD).associateWith { 12 }
+                listOf(SECRET, "Input.password", "post", POST_METHOD).associateWith { 12 } +
+                // owl 17: a server's own certificate trusted by its SHA-256, and WebSockets.
+                listOf(HTTP_PIN, "ws", "send", ON_EACH).associateWith { 17 }
+
+        /** `pin:` on http(...), post(...) or ws(...), named like this in [SINCE]. */
+        const val HTTP_PIN = "pin:"
+
+        /** `on x each { }`, named like this in [SINCE]. */
+        const val ON_EACH = "on … each"
 
         /** `state x = null secret`, named like this in [SINCE]. */
         const val SECRET = "secret"
@@ -599,7 +607,7 @@ class Compiler private constructor(
 
     private fun source(d: Decl.Source): Global.Source {
         val e = d.expr
-        if (d.status && !(e is Expr.Call && e.name in setOf("cmd", "http"))) fail("status only works on cmd(...) and http(...)", d.pos)
+        if (d.status && !(e is Expr.Call && e.name in setOf("cmd", "http", "ws"))) fail("status only works on cmd(...), http(...) and ws(...)", d.pos)
         if (d.optional) {
             if (!(e is Expr.Call && e.name in setOf("cmd", "stream", "file"))) fail("optional only works on cmd(...), stream(...) and file(...), which need Linux", d.pos)
             since("optional", d.pos)
@@ -611,11 +619,24 @@ class Compiler private constructor(
         val timeout = d.timeout?.let { constant(it, "timeout").num()?.toInt() } ?: 10
         return when {
             e is Expr.Call && e.name == "http" -> {
-                if (e.args.size !in 1..2 || e.named.isNotEmpty()) fail("http(\"https://...\") takes a URL and optionally a map of headers", e.pos)
+                if (e.args.size !in 1..2) fail("http(\"https://...\") takes a URL and optionally a map of headers", e.pos)
+                onlyNamed(e, "pin")
                 val url = ex(e.args[0], root)
                 (url.const as? Str)?.v?.let { if (!it.startsWith("https://") && !it.startsWith("http://")) fail("http takes an http:// or https:// URL", e.args[0].pos) }
-                commands += "http GET " + ((url.const as? Str)?.v ?: "(a URL built from widget values)")
-                Global.Source(d.name, "http", url, (every ?: 60.0).coerceAtLeast(5.0), d.json, timeout.coerceIn(1, 300), d.status, e.args.getOrNull(1)?.let { sending(it, root, e.args[0]) })
+                listUrl("http GET", e.args[0], root)
+                val headers = e.args.getOrNull(1)?.let { sending(it, root, e.args[0]) }
+                Global.Source(d.name, "http", url, (every ?: 60.0).coerceAtLeast(5.0), d.json, timeout.coerceIn(1, 300), d.status, headers, pin = pin(e, url, root))
+            }
+            e is Expr.Call && e.name == "ws" -> {
+                if (e.args.size !in 1..2) fail("ws(\"wss://...\") takes a URL and optionally a map of headers", e.pos)
+                if (d.every != null || d.timeout != null) fail("ws(...) listens for messages; it takes no every or timeout", d.pos)
+                onlyNamed(e, "pin")
+                since("ws", e.pos)
+                val url = ex(e.args[0], root)
+                (url.const as? Str)?.v?.let { if (!it.startsWith("wss://") && !it.startsWith("ws://")) fail("ws takes a ws:// or wss:// URL", e.args[0].pos) }
+                listUrl("websocket", e.args[0], root)
+                val headers = e.args.getOrNull(1)?.let { sending(it, root, e.args[0]) }
+                Global.Source(d.name, "ws", url, 0.0, d.json, 0, d.status, headers, pin = pin(e, url, root))
             }
             e is Expr.Call && e.name in setOf("cmd", "stream") -> {
                 if (e.args.size != 1 || e.named.isNotEmpty()) fail("${e.name}(\"command\") takes one command", e.pos)
@@ -642,7 +663,7 @@ class Compiler private constructor(
                 if (e.name == "notifications") commands += "read Android notifications (apps, titles and text)"
                 Global.Source(d.name, "android.${e.name}", null, (every ?: 60.0).coerceAtLeast(1.0), false, 0)
             }
-            else -> fail("a source is cmd(\"...\"), stream(\"...\"), http(\"...\"), file(\"...\"), clock, or android.${ANDROID.joinToString("/")}", e.pos)
+            else -> fail("a source is cmd(\"...\"), stream(\"...\"), http(\"...\"), ws(\"...\"), file(\"...\"), clock, or android.${ANDROID.joinToString("/")}", e.pos)
         }
     }
 
@@ -695,7 +716,14 @@ class Compiler private constructor(
                 ex(d.expr, root)
             }
         if (d.kind != "every" && expr.const != null) fail("${d.kind} needs a value that changes, like a state or a source", d.expr.pos)
-        return Trigger(d.kind, expr, handler(Handler(d.kind, d.stmts, d.pos), root, TRIGGER_PARAMS[d.kind].orEmpty()), d.pos)
+        val each =
+            if (d.each) {
+                since(ON_EACH, d.pos)
+                wsSlot(d.expr, root) ?: fail("on … each runs for every message of a ws(...) source, by its name: on feed each { ... }", d.expr.pos)
+            } else {
+                null
+            }
+        return Trigger(d.kind, expr, handler(Handler(d.kind, d.stmts, d.pos), root, TRIGGER_PARAMS[d.kind].orEmpty()), d.pos, each)
     }
 
     private fun component(d: Decl.Component): Component {
@@ -935,6 +963,7 @@ class Compiler private constructor(
                     is Stmt.Do -> {
                         val call = s.call as Expr.Call
                         if (call.name == "post") return@map post(call, inner, null)
+                        if (call.name == "send") return@map send(call, inner)
                         val arity = Builtins.actions[call.name] ?: fail("'${call.name}' isn't an action (${Builtins.actions.keys.joinToString()})", call.pos)
                         if (call.args.size !in arity) fail("${call.name} takes ${arity.first}-${arity.last} values", call.pos)
                         val args = call.args.map { ex(it, inner) }
@@ -968,7 +997,7 @@ class Compiler private constructor(
         slot: Int?,
     ): (Env) -> Unit {
         if (call.args.size !in 1..3) fail("post(\"https://...\", body, headers) takes a URL, optionally a body and a map of headers", call.pos)
-        for ((k, v) in call.named) if (k != "method") fail("post takes method:, and no other named arguments", v.pos)
+        onlyNamed(call, "pin", "method")
         since("post", call.pos)
         val method =
             call.named.firstOrNull { it.first == "method" }?.second?.let { m ->
@@ -978,17 +1007,92 @@ class Compiler private constructor(
             } ?: "POST"
         val url = ex(call.args[0], scope)
         (url.const as? Str)?.v?.let { if (!it.startsWith("https://") && !it.startsWith("http://")) fail("post takes an http:// or https:// URL", call.args[0].pos) }
-        commands += "http $method " + ((url.const as? Str)?.v ?: "(a URL built from widget values)")
+        listUrl("http $method", call.args[0], scope)
         val body = call.args.getOrNull(1)?.let { sending(it, scope, call.args[0]) }
         val headers = call.args.getOrNull(2)?.let { sending(it, scope, call.args[0]) }
+        val pin = pin(call, url, scope)
         return { env ->
             val target = url(env)
             // Like any action whose value hasn't loaded: a null URL sends nothing.
             if (target != Null) {
                 val fields = (headers?.invoke(env) as? Obj)?.fields.orEmpty().mapValues { it.value.toString() }
-                env.host.post(target.toString(), body?.invoke(env) ?: Null, fields, slot, method)
+                env.host.post(target.toString(), body?.invoke(env) ?: Null, fields, slot, method, pin?.invoke(env)?.takeIf { it != Null }?.toString())
             }
         }
+    }
+
+    /**
+     * Lists a request for the reviewer: each URL it can go to when they're written out, as in
+     * `token == null ? null : "https://api.example.com/x"`, else "(a URL built from widget values)".
+     */
+    private fun listUrl(
+        what: String,
+        e: Expr,
+        s: Scope,
+    ) {
+        val urls = urls(e, s)
+        if (urls == null) commands += "$what (a URL built from widget values)" else urls.forEach { commands += "$what $it" }
+    }
+
+    /** The URLs [e] can be, null where it sends nothing; null when one is put together from values. */
+    private fun urls(
+        e: Expr,
+        s: Scope,
+    ): List<String>? =
+        if (e is Expr.Cond) {
+            (urls(e.a, s) ?: return null) + (urls(e.b, s) ?: return null)
+        } else {
+            when (val c = ex(e, s).const) {
+                Null -> emptyList()
+                is Str -> listOf(c.v)
+                else -> null
+            }
+        }
+
+    /** `send(x, message)`: a message on the connection of the ws(...) source `x`. */
+    private fun send(
+        call: Expr.Call,
+        scope: Scope,
+    ): (Env) -> Unit {
+        if (call.args.size != 2 || call.named.isNotEmpty()) fail("send(source, message) takes a ws(...) source and a message", call.pos)
+        since("send", call.pos)
+        val slot = wsSlot(call.args[0], scope) ?: fail("send's first value is a ws(...) source, by its name: send(feed, {type: \"hello\"})", call.args[0].pos)
+        // A secret in the message goes where the source connects.
+        val name = globals[slot]!!.name
+        val url = (ast.body.decls.first { it is Decl.Source && it.name == name } as Decl.Source).expr.let { (it as Expr.Call).args[0] }
+        val message = sending(call.args[1], scope, url)
+        return { env -> env.host.send(slot, message(env)) }
+    }
+
+    /** The slot of the ws(...) source [e] names, if it names one. */
+    private fun wsSlot(
+        e: Expr,
+        scope: Scope,
+    ): Int? {
+        val name = (e as? Expr.Name)?.name ?: return null
+        val ref = lookup(name, scope) as? Ref.Slot ?: return null
+        return ref.index.takeIf { (globals[it] as? Global.Source)?.kind == "ws" }
+    }
+
+    private fun onlyNamed(
+        call: Expr.Call,
+        vararg allowed: String,
+    ) {
+        for ((k, v) in call.named) if (k !in allowed) fail("${call.name} takes ${allowed.joinToString(" and ") { "$it:" }}, and no other named arguments", v.pos)
+    }
+
+    /** `pin:` is the certificate's SHA-256 as hex, colons allowed, as openssl prints it. */
+    private fun pin(
+        call: Expr.Call,
+        url: Ev,
+        scope: Scope,
+    ): Ev? {
+        val e = call.named.firstOrNull { it.first == "pin" }?.second ?: return null
+        since(HTTP_PIN, e.pos)
+        (url.const as? Str)?.v?.let { if (!it.startsWith("https://") && !it.startsWith("wss://")) fail("pin: needs an https:// or wss:// URL", call.args[0].pos) }
+        val pin = ex(e, scope)
+        (pin.const as? Str)?.v?.let { if (Pins.normalize(it) == null) fail("pin: is a certificate's SHA-256 as 64 hex digits, like openssl x509 -noout -fingerprint -sha256 prints it", e.pos) }
+        return pin
     }
 
     // Expressions

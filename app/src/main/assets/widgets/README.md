@@ -60,7 +60,8 @@ that read it redraw. Properties are separated by newlines or `;`.
 |---|---|
 | `source x = cmd("...") every 5s` | runs a bash command in this Arch system; `x` is its output (stdout, trimmed). Add `json` to parse JSON output, `timeout 30s` to allow more than 10 s, `status` to get `{out, err, code, ok}` instead (see below), `optional` to let the widget work without Linux (see Without Linux). Output stops at 4 MB, and a command still writing then fails. Default interval: 60 s |
 | `source x = stream("...")` | a long-running command; every line it prints becomes the new value. Add `json` for JSON lines. At most 4 different streams run at once |
-| `source x = http("https://...") every 10m` | an HTTP GET from Android, no curl or shell needed. Takes `json`, `timeout` and `status` like cmd (with `status`, `code` is the HTTP status and `ok` means 2xx), and optionally headers: `http(url, {Accept: "application/json"})`. The response is capped at 1 MB and the interval at 5 s or more. A URL built from state is fetched again as soon as that state changes (once typing pauses), so a search box can drive it. Prefer it over `cmd("curl ...")` |
+| `source x = http("https://...") every 10m` | an HTTP GET from Android, no curl or shell needed. Takes `json`, `timeout` and `status` like cmd (with `status`, `code` is the HTTP status and `ok` means 2xx), and optionally headers: `http(url, {Accept: "application/json"})`; `pin:` trusts a server's own certificate (see Web APIs, owl 17). The response is capped at 1 MB and the interval at 5 s or more. A URL built from state is fetched again as soon as that state changes (once typing pauses), so a search box can drive it. Prefer it over `cmd("curl ...")` |
+| `source x = ws("wss://...")` | a WebSocket from Android: `x` is the server's latest message, `send(x, message)` talks back, and `on x each { }` runs for every message. Takes `json`, `status` (`{out, open, err}`), headers and `pin:` like `http`. See Web APIs (owl 17) |
 | `source x = file("~/.cache/x.json")` | a file in this system, read again whenever it changes (no polling, no shell). Add `json` to parse it. A missing file reads as `""`; at most 1 MB is read. Prefer it over `cmd("cat ...") every 5s` (owl 4) |
 | `source now = clock every 1s` | Unix time in seconds, with no shell involved. Use `fmtTime(now, "HH:mm")` |
 | `source bat = android.battery` | `{level, charging, status, temp, voltage, health, plugged, technology, cycles}` from Android, updated as it changes (`temp` in °C, `voltage` in V; `health`, `plugged`, `technology` and `cycles` are null when the phone doesn't say) |
@@ -81,7 +82,7 @@ that read it redraw. Properties are separated by newlines or `;`.
 | `asset logo = base64"iVBOR..."` | an embedded image (under 2 MB) for `Image { src: logo }`, so the widget is one self-contained file |
 | `requires { pacman: ["jq", "curl"] }` | packages the widget's commands need; see Dependencies |
 | `meta { description: "..."; version: "1.0"; license: "MIT"; category: "news" }` | needed to publish to the widget store (see Sharing) |
-| `meta { owl: 12 }` | the language version the widget needs (this launcher has 12; the default is 1). Older launchers say "update the launcher" instead of failing on what they don't know. `Terminal` needs 2, `sprite` 3, triggers, `file`, `Slider`, `Input`, `android.notifications`, `android.volume`, `volume` and `notification` need 4, and `screen { }`, `screen()`, `close()`, `screenWidth` and `screenHeight` need 5, `Input`'s `focus`, `sh()` and `corners` 6, `android.alarm`, `android.modes`, `torch`, `share` and `haptic` 7, `android.calendar` and `parseTime` 8 (from 8, text is Google Sans Flex unless `font: mono`), `addEvent`, `editEvent`, `deleteEvent`, `Sheet`, `if` in handlers and a screen's `onBack` 9, and `secret`, `post(...)` and `Input`'s `password` 12; using them without declaring it is an error. See Versions |
+| `meta { owl: 17 }` | the language version the widget needs (this launcher has 17; the default is 1). Older launchers say "update the launcher" instead of failing on what they don't know. `Terminal` needs 2, `sprite` 3, triggers, `file`, `Slider`, `Input`, `android.notifications`, `android.volume`, `volume` and `notification` need 4, and `screen { }`, `screen()`, `close()`, `screenWidth` and `screenHeight` need 5, `Input`'s `focus`, `sh()` and `corners` 6, `android.alarm`, `android.modes`, `torch`, `share` and `haptic` 7, `android.calendar` and `parseTime` 8 (from 8, text is Google Sans Flex unless `font: mono`), `addEvent`, `editEvent`, `deleteEvent`, `Sheet`, `if` in handlers and a screen's `onBack` 9, `secret`, `post(...)` and `Input`'s `password` 12, and `ws(...)`, `send(...)`, `on … each` and `pin:` 17; using them without declaring it is an error. See Versions |
 | `onTap: ...` | runs when the tile (not a button inside it) is tapped |
 | `screen { ... }` | a full-screen view of the widget, opened with `screen()`; see Screens (owl 5) |
 | `every 10s { ... }`, `at t { ... }`, `when c { ... }`, `on x { ... }` | statements that run without a tap; see Triggers |
@@ -114,6 +115,7 @@ Statements that run on their own, written like handlers, at the top of the widge
 | `at endsAt { ... }` | when the clock reaches `endsAt`, a Unix time in seconds, even while the page is off screen. Again for each new time; 0 or null means none. A time that passed while the launcher wasn't running runs at the next start, so set it to 0 in the statements. While the phone sleeps it can run a little late, when it wakes |
 | `when cond { ... }` | each time `cond` turns true, including when it's already true as the widget starts |
 | `on x { ... }` | each time `x` changes, with `value` (the new one) and `old`. Not for its first value, and null (loading) doesn't count as a change |
+| `on x each { ... }` | for every message of the `ws(...)` source `x`, in the order they came, repeats too, with `value` the message; at most 100 a second (owl 17) |
 
 ```owl
 widget "focus" {
@@ -255,6 +257,7 @@ which change nothing); other widgets keep their own intervals:
 | `app("gtk3-demo")` | starts a graphical Linux app |
 | `run("cmd")` | runs in the background (on its own shell, never retried), then refreshes this widget |
 | `x = run("cmd")` | the same, and puts the command's output into the state `x` when it finishes |
+| `send(x, message)` | sends a message on the `ws(...)` source `x`'s connection: a map or list as JSON, anything else as its text. Dropped, with an error, while it isn't connected (owl 17) |
 | `post("https://...", body, headers)` | sends an HTTP POST from Android: a map or list `body` goes as JSON, text as it is; `headers` is a map like `http(...)`'s. `x = post(...)` puts the answer into the state `x` when it arrives: `{code, ok, out, err}`, `out` parsed when it's JSON. `method: "PUT"`, `"PATCH"` or `"DELETE"` sends that instead. Never retried; a null URL sends nothing; a 2xx answer refreshes the widget's sources. See Web APIs (owl 12) |
 | `androidApp("org.pkg")` | opens an Android app by package name |
 | `copy(text)` | copies text to the Android clipboard |
@@ -633,6 +636,69 @@ Gate the source on the token with a `null` URL, as above: without it, the source
 next to a secret password. A secret is kept for the servers it was typed in for: when the file changes
 to send it to another one, or no longer calls it `secret`, the widget starts without it and asks again.
 
+### A server's own certificate
+
+A server on your network with a certificate of its own (self-signed, as a NAS, a router or a desktop app
+makes one) isn't trusted by Android. `pin:` on `http(...)`, `post(...)` or `ws(...)` trusts that one
+certificate, by its SHA-256, and nothing else, at whatever address it answers (owl 17):
+
+```owl
+widget "pc" {
+  meta { owl: 17 }
+  source pc = http("https://192.168.1.20:8759/api/status", {}, pin: "3F:A1:5C:0B:6E:2D:88:41:9A:C7:13:F0:52:BE:64:D9:07:A3:1E:C8:95:4F:2B:D6:70:18:E3:AC:59:06:B4:9C") every 10s json
+  Text { text: pc.hostname ?? "…" }
+}
+```
+
+The pin is what `openssl x509 -noout -fingerprint -sha256 -in cert.pem` prints, colons or not, and it
+can be a value, kept in a `persist` state. A server showing any other certificate fails with an error
+that says the SHA-256 it showed. A pinned request follows no redirects.
+
+### WebSockets
+
+A server that pushes what changes, like a home's lights, a price or a terminal, talks over a WebSocket.
+`ws(url)` is a source whose value is the server's latest message (owl 17); `send(source, message)` talks
+back on the same connection. It connects from Android while the widget's page shows (or its screen is
+open), closes when it doesn't, connects again when its URL, headers or pin change, and after it drops
+waits a second, then longer each time it fails, up to a minute. At most 8 are open at once, all
+widgets together. The URL is listed for review as `websocket wss://…`, and `pin:` trusts a server's
+own certificate as it does for `http`. Messages are text; a server's binary ones are skipped, and the
+widget says so. A server that speaks a subprotocol gets it as a header,
+`ws(url, {"Sec-WebSocket-Protocol": "graphql-transport-ws"})`.
+
+The value is the latest message, so it's what to show when each message says the whole state. When
+each one says what changed, an event or one line of a chat, `on x each { }` runs for every message, in
+the order they came, repeats too, with `value` the message; it may run 100 times a second, and a
+widget that can't keep up with 256 waiting loses the oldest. Answer a server's greeting there, too:
+
+```owl
+widget "home" {
+  meta { owl: 17 }
+  state token = null secret
+  state lights = 0
+  source ha = ws(token == null ? null : "wss://home.example.com/api/websocket") json status
+  on ha each {
+    if value.type == "auth_required" { send(ha, {type: "auth", access_token: token}) }
+    if value.type == "auth_ok" { send(ha, {id: 1, type: "subscribe_events", event_type: "state_changed"}) }
+    if value.type == "event" { lights = lights + 1 }
+  }
+  Column {
+    if token == null {
+      Text { text: "Sign in"; onTap: screen() }
+    } else {
+      Text { text: ha.open ? "${lights} changes" : (ha.err != "" ? ha.err : "connecting…") }
+    }
+  }
+  screen { Input { placeholder: "access token"; password: true; onSubmit: { token = value; close() } } }
+}
+```
+
+`when x.open { send(x, …) }` greets each new connection instead, for a server that waits to be spoken
+to first. With `status`, the source is `{out, open, err}`: `out` the last message, kept while it
+reconnects, `open` whether it's connected now, and `err` why it last failed (a refusal, a certificate,
+the server closing it with a code of its own). A secret goes into its headers or `send`'s message,
+and only to a `wss://` server.
+
 ## Versions
 
 `meta { owl: N }` is checked first: a launcher that has less than `N` asks to be updated. Then every
@@ -640,7 +706,7 @@ feature the widget uses must be at or below `N`; the Declarations table lists wh
 to 7 are the same as in Omalauncher, the launcher Pilot OS comes from; 8 and 9 are Pilot OS's own
 (calendar, sheets) and differ from Omalauncher's 8 and 9. From 10 on, a feature taken from Omalauncher
 keeps the level it has there, so a widget from Omalauncher's store that declares `owl: 12` for a secret
-means the same here. Levels with nothing listed (10 and 11 so far) are Omalauncher features Pilot OS
+means the same here. Levels with nothing listed (10, 11 and 13 to 16 so far) are Omalauncher features Pilot OS
 doesn't have: a widget using one fails to compile on that feature's name, and the store leaves it out.
 
 ## Without Linux

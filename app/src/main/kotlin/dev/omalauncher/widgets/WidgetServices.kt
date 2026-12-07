@@ -77,9 +77,23 @@ import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import javax.net.ssl.HttpsURLConnection
+import kotlin.concurrent.thread
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.suspendCancellableCoroutine
+import dev.omalauncher.WebSocket
+import dev.omalauncher.pin
+import dev.omalauncher.widgets.lang.Pins
 
 private const val MAX_HTTP_BYTES = 1 shl 20
 private const val MAX_REDIRECTS = 5
+
+/** Open at once, all widgets together. */
+private const val MAX_WEBSOCKETS = 8
 private val REDIRECTS = setOf(301, 302, 303, 307, 308)
 private const val NOTIFY_CHANNEL = "widgets"
 
@@ -524,9 +538,15 @@ class WidgetServices(
         timeoutSeconds: Int,
         body: ByteArray?,
         method: String,
+        pin: String?,
     ): ShellResult =
         withContext(Dispatchers.IO) {
             if (!url.startsWith("https://") && !url.startsWith("http://")) return@withContext ShellResult("", "not an http(s) URL: $url", -1)
+            val pinned =
+                pin?.let {
+                    if (!url.startsWith("https://")) return@withContext ShellResult("", "pin: needs an https:// URL: $url", -1)
+                    Pins.normalize(it) ?: return@withContext ShellResult("", "pin: isn't a SHA-256 (64 hex digits): $it", -1)
+                }
             try {
                 val start = URL(url)
                 var target = start
@@ -538,6 +558,7 @@ class WidgetServices(
                     val connection = target.openConnection() as HttpURLConnection
                     try {
                         connection.instanceFollowRedirects = false
+                        if (pinned != null) (connection as HttpsURLConnection).pin(pinned)
                         connection.connectTimeout = timeoutSeconds * 1000
                         connection.readTimeout = timeoutSeconds * 1000
                         connection.setRequestProperty("User-Agent", "pilot-os-widgets")
@@ -552,6 +573,8 @@ class WidgetServices(
                         val code = connection.responseCode
                         val location = connection.getHeaderField("Location")
                         if (code in REDIRECTS && location != null) {
+                            // The pin is for this one server; wherever else it points isn't known to be it.
+                            if (pinned != null) return@withContext ShellResult("", "a pinned request was redirected (to $location), not followed", -1)
                             val next = redirect(code, target, URL(target, location), sendMethod, sendBody)
                             target = next.url
                             sendMethod = next.method
@@ -574,6 +597,53 @@ class WidgetServices(
                 ShellResult("", "a header can't be sent: ${e.message ?: e}", -1)
             }
         }
+
+    override suspend fun webSocket(
+        url: String,
+        headers: Map<String, String>,
+        pin: String?,
+        opened: ((String) -> Boolean) -> Unit,
+        onText: (String) -> Unit,
+        onBinary: () -> Unit,
+    ) {
+        val pinned = pin?.let { Pins.normalize(it) ?: throw IOException("pin: isn't a SHA-256 (64 hex digits): $it") }
+        // Each holds a thread and a connection.
+        if (webSockets.incrementAndGet() > MAX_WEBSOCKETS) {
+            webSockets.decrementAndGet()
+            throw IOException("over $MAX_WEBSOCKETS WebSockets are open at once on the pages around this one")
+        }
+        try {
+            val socket = AtomicReference<WebSocket?>()
+            val gone = AtomicBoolean()
+            suspendCancellableCoroutine { cont ->
+                cont.invokeOnCancellation {
+                    gone.set(true)
+                    socket.get()?.close(1001)
+                }
+                thread(name = "owl-ws", isDaemon = true) {
+                    try {
+                        val ws = WebSocket.connect(url, headers, pinned)
+                        socket.set(ws)
+                        if (gone.get()) return@thread ws.cancel()
+                        // Handlers send on the main thread; WebSocket writes on a thread of its own.
+                        opened(ws::send)
+                        val closed = ws.listen(onText) { onBinary() }
+                        // Going away (a server restarting) or no code is how a connection ends; anything else says why.
+                        if (closed.code !in setOf(1000, 1001, 1005)) {
+                            throw IOException("the server closed it with ${closed.code}" + closed.reason.ifEmpty { null }?.let { ": $it" }.orEmpty())
+                        }
+                        cont.resume(Unit)
+                    } catch (e: Exception) {
+                        cont.resumeWithException(e as? IOException ?: IOException(e.message ?: e.toString(), e))
+                    }
+                }
+            }
+        } finally {
+            webSockets.decrementAndGet()
+        }
+    }
+
+    private val webSockets = AtomicInteger()
 
     override fun seal(plain: ByteArray) = SecretBox.seal(plain)
 

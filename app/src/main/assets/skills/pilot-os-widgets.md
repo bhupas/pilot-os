@@ -20,7 +20,7 @@ anything: choose sensible defaults and say what you chose.
   puts a new one on home and in the app list and search. Tell the user it's a widget on home that
   opens as a mini app.
 - Start with `meta { owl: 9; icon: "💧"; description: "..." }`, or the level of the newest feature
-  it uses (12 for `post` and secrets). Give every mini app its own icon:
+  it uses (12 for `post` and secrets, 17 for `ws(...)` and `pin:`). Give every mini app its own icon:
   one emoji that says what it is (`"💧"` water, `"🧾"` expenses, `"🏋️"` workouts), shown on a tile
   as the launcher's own icons are. The launcher's glyph names work too (`notes`, `math`,
   `calendar`, `timer`, `counter`, `music`, `weather`, `web`, `battery`, `terminal`, `agent`,
@@ -169,6 +169,9 @@ if sheet {
   on the phone, never written into the file: it's kept encrypted and may only go into `http`'s and
   `post`'s headers and body at a written-out `https://` server, or `token == null` checks. Gate the
   source with `http(token == null ? null : "https://...", {Authorization: "Bearer ${token}"})`.
+  A server that pushes: `source x = ws("wss://...") json status`, `send(x, message)` and
+  `on x each { }` for every message; a server's own certificate: `pin: "<sha256>"` on
+  `http`, `post` or `ws` (owl 17).
 - **Shell commands** (`cmd(...)`, `run(...)`): declare their packages in
   `requires { pacman: ["jq"] }` and install them with `pacman -S --needed --noconfirm jq`.
 

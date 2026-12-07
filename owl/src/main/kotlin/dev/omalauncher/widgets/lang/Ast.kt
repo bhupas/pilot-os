@@ -224,6 +224,8 @@ sealed interface Decl {
         val expr: Expr,
         val stmts: List<Stmt>,
         override val pos: Int,
+        /** `on x each { }`: for every message of the ws(...) source `x` (owl 17). */
+        val each: Boolean = false,
     ) : Decl {
         override val name get() = kind
     }

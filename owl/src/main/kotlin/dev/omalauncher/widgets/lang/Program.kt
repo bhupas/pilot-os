@@ -41,6 +41,14 @@ interface Host {
         headers: Map<String, String>,
         slot: Int?,
         method: String,
+        /** `pin:`, the server's certificate's SHA-256. */
+        pin: String? = null,
+    ) {}
+
+    /** `send(x, message)`: [message] on the connection of the ws(...) source in [slot]. */
+    fun send(
+        slot: Int,
+        message: Value,
     ) {}
 
     /** `x = run("...")` in a handler: runs [command] and writes its output to [slot] when it finishes. */
@@ -252,6 +260,8 @@ sealed interface Global {
         val headers: Ev? = null,
         /** cmd, stream or file that runs only while Linux is installed, and stays null until then. */
         val optional: Boolean = false,
+        /** http(...) or ws(...)'s `pin:`: the one certificate trusted, by its SHA-256 (owl 17). */
+        val pin: Ev? = null,
     ) : Global
 
     class State(
@@ -296,6 +306,8 @@ class Trigger(
     val expr: Ev,
     val action: Action,
     val pos: Int,
+    /** `on x each`: the slot of the ws(...) source whose every message runs it, rather than each change of [expr]. */
+    val each: Int? = null,
 )
 
 class Program(

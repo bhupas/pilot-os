@@ -39,8 +39,16 @@ internal class RecordingHost(
         headers: Map<String, String>,
         slot: Int?,
         method: String,
+        pin: String?,
     ) {
-        actions += "post $slot $url $body $headers" + if (method != "POST") " $method" else ""
+        actions += "post $slot $url $body $headers" + (if (method != "POST") " $method" else "") + (pin?.let { " pin $it" } ?: "")
+    }
+
+    override fun send(
+        slot: Int,
+        message: Value,
+    ) {
+        actions += "send $slot $message"
     }
 
     override val budget = Budget(10_000)
