@@ -810,6 +810,15 @@ private fun Detail(
         when {
             busy != null -> BasicText(sentenceCase(busy), style = Mono.copy(color = Palette.muted))
             !e.supported -> BasicText("Needs a newer version of the launcher: update it to add this widget", style = Mono.copy(color = Palette.red, fontSize = TextSize.Small))
+            // Updating writes the store's file over the user's or their agent's edits: they decide knowing that.
+            update && market.edited(e) ->
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    BasicText(
+                        if (installed?.sha256 == null) "It may have your changes, and updating replaces them" else "You changed it, and updating replaces your changes",
+                        style = Mono.copy(color = Palette.red, fontSize = TextSize.Small),
+                    )
+                    PrimaryButton("update anyway ${installed?.version} → ${e.version}", onClick = onInstall)
+                }
             update -> PrimaryButton("update ${installed?.version} → ${e.version}", onClick = onInstall)
             installed != null -> OnHome()
             else -> PrimaryButton("add to page $page", onClick = onInstall)

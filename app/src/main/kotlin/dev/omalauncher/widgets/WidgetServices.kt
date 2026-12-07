@@ -78,6 +78,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 private const val MAX_HTTP_BYTES = 1 shl 20
+private const val MAX_REDIRECTS = 5
+private val REDIRECTS = setOf(301, 302, 303, 307, 308)
 private const val NOTIFY_CHANNEL = "widgets"
 
 /** Actions that leave the widget's sources as they were, so no refresh follows them. */
@@ -523,20 +525,33 @@ class WidgetServices(
         withContext(Dispatchers.IO) {
             if (!url.startsWith("https://") && !url.startsWith("http://")) return@withContext ShellResult("", "not an http(s) URL: $url", -1)
             try {
-                val connection = URL(url).openConnection() as HttpURLConnection
-                try {
-                    connection.connectTimeout = timeoutSeconds * 1000
-                    connection.readTimeout = timeoutSeconds * 1000
-                    connection.setRequestProperty("User-Agent", "pilot-os-widgets")
-                    headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
-                    val code = connection.responseCode
-                    val stream = if (code >= 400) connection.errorStream else connection.inputStream
-                    // Widgets show a few values; a runaway response mustn't fill memory.
-                    val body = stream?.use { String(readAtMost(it, MAX_HTTP_BYTES), Charsets.UTF_8) }.orEmpty()
-                    if (code in 200..299) ShellResult(body.trimEnd(), "", code) else ShellResult(body.trimEnd(), connection.responseMessage.orEmpty(), code)
-                } finally {
-                    connection.disconnect()
+                val start = URL(url)
+                var target = start
+                // Followed here rather than by HttpURLConnection, which would take the widget's headers (an API key, a
+                // secret) along to whatever server a redirect names: they go only to the server the widget wrote out.
+                repeat(MAX_REDIRECTS + 1) {
+                    val connection = target.openConnection() as HttpURLConnection
+                    try {
+                        connection.instanceFollowRedirects = false
+                        connection.connectTimeout = timeoutSeconds * 1000
+                        connection.readTimeout = timeoutSeconds * 1000
+                        connection.setRequestProperty("User-Agent", "pilot-os-widgets")
+                        if (origin(target) == origin(start)) headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
+                        val code = connection.responseCode
+                        val location = connection.getHeaderField("Location")
+                        if (code in REDIRECTS && location != null) {
+                            target = redirect(target, URL(target, location))
+                            return@repeat
+                        }
+                        val stream = if (code >= 400) connection.errorStream else connection.inputStream
+                        // Widgets show a few values; a runaway response mustn't fill memory.
+                        val body = stream?.use { String(readAtMost(it, MAX_HTTP_BYTES), Charsets.UTF_8) }.orEmpty()
+                        return@withContext if (code in 200..299) ShellResult(body.trimEnd(), "", code) else ShellResult(body.trimEnd(), connection.responseMessage.orEmpty(), code)
+                    } finally {
+                        connection.disconnect()
+                    }
                 }
+                ShellResult("", "too many redirects", -1)
             } catch (e: IOException) {
                 ShellResult("", e.message ?: e.toString(), -1)
             }
@@ -644,4 +659,17 @@ class WidgetServices(
             }.onFailure { Log.w("widgets", "cannot add to the calendar", it) }
         }
     }
+}
+
+/** A URL's scheme, host and port: a redirect that keeps them keeps the widget's headers. */
+internal fun origin(u: URL) = Triple(u.protocol, u.host.lowercase(), if (u.port == -1) u.defaultPort else u.port)
+
+/** Where a redirect from [from] to [to] goes. Throws when it isn't followed: to a URL that isn't http(s), or from https down to http. */
+internal fun redirect(
+    from: URL,
+    to: URL,
+): URL {
+    if (to.protocol != "https" && to.protocol != "http") throw IOException("redirected to a URL that isn't http(s), not followed")
+    if (from.protocol == "https" && to.protocol == "http") throw IOException("redirected from https to http (${to.host}), not followed")
+    return to
 }

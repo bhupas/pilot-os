@@ -12,11 +12,13 @@ import dev.omalauncher.widgets.lang.Obj
 import dev.omalauncher.widgets.lang.Value
 import dev.omalauncher.widgets.lang.bool
 import dev.omalauncher.widgets.lang.num
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlin.math.roundToInt
 
@@ -63,7 +65,11 @@ class Volume(
                 context.unregisterReceiver(receiver)
                 context.contentResolver.unregisterContentObserver(observer)
             }
-        }.conflate().map { value() }.distinctUntilChanged()
+        }.conflate()
+            .map { value() }
+            // Each read asks the audio service, which can keep a busy phone's main thread waiting into an ANR.
+            .flowOn(Dispatchers.IO)
+            .distinctUntilChanged()
 
     /** volume(50) sets the level in percent; "up", "down", "mute", "unmute" and "toggle" step or mute it. */
     fun control(arg: Value) {
