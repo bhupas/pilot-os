@@ -90,11 +90,15 @@ class Selection(
 
     private var source: DataSource? = null
 
+    /** Text offered ahead of the clipboard for one paste, see [insert]. */
+    private var once: String? = null
+
     /** The system clip's [SystemClipboard.stamp] while [source] was current: a different one means Android copied since. */
     private var stamp = 0L
 
     fun set(source: DataSource?) {
         if (source === this.source) return
+        once = null
         this.source?.cancel()
         this.source = source
         stamp = system?.stamp() ?: 0L
@@ -115,6 +119,7 @@ class Selection(
 
     /** Sends the selection to [client], which is about to get keyboard focus. */
     fun focusChanged(client: Client) {
+        once = null
         refresh()
         offer(client)
     }
@@ -130,6 +135,21 @@ class Selection(
         return false
     }
 
+    /**
+     * Offers [text] to the focused window for its next paste, leaving the clipboard as it is:
+     * a paste key right after pastes it, then the clipboard is offered again.
+     */
+    fun insert(text: String) {
+        once = text
+        offerToFocus()
+    }
+
+    /** The paste [insert] was for has asked for its text. */
+    fun inserted() {
+        once = null
+        offerToFocus()
+    }
+
     fun offerToFocus() {
         server.input.keyboardFocus?.let { offer(it.client) }
     }
@@ -137,12 +157,14 @@ class Selection(
     fun offer(client: Client) {
         val devices = client.all(DataDevice::class.java)
         if (devices.isEmpty()) return
-        val src = source
+        val once = once
+        val src = source.takeIf { once == null }
         val system = system
         // Android's clipboard is always offered: whether it has text can't be told reliably
         // here (Android hides it from a window that's just getting focus), so a paste finds out.
         val mimes =
             when {
+                once != null -> TEXT_MIMES
                 src != null -> src.mimes.toList()
                 system != null -> TEXT_MIMES + runCatching { system.extraMimes() }.getOrDefault(emptyList())
                 else -> null
@@ -152,7 +174,7 @@ class Selection(
                 d.send(d.event(5).obj(0))
                 continue
             }
-            val offer = client.register(DataOffer(client, client.newServerId(), d.version, src, this))
+            val offer = client.register(DataOffer(client, client.newServerId(), d.version, src, this, once))
             d.send(d.event(0).int(offer.id))
             for (m in mimes) offer.send(offer.event(0).string(m))
             d.send(d.event(5).obj(offer.id))
@@ -205,20 +227,21 @@ class Selection(
         }
     }
 
-    /** Writes Android's clipboard as [mime] to [fd] for a paste, then closes it: its text, or an image or files. */
+    /** Writes [text], or else Android's clipboard as [mime], to [fd] for a paste, then closes it: its text, or an image or files. */
     fun paste(
         mime: String?,
         fd: Int,
+        text: String? = null,
     ) {
         val system = system
         thread(name = "wl-clip-write", isDaemon = true) {
             ParcelFileDescriptor.AutoCloseOutputStream(ParcelFileDescriptor.adoptFd(fd)).use { out ->
                 // The client may stop reading early (EPIPE): nothing to do about it.
-                if (mime != null && mime !in TEXT_MIMES) {
+                if (text == null && mime != null && mime !in TEXT_MIMES) {
                     runCatching { system?.write(mime, out) }.onFailure { Log.w(TAG, "pasting $mime failed", it) }
                     return@thread
                 }
-                val text = runCatching { system?.text() }.getOrNull() ?: return@thread
+                val text = text ?: runCatching { system?.text() }.getOrNull() ?: return@thread
                 runCatching { out.write(text.toByteArray()) }
             }
         }
@@ -321,13 +344,14 @@ class DataDevice(
     }
 }
 
-/** The selection as offered to one client: [source]'s data, or Android's clipboard text when it's null. */
+/** The selection as offered to one client: [text] from [Selection.insert], else [source]'s data, or Android's clipboard when it's null. */
 class DataOffer(
     client: Client,
     id: Int,
     version: Int,
     private val source: DataSource?,
     private val selection: Selection,
+    private val text: String? = null,
 ) : Resource(client, id, version) {
     override val iface = "wl_data_offer"
 
@@ -341,6 +365,10 @@ class DataOffer(
                 val fd = args.fd()
                 if (fd < 0) return
                 when {
+                    text != null -> {
+                        selection.paste(mime, fd, text)
+                        selection.inserted()
+                    }
                     source == null -> selection.paste(mime, fd)
                     source.cancelled -> Native.close(fd)
                     else -> source.send(source.event(1).string(mime).fd(fd, close = true))
@@ -424,8 +452,8 @@ class AndroidClipboard(
         }
     }
 
-    /** Copies a pasted file where the guest can read it; its guest path, or null. */
-    private fun stage(
+    /** Copies a pasted file (or an image the keyboard inserts) where the guest can read it; its guest path, or null. */
+    fun stage(
         uri: android.net.Uri,
         type: String,
     ): String? {

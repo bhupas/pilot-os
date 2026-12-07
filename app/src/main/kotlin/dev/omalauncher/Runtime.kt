@@ -43,6 +43,7 @@ import dev.omalauncher.linux.defaultApps
 import dev.omalauncher.linux.loadLinuxApps
 import dev.omalauncher.linux.matches
 import dev.omalauncher.linux.resolveLinuxIcon
+import dev.omalauncher.linux.rootFlags
 import dev.omalauncher.linux.run
 import dev.omalauncher.linux.shellQuote
 import dev.omalauncher.theme.Style
@@ -138,6 +139,7 @@ class Runtime(
             LauncherData.GUEST_MANIFEST,
             listOf(
                 { defaultApps(proot.applications) },
+                { rootFlags(proot.home) },
                 { bundledIcons(context, proot.home) },
                 openBridge::managed,
                 androidBridge::managed,
@@ -430,9 +432,8 @@ class Runtime(
 
     /** The foreground service keeps the process, and with it Linux, alive; only while Linux is installed or installing. */
     private fun setService(on: Boolean) {
-        val intent = Intent(context, LinuxService::class.java)
         // Android 12+ refuses a foreground service started from the background; the work then goes on without it.
-        if (on) runCatching { context.startForegroundService(intent) }.onFailure { Log.w(TAG, "cannot start the service", it) } else context.stopService(intent)
+        runCatching { LinuxService.set(context, on) }.onFailure { Log.w(TAG, "cannot start the service", it) }
     }
 
     /** Guest configs follow the theme and the installed agents; only while there is a guest. Off the main thread: it hashes every file. */
@@ -456,7 +457,9 @@ class Runtime(
 
                     override fun hostFile(guestPath: String) = proot.hostFile(guestPath)
                 }
-            synchronized(server) { server.selection.system = AndroidClipboard(context, server::clipboardChanged, guestFiles) }
+            val clipboard = AndroidClipboard(context, server::clipboardChanged, guestFiles)
+            synchronized(server) { server.selection.system = clipboard }
+            keyboard.saveImage = clipboard::stage
             context.registerComponentCallbacks(
                 object : ComponentCallbacks {
                     override fun onConfigurationChanged(newConfig: Configuration) = updateOutput()

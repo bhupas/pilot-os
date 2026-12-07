@@ -145,13 +145,16 @@ class SystemUpdates(
     suspend fun updateAll(): Boolean {
         if (job is JobState.Working) return false
         job = JobState.Working("waiting", emptyList())
+        // mise's too, as agents install and remove with it: mise's first, as agent jobs never take pacman's.
         val ok =
-            pacman.lock.withLock {
-                withContext(Dispatchers.IO) {
-                    job = JobState.Working("updating", emptyList())
-                    val (ok, tail) = proot.runJob(UPDATE_SCRIPT) { job = JobState.Working("updating", it) }
-                    job = if (ok) JobState.Idle else JobState.Failed(tail.toList())
-                    ok
+            agents.lock.withLock {
+                pacman.lock.withLock {
+                    withContext(Dispatchers.IO) {
+                        job = JobState.Working("updating", emptyList())
+                        val (ok, tail) = proot.runJob(UPDATE_SCRIPT) { job = JobState.Working("updating", it) }
+                        job = if (ok) JobState.Idle else JobState.Failed(tail.toList())
+                        ok
+                    }
                 }
             }
         // Agents may have changed, and what's left to update is worth knowing either way.
@@ -184,9 +187,13 @@ class SystemUpdates(
             true
             """.trimIndent()
 
-        /** Databases refreshed (-Syy) even if pacman thinks they're current: mirrors lag each other. */
+        /**
+         * Databases refreshed (-Syy) even if pacman thinks they're current: mirrors lag each other. The old
+         * versions go even when one tool fails to upgrade, or every updated agent stays installed twice
+         * (1.1 GB); the tool that failed keeps its old version, since its config still selects it.
+         */
         val UPDATE_SCRIPT =
             "pacman -Syyu --noconfirm && $CLEAN_PACMAN_CACHE && " +
-                "if command -v mise >/dev/null; then mise upgrade && mise prune -y && mise cache clear; fi"
+                "if command -v mise >/dev/null; then mise upgrade; ok=\$?; $MISE_PRUNE; $MISE_CLEANUP; [ \$ok -eq 0 ]; fi"
     }
 }

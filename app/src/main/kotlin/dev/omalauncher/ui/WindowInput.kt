@@ -105,7 +105,7 @@ private suspend fun PointerInputScope.handlePointer(
             }
             if (scrolling) {
                 val d = c.position - last
-                wm.scroll(-d.x / wm.scaleOf(window), -d.y / wm.scaleOf(window), AXIS_SOURCE_FINGER)
+                wm.scroll(-d.x / hit.scale, -d.y / hit.scale, AXIS_SOURCE_FINGER)
             }
             last = c.position
         }
@@ -138,7 +138,7 @@ private suspend fun AwaitPointerEventScope.touches(
                 }
                 start != null && at != null -> {
                     c.consume()
-                    val d = (c.position - start) / wm.scaleOf(window).toFloat()
+                    val d = (c.position - start) / at.scale
                     wm.touchMotion(id, at.x + d.x, at.y + d.y)
                 }
                 c.pressed && !c.previousPressed && !c.isConsumed -> {

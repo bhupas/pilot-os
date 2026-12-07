@@ -7,7 +7,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.omalauncher.upgrade.Managed
 import dev.omalauncher.upgrade.Policy
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
@@ -42,6 +45,24 @@ val AGENTS =
         Agent("agy", "Antigravity", "Google's Gemini coding agent", "antigravity-cli"),
         Agent("pi", "Pi", "Minimal, extensible coding agent", "pi"),
     )
+
+/**
+ * `mise prune -y`, but deleting the unused versions itself first: under proot, mise can't delete a version
+ * with a hard link in it (OpenCode's npm postinstall makes one), stops at "Directory not empty", and leaves
+ * 255 MB behind. `mise ls --prunable` keeps versions a running program started from, like prune does.
+ * proot's stand-in for the hard link (`.l2s.*`) can come back while the first `rm -rf` empties the folder, so
+ * it tries up to three times.
+ */
+const val MISE_PRUNE =
+    "{ mise ls --prunable --json | sed -n 's/.*\"install_path\": \"\\([^\"]*\\)\".*/\\1/p' | " +
+        "while read -r p; do case \"\$p\" in */mise/installs/*) for i in 1 2 3; do rm -rf \"\$p\" 2>/dev/null && break; done ;; esac; done; " +
+        "mise prune -y; }"
+
+/**
+ * Downloads and caches are only needed during installs and upgrades; storage on phones is tight. npm-backed
+ * agents leave npm's cache behind too (125 MB after one update).
+ */
+const val MISE_CLEANUP = "mise cache clear && rm -rf ~/.local/share/mise/downloads ~/.npm/_cacache"
 
 /**
  * Where agents start, in the guest. Claude Code asks whether to trust a folder before its first session there,
@@ -141,17 +162,23 @@ class AgentStore(
         }.onFailure { Log.w("agents", "cannot save the default agent", it) }
     }
 
-    suspend fun install(agent: Agent) =
-        run(agent, "installing") { installScript(agent) }.also { ok -> if (ok) onInstalled(agent) }
+    /**
+     * The install runs on after its screen closes, which cancels this (the blocking job ignores that), so what
+     * mise left is read in finally: a finished install shows up without a restart.
+     */
+    suspend fun install(agent: Agent): Boolean =
+        try {
+            run(agent, "installing") { installScript(agent) }
+        } finally {
+            if (isInstalled(agent)) onInstalled(agent)
+        }
 
     /** Installs [agent] with mise, bootstrapping mise itself if needed. */
     fun installScript(agent: Agent) =
         buildString {
             if (!mise.exists()) append("curl -fsSL https://mise.run | sh && ")
             if (agent.pkg.startsWith("npm:")) append("mise use -g node@lts && ")
-            append("mise use -g ${shellQuote(agent.pkg)}")
-            // Downloads are only needed during install; storage on phones is tight.
-            append(" && mise cache clear && rm -rf ~/.local/share/mise/downloads")
+            append("mise use -g ${shellQuote(agent.pkg)} && $MISE_CLEANUP")
         }
 
     /** Call after [installScript] succeeded: makes the agent show up in the drawer. */
@@ -160,12 +187,20 @@ class AgentStore(
         onChanged()
     }
 
-    suspend fun remove(agent: Agent) =
-        run(agent, "removing") { "mise unuse -g ${shellQuote(agent.pkg)} && mise prune -y" }
-            .also {
-                refresh()
-                onChanged()
-            }
+    suspend fun remove(agent: Agent): Boolean =
+        try {
+            run(agent, "removing") { "mise unuse -g ${shellQuote(agent.pkg)} && $MISE_PRUNE" }
+        } finally {
+            // Also when its screen closed while mise worked, as with install.
+            refresh()
+            onChanged()
+        }
+
+    /**
+     * mise locks its config and its installs while it works, and a second `mise use` at the same time fails on
+     * the lock: installs, removals and system updates take this first, one at a time, the others waiting.
+     */
+    val lock = Mutex()
 
     /** Drawer entries for the installed agents, with their logos (see [bundledIcons]); each opens in a terminal in [AGENT_HOME]. */
     fun managed(): List<Managed> =
@@ -179,8 +214,11 @@ class AgentStore(
     /**
      * Codex starts a shared background server and reads its start time with `ps`; when that fails, Codex
      * refuses to start ("failed to read start time for pid-managed app server", rerun with --no-daemon).
-     * Proot kills that server with its window anyway, so don't start it. A system layer, so the user's
-     * ~/.codex/config.toml stays theirs and can turn it back on.
+     * Proot kills that server with its window anyway, so don't start it. Codex's sandbox can't run either:
+     * before calling bwrap it looks up its socket directory in /proc/self/mountinfo, which is Android's
+     * under proot, and fails every command ("cannot establish app-server socket mount isolation"). The
+     * bwrap shim drops the sandbox anyway, so full access is what Codex already had. A system layer, so
+     * the user's ~/.codex/config.toml stays theirs and can change both.
      */
     private fun codexConfig() =
         if (installed.none { it.bin == "codex" }) {
@@ -188,7 +226,7 @@ class AgentStore(
         } else {
             listOf(
                 Managed.text(File(proot.rootfs, "etc/codex/config.toml"), Policy.Owned) {
-                    "# Written by the launcher.\n[features]\ndaemon_auto_start = false\n"
+                    "# Written by the launcher.\nsandbox_mode = \"danger-full-access\"\n\n[features]\ndaemon_auto_start = false\n"
                 },
             )
         }
@@ -216,12 +254,24 @@ class AgentStore(
         agent: Agent,
         action: String,
         script: () -> String,
-    ): Boolean =
-        withContext(Dispatchers.IO) {
-            states[agent.bin] = JobState.Working(action, emptyList())
-            val (ok, tail) = proot.runJob(script()) { states[agent.bin] = JobState.Working(action, it) }
-            Log.i("agents", "$action ${agent.bin}: ${if (ok) "ok" else "failed"}")
-            states[agent.bin] = if (ok) JobState.Idle else JobState.Failed(tail.toList())
-            ok
+    ): Boolean {
+        val waiting = JobState.Working("waiting", emptyList())
+        states[agent.bin] = waiting
+        return try {
+            lock.withLock {
+                withContext(Dispatchers.IO) {
+                    states[agent.bin] = JobState.Working(action, emptyList())
+                    // The script is made once it's this job's turn: the one before may have installed mise.
+                    val (ok, tail) = proot.runJob(script()) { states[agent.bin] = JobState.Working(action, it) }
+                    Log.i("agents", "$action ${agent.bin}: ${if (ok) "ok" else "failed"}")
+                    states[agent.bin] = if (ok) JobState.Idle else JobState.Failed(tail.toList())
+                    ok
+                }
+            }
+        } catch (e: CancellationException) {
+            // Its screen closed before its turn: the row isn't left "waiting…", which also blocks installing it again.
+            if (states[agent.bin] === waiting) states.remove(agent.bin)
+            throw e
         }
+    }
 }
