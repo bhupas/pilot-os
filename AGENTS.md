@@ -31,7 +31,7 @@ upstream merges stay possible and the JNI names in `app/src/main/cpp/wlbridge.c`
 ## Build and test
 
 ```sh
-./scripts/fetch-proot.sh                     # once: builds patched proot -> app/src/main/jniLibs (gitignored)
+./scripts/fetch-proot.sh                     # once, and again when the build asks: patched proot -> app/src/main/jniLibs (gitignored)
 ./gradlew :owl:test :app:testDebugUnitTest   # unit tests; CI runs these and :owl:owlJar
 ./gradlew :app:assembleDebug                 # app/build/outputs/apk/debug/app-debug.apk
 ./gradlew :app:installDebug                  # build and install on the connected device
@@ -58,6 +58,8 @@ What the build needs:
   the NDK version pinned in the script (`NDK_VERSION`), a `tar` that reads `.deb`
   files (bsdtar) and `shasum`. On Linux, install bsdtar and a `shasum`, or put
   shims for them first on `PATH`.
+  The build stops once `patches/proot` or the script changed after the
+  libraries were built, or `libproot.so` isn't the pinned version.
 
 Build types: `debug` is `dev.pilot_os.debug`, `release` is `dev.pilot_os`
 (Play policy: `FULL_CONTROL` off, no phone control), and `agent` is
