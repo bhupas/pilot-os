@@ -303,7 +303,8 @@ fun HomeScreen(
                             install = engine.installs[item.spec.file.name],
                             onInstall = { engine.installDependencies(item.spec) },
                             waitsForLinux = if (engine.waitsForLinux(item.spec)) linuxState else null,
-                            onInstallLinux = { state.linuxOpen = true },
+                            linuxStopped = runtime.linuxStopped,
+                            onInstallLinux = { if (runtime.linuxStopped) runtime.startLinux() else state.linuxOpen = true },
                             onFix = { log -> editWidget(runtime, state, item.spec, dependencyProblem(item.spec, log)) },
                         )
                     }

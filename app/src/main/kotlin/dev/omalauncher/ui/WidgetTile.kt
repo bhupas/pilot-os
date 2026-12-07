@@ -49,6 +49,8 @@ internal fun WidgetTile(
     onFix: (String) -> Unit,
     /** Where Linux stands, if the widget needs it and it isn't running: a placeholder keeps its cells. */
     waitsForLinux: LinuxState? = null,
+    /** Linux is installed but stopped (its notification's Stop): the placeholder offers to start it. */
+    linuxStopped: Boolean = false,
     onInstallLinux: () -> Unit = {},
     /** A long press, where its home has no grid to take it (HomeHero). */
     onLongPress: (() -> Unit)? = null,
@@ -81,7 +83,9 @@ internal fun WidgetTile(
         Glass()
         if (waitsForLinux != null) {
             // While an installed Linux starts up the tile stays empty; it only offers an install when there's none.
-            if (waitsForLinux != LinuxState.Checking && waitsForLinux != LinuxState.Installed) {
+            if (linuxStopped) {
+                LinuxPlaceholder(spec.name, installing = false, onInstallLinux, stopped = true)
+            } else if (waitsForLinux != LinuxState.Checking && waitsForLinux != LinuxState.Installed) {
                 LinuxPlaceholder(spec.name, installing = waitsForLinux is LinuxState.Installing, onInstallLinux)
             }
         } else if (instance != null && needs.isNotEmpty()) {
@@ -118,19 +122,21 @@ internal fun LinuxPlaceholder(
     name: String,
     installing: Boolean,
     onInstall: () -> Unit,
+    /** Installed but stopped: [onInstall] starts it. */
+    stopped: Boolean = false,
 ) {
     Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         BasicText(sentenceCase(name), style = Mono.copy(color = Palette.muted), maxLines = 1)
         Spacer(Modifier.weight(1f))
-        BasicText(if (installing) "Setting up Linux" else "Needs Linux", style = Mono.copy(fontWeight = FontWeight.SemiBold))
+        BasicText(if (stopped) "Linux is stopped" else if (installing) "Setting up Linux" else "Needs Linux", style = Mono.copy(fontWeight = FontWeight.SemiBold))
         BasicText(
-            if (installing) "It works as soon as setup is done" else "It runs commands in Linux, which isn't set up yet",
+            if (stopped) "It runs commands in Linux" else if (installing) "It works as soon as setup is done" else "It runs commands in Linux, which isn't set up yet",
             style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
         // While setup runs, its progress is on home already (SetupCard); a button would only repeat it.
-        if (!installing) TileButton("Set up Linux", onInstall)
+        if (!installing) TileButton(if (stopped) "Start Linux" else "Set up Linux", onInstall)
     }
 }
 

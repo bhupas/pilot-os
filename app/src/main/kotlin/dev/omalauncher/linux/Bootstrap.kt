@@ -208,6 +208,7 @@ class Bootstrap(
             // Systems set up before bwrap joined NoExtract: add it, so GTK 4 apps install. Listed with the other
             // configuring, so a fresh install's progress never steps back.
             Step("noextract-bwrap-1", Stage.Configure, "Configuring packages", network = false) { noExtractBwrap() },
+            Step("machine-id-1", Stage.Configure, "Configuring packages", network = false) { writeMachineId() },
             Step("packages-1", Stage.Packages, "Installing the terminal and its apps", network = true) {
                 // The x86_64 bootstrap is from 2024: today's packages are signed by keys it doesn't have yet.
                 guest((if (x86) "pacman -Sy --noconfirm archlinux-keyring && " else "") + pacmanInstall(PACKAGES, refresh = true))
@@ -257,6 +258,25 @@ class Bootstrap(
         if (File(proot.rootfs, "usr/local/bin/cliamp").exists()) journal.mark("cliamp-$CLIAMP_VERSION")
         journal.completeSetup()
         proot.filesDir.listFiles { f -> f.name == "rootfs-ready" || f.name.startsWith("apps-v") }?.forEach { it.delete() }
+    }
+
+    /**
+     * The image's /etc/machine-id is empty for systemd to fill at first boot, and the guest never boots: D-Bus
+     * and what asks it for the machine's id called that invalid. An id that's there is kept.
+     */
+    private fun writeMachineId() {
+        val file = File(proot.rootfs, "etc/machine-id")
+        if (runCatching { file.readText() }.getOrDefault("").isBlank()) file.writeText(java.util.UUID.randomUUID().toString().replace("-", "") + "\n")
+    }
+
+    /**
+     * For a Linux stopped from its notification: an installed system reports [LinuxState.Installed] without running a
+     * guest command; its update steps wait for [run] when it's started. False, and nothing changes, if setup never completed.
+     */
+    fun installedWhileStopped(): Boolean {
+        if (!journal.setupComplete) return false
+        _state.value = LinuxState.Installed
+        return true
     }
 
     /**

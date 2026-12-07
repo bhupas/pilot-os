@@ -1,6 +1,7 @@
 package dev.omalauncher
 
 import android.app.Notification
+import android.graphics.drawable.Icon
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -35,6 +36,11 @@ class LinuxService : Service() {
         flags: Int,
         startId: Int,
     ): Int {
+        // The notification's Stop: Linux and everything in it ends, and this service with it.
+        if (intent?.action == ACTION_STOP) {
+            (application as App).runtime.stopLinux()
+            return START_NOT_STICKY
+        }
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Linux session", NotificationManager.IMPORTANCE_LOW))
         val runtime = (application as App).runtime
@@ -120,7 +126,13 @@ class LinuxService : Service() {
             .apply { if (progress != null) setProgress(100, (progress.coerceIn(0f, 1f) * 100).toInt(), progress < 0f) }
             .setSmallIcon(R.drawable.ic_notification)
             .setContentIntent(open)
-            .setOngoing(true)
+            .apply {
+                // Not during an install, which always goes on.
+                if (progress == null) {
+                    val stop = PendingIntent.getService(this@LinuxService, 4, Intent(this@LinuxService, LinuxService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
+                    addAction(Notification.Action.Builder(Icon.createWithResource(this@LinuxService, R.drawable.ic_notification), "Stop", stop).build())
+                }
+            }.setOngoing(true)
             .setOnlyAlertOnce(true)
             .build()
     }
@@ -128,5 +140,6 @@ class LinuxService : Service() {
     companion object {
         private const val CHANNEL = "session"
         private const val READY_CHANNEL = "ready"
+        private const val ACTION_STOP = "dev.pilot_os.STOP_LINUX"
     }
 }

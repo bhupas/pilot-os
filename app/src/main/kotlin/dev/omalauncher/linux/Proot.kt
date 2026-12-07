@@ -15,6 +15,9 @@ class Proot(
     val rootfs = File(filesDir, "arch")
     val tmpDir = File(filesDir, "tmp")
 
+    /** Linux was stopped (its notification's Stop): no guest command starts until it's started again; see [stop]. */
+    @Volatile var stopped = false
+
     /** Bound to XDG_RUNTIME_DIR inside the guest; holds the Wayland socket and the bridges' FIFOs. */
     val runtimeDir = File(filesDir, "xdg")
     val waylandSocket = File(runtimeDir, "wayland-0")
@@ -178,6 +181,7 @@ class Proot(
                 // micro takes taps and scrolling; yazi and git open files with it.
                 "EDITOR=micro",
                 "XDG_RUNTIME_DIR=$GUEST_RUNTIME_DIR",
+                "DBUS_SESSION_BUS_ADDRESS=${SessionBus.ADDRESS}",
                 "WAYLAND_DISPLAY=${waylandSocket.name}",
                 "XDG_SESSION_TYPE=wayland",
                 "GDK_BACKEND=wayland",
@@ -188,6 +192,14 @@ class Proot(
                 // launcher's theme says it here (gtk.css carries its colors). Apps opened after a change follow it.
                 "ADW_DEBUG_COLOR_SCHEME=${if (Palette.isLight) "prefer-light" else "prefer-dark"}",
             ) + graphicsEnv + listOf("/bin/sh", "-c", script)
+
+    /** Stops Linux without deleting anything: no guest command starts from now on, and every running one is killed. */
+    fun stop() {
+        stopped = true
+        killAll()
+        // A pacman killed mid-install leaves its lock, which would refuse the next one.
+        File(rootfs, "var/lib/pacman/db.lck").delete()
+    }
 
     /**
      * Kills every proot we started and every guest process: before the rootfs
@@ -208,7 +220,7 @@ class Proot(
     }
 
     /**
-     * A guest `sh -c [script]`, stderr merged into stdout. Needs [prepare] to have run.
+     * A guest `sh -c [script]`, stderr merged into stdout. Needs [prepare] to have run; fails while Linux is [stopped].
      *
      * What the script leaves running is killed when it exits (--kill-on-exit), so a widget's or an agent's command
      * can't pile up background processes. [keepChildren] is for launching an app: one whose launcher starts the real
@@ -218,8 +230,9 @@ class Proot(
     fun process(
         script: String,
         keepChildren: Boolean = false,
-    ): ProcessBuilder =
-        ProcessBuilder(command(script, keepChildren)).apply {
+    ): ProcessBuilder {
+        if (stopped) throw java.io.IOException("Linux is stopped")
+        return ProcessBuilder(command(script, keepChildren)).apply {
             environment().apply {
                 clear()
                 put("PROOT_LOADER", File(nativeDir, "libproot-loader.so").path)
@@ -228,6 +241,7 @@ class Proot(
             }
             redirectErrorStream(true)
         }
+    }
 
     companion object {
         const val GUEST_HOME = "/root"

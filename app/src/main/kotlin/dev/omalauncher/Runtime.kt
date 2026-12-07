@@ -116,6 +116,9 @@ class Runtime(
     /** The launcher's own provided files (default widgets, their docs); see [Provisioner]. */
     private val launcherFiles = Provisioner(proot.filesDir, LauncherData.LAUNCHER_MANIFEST, listOf(widgets::managed, style::managed, themes::seeded))
 
+    /** The guest's D-Bus session bus: notifications, the keyring and the portals talk over it. */
+    private val sessionBus = dev.omalauncher.linux.SessionBus(proot)
+
     /** Every launcher-provided file in the guest; synced only while Linux is installed. */
     private val provisioner: Provisioner =
         Provisioner(
@@ -126,6 +129,7 @@ class Runtime(
                 { bundledIcons(context, proot.home) },
                 openBridge::managed,
                 androidBridge::managed,
+                sessionBus::managed,
                 pacman::managed,
                 agents::managed,
                 themes::managed,
@@ -161,6 +165,8 @@ class Runtime(
      * the Linux page and its tile was left "exited".
      */
     private fun withLinux(action: () -> Unit): Boolean {
+        // Stopped from its notification: what the user asks for (an app, a terminal) starts it again.
+        startLinux()
         synchronized(waiting) {
             if (!linux) {
                 if (!bootstrap.comingUp) return false
@@ -175,8 +181,20 @@ class Runtime(
     /** Whether Linux is up, its bridges included: what an agent started without the home screen waits for. */
     val linuxReady get() = linux
 
-    /** The Linux install and removal; one at a time. */
+    /** The Linux install and removal, its stop and start; one at a time. */
     private var linuxJob: Job? = null
+
+    /**
+     * Linux is installed but stopped from its notification: no guest process runs and there's no foreground service,
+     * across restarts too, until something the user asks for needs it ([startLinux]).
+     */
+    var linuxStopped by mutableStateOf(prefs.getBoolean(LINUX_STOPPED, false))
+        private set
+
+    private fun saveStopped(stopped: Boolean) {
+        linuxStopped = stopped
+        prefs.edit().putBoolean(LINUX_STOPPED, stopped).apply()
+    }
 
     /** Set when something that needs Linux was asked for without it; the home screen opens the install sheet and clears it. */
     var linuxWanted by mutableStateOf(false)
@@ -197,6 +215,7 @@ class Runtime(
     var openChat: () -> Unit = {}
 
     init {
+        proot.stopped = linuxStopped
         // Saved, so removing Linux later doesn't bring the first-run screen back.
         if (launcherReady) prefs.edit().putBoolean(SETUP_DONE, true).apply()
         themes.loadPalette()
@@ -281,7 +300,19 @@ class Runtime(
             widgets.start()
             // On the first-run screen the download is the screen's job, with progress.
             if (launcherReady) scope.launch { themes.ensureRelease() }
-            if (bootstrap.wanted) runLinux { bootstrap.run() } else bootstrap.run()
+            when {
+                !bootstrap.wanted -> bootstrap.run()
+                // Stopped, it stays stopped: no service, no guest command, until something needs it.
+                linuxStopped && bootstrap.installedWhileStopped() -> Unit
+                else -> {
+                    // Stopped mid-install can't be asked for; an install always goes on.
+                    if (linuxStopped) {
+                        saveStopped(false)
+                        proot.stopped = false
+                    }
+                    runLinux { bootstrap.run() }
+                }
+            }
         }
     }
 
@@ -296,22 +327,61 @@ class Runtime(
     fun installLinux(agents: List<Agent>) = runLinux { bootstrap.install(agents) }
 
     /** Continues a failed install, or a failed update of an installed system. */
-    fun retryLinux() = runLinux { bootstrap.run() }
+    fun retryLinux() = if (linuxStopped) startLinux() else runLinux { bootstrap.run() }
 
     /** Runs [work] with the foreground service up, so it goes on outside the app; then starts Linux if it's installed. */
     private fun runLinux(work: suspend () -> Unit) {
         if (linuxJob?.isActive == true) return
+        linuxJob = scope.launch { withService(work) }
+    }
+
+    private suspend fun withService(work: suspend () -> Unit) {
+        setService(true)
+        withContext(Dispatchers.IO) {
+            if (!prepared) {
+                proot.prepare()
+                prepared = true
+            }
+        }
+        work()
+        if (bootstrap.isInstalled) onLinuxReady() else setService(false)
+    }
+
+    /**
+     * Stops an installed Linux without deleting anything (its notification's Stop): every guest process ends (Linux
+     * apps, terminals, background services, agents, widgets' commands) and the foreground service goes. It stays
+     * stopped across restarts, until [startLinux].
+     */
+    fun stopLinux() {
+        if (linuxStopped || !bootstrap.isInstalled) return
+        saveStopped(true)
+        // After a start still under way, which would bring it up again.
+        val before = linuxJob
         linuxJob =
             scope.launch {
-                setService(true)
-                withContext(Dispatchers.IO) {
-                    if (!prepared) {
-                        proot.prepare()
-                        prepared = true
-                    }
-                }
-                work()
-                if (bootstrap.isInstalled) onLinuxReady() else setService(false)
+                before?.join()
+                linux = false
+                chat?.close()
+                widgets.linuxChanged(false)
+                audio.stop()
+                sessionBus.stop()
+                withContext(Dispatchers.IO) { proot.stop() }
+                setService(false)
+            }
+    }
+
+    /** Starts a Linux stopped with [stopLinux], as at launch, with update steps that waited; nothing if it isn't stopped. */
+    fun startLinux() {
+        if (!linuxStopped) return
+        saveStopped(false)
+        val before = linuxJob
+        // Guest commands can start at once (the chat's agent), unless a stop is still killing them.
+        if (before?.isActive != true) proot.stopped = false
+        linuxJob =
+            scope.launch {
+                before?.join()
+                proot.stopped = false
+                withService { bootstrap.run() }
             }
     }
 
@@ -326,6 +396,7 @@ class Runtime(
                 linux = false
                 widgets.linuxChanged(false)
                 audio.stop()
+                sessionBus.stop()
                 withContext(Dispatchers.IO) { proot.killAll() }
                 bootstrap.remove()
                 withContext(Dispatchers.IO) {
@@ -337,6 +408,9 @@ class Runtime(
                 linuxIcons.clear()
                 linuxMasks.clear()
                 setService(false)
+                // Removed while stopped: the next install runs.
+                saveStopped(false)
+                proot.stopped = false
             }
     }
 
@@ -403,6 +477,7 @@ class Runtime(
             proot.prepareRootfs()
             provisioner.sync()
             audio.start()
+            sessionBus.start()
             applyKeymap()
             agents.load()
         }
@@ -728,6 +803,7 @@ class Runtime(
     companion object {
         private const val TAG = "runtime"
         private const val SETUP_DONE = "setup_done"
+        private const val LINUX_STOPPED = "linux_stopped"
         private const val USER_NAME = "user_name"
     }
 }

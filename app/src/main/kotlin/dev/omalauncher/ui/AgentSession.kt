@@ -771,6 +771,8 @@ class AgentSession(
     }
 
     private fun start() {
+        // Linux stopped from its notification: the chat starts it again.
+        runtime.startLinux()
         // Manual mode so the agent's questions reach us as can_use_tool with requires_user_interaction; we allow
         // every other tool at once, so it doesn't stop to ask. stream-json both ways makes it a back-and-forth.
         val cmd =
@@ -1107,6 +1109,7 @@ class AgentSession(
 
     /** Starts `opencode acp`: the handshake, then a new session, or the conversation's own again after a restart. */
     private fun startAcp() {
+        runtime.startLinux()
         val p = runCatching { runtime.proot.process(inAgentHome("exec opencode acp")).start() }.getOrNull() ?: return
         process = p
         writer = p.outputStream.bufferedWriter()
