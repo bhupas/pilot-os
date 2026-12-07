@@ -43,6 +43,7 @@ import dev.omalauncher.linux.defaultApps
 import dev.omalauncher.linux.loadLinuxApps
 import dev.omalauncher.linux.matches
 import dev.omalauncher.linux.resolveLinuxIcon
+import dev.omalauncher.linux.rootFlags
 import dev.omalauncher.linux.run
 import dev.omalauncher.linux.shellQuote
 import dev.omalauncher.theme.Style
@@ -138,6 +139,7 @@ class Runtime(
             LauncherData.GUEST_MANIFEST,
             listOf(
                 { defaultApps(proot.applications) },
+                { rootFlags(proot.home) },
                 { bundledIcons(context, proot.home) },
                 openBridge::managed,
                 androidBridge::managed,
