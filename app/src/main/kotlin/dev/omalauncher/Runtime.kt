@@ -457,7 +457,9 @@ class Runtime(
 
                     override fun hostFile(guestPath: String) = proot.hostFile(guestPath)
                 }
-            synchronized(server) { server.selection.system = AndroidClipboard(context, server::clipboardChanged, guestFiles) }
+            val clipboard = AndroidClipboard(context, server::clipboardChanged, guestFiles)
+            synchronized(server) { server.selection.system = clipboard }
+            keyboard.saveImage = clipboard::stage
             context.registerComponentCallbacks(
                 object : ComponentCallbacks {
                     override fun onConfigurationChanged(newConfig: Configuration) = updateOutput()
