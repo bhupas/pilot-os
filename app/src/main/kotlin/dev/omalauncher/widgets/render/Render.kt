@@ -314,7 +314,8 @@ private fun Element(
                     Nodes(el.children, env, inst, this)
                 }
             }
-        "Grid" -> Grid(mod, (p.observe("columns")?.num() ?: 2.0).toInt().coerceIn(1, 12), (p.observe("gap")?.num() ?: 6.0).dp) { Nodes(el.children, env, inst, null) }
+        // A negative gap widened each cell instead, past what Compose can measure, which took home down.
+        "Grid" -> Grid(mod, (p.observe("columns")?.num() ?: 2.0).toInt().coerceIn(1, 12), inset(p.observe("gap")?.num() ?: 6.0)) { Nodes(el.children, env, inst, null) }
         "Text" -> TextNode(p, mod, parent)
         "Button" -> {
             val color = p.color("color") { Palette.accent }
@@ -562,7 +563,8 @@ private fun common(
         val rotation = p.float("rotation", 0f)
         val scale = p.float("scale", 1f)
         val clip = p.observe("clip")?.truthy == true
-        val radius = p.observe("radius")?.num() ?: 0.0
+        // A shape with a negative or NaN corner throws when it's laid out, which took home down.
+        val radius = p.observe("radius")?.num()?.takeIf { it > 0 }?.coerceAtMost(MAX_DP) ?: 0.0
         m =
             m.graphicsLayer {
                 alpha = opacity().coerceIn(0f, 1f)
