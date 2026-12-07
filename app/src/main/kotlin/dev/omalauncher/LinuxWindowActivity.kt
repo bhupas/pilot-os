@@ -268,7 +268,11 @@ private fun AppWindow(
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 AndroidView(
                     factory = { context -> WindowSurfaceView(context, runtime, window) },
-                    update = { it.background = background },
+                    update = {
+                        it.background = background
+                        // A video playing; Android lets the screen sleep again once this window is hidden.
+                        it.keepScreenOn = window.idleInhibitors > 0
+                    },
                     modifier = Modifier.fillMaxSize(),
                 )
                 // Over the SurfaceView, which Compose's pointer input doesn't reach.
