@@ -182,7 +182,15 @@ Resolving conflicts:
   outside the repo, in `../docs`. Keep the deletion and carry anything new from upstream there.
 - When both sides added to the widget language, keep both and renumber so
   `Compiler.LEVEL` only grows; a widget level that upstream already
-  published keeps its meaning.
+  published keeps its meaning. Pilot OS's own owl 8 and 9 (calendar,
+  sheets) came first and differ from upstream's 8 and 9. From 10 on, a
+  feature taken from upstream keeps upstream's level (`SINCE` in
+  `Compiler.kt`), and `LEVEL` is the highest level Pilot OS has, so a
+  widget from upstream's store means the same here as far as Pilot OS has
+  its features, and fails on a feature's name where it doesn't. A feature
+  of Pilot OS's own takes the next level above upstream's highest. One
+  taken from upstream below `LEVEL` doesn't raise it: an older Pilot OS
+  then fails on its name rather than asking to be updated.
 - After merging, look for upstream names that came in:
   `grep -rIn -i "omalauncher" --exclude-dir=.git --exclude-dir=build .`; hits
   in the Kotlin package, attribution and the upstream remote are expected.

@@ -22,7 +22,7 @@ class Compiler private constructor(
          * instead of failing on what they don't know. Bump it with every
          * addition a widget could depend on: nodes, properties, builtins.
          */
-        const val LEVEL = 9
+        const val LEVEL = 12
         private const val MAX_ASSET_BYTES = 2 shl 20
 
         fun compile(src: String): Program =
@@ -54,7 +54,7 @@ class Compiler private constructor(
                 "Terminal" to Kind(setOf("command", "fontSize"), Children.NONE),
                 // owl 4: input.
                 "Slider" to Kind(setOf("value", "min", "max", "step", "color", "track", "live"), Children.NONE),
-                "Input" to Kind(setOf("text", "placeholder", "color", "fontSize", "clear", "focus", "keyboard"), Children.NONE),
+                "Input" to Kind(setOf("text", "placeholder", "color", "fontSize", "clear", "focus", "keyboard", "password"), Children.NONE),
                 // owl 9: a bottom sheet over a screen, for a form or choices; shown while it's in the tree.
                 "Sheet" to Kind(setOf("title"), Children.UI),
             )
@@ -114,7 +114,27 @@ class Compiler private constructor(
                 // owl 8: the phone's calendar, and dates the user types or picks, as times.
                 listOf("android.calendar", "parseTime").associateWith { 8 } +
                 // owl 9: adding to the phone's calendar.
-                listOf("addEvent", "editEvent", "deleteEvent", "Sheet", "if in a handler", "onBack", "Input.keyboard").associateWith { 9 }
+                listOf("addEvent", "editEvent", "deleteEvent", "Sheet", "if in a handler", "onBack", "Input.keyboard").associateWith { 9 } +
+                // From here on, a feature taken from Omalauncher keeps the level it has there, so a widget from its store
+                // that declares it means the same here; a level with nothing listed has nothing new in this launcher.
+                // owl 12: tokens kept encrypted, which only go into requests, and the requests that send them. post(...) is
+                // Omalauncher's owl 8, which means something else here, so it comes with the secrets it sends.
+                listOf(SECRET, "Input.password", "post", POST_METHOD).associateWith { 12 }
+
+        /** `state x = null secret`, named like this in [SINCE]. */
+        const val SECRET = "secret"
+
+        /** `method:` on post(...), named like this in [SINCE]. */
+        const val POST_METHOD = "method:"
+
+        /** What post's `method:` may say. */
+        val POST_METHODS = setOf("POST", "PUT", "PATCH", "DELETE")
+
+        /**
+         * A URL whose scheme and host are fixed text, ending where its path, query or fragment starts, so no value
+         * can send it elsewhere: `https://x.test@evil.test` isn't, nor is `https://x.test` with a value right after it.
+         */
+        private val FIXED_HOST = Regex("""^(https?|wss?)://[A-Za-z0-9.-]+(:[0-9]+)?(?=[/?#]|$)""")
 
         // No onLongPress: long-press belongs to the home screen, which lifts the tile to move it.
         /**
@@ -238,6 +258,117 @@ class Compiler private constructor(
     private val globals = ArrayList<Global?>()
     private val slots = HashMap<String, Int>()
     private val states = HashSet<String>()
+
+    /** States declared `secret`: read only where [secretOk] says. */
+    private val secrets = HashSet<String>()
+
+    /** True while compiling what a secret may go into: a request's headers and body, or a check that it's set. */
+    private var secretOk = false
+
+    /** The secrets read while compiling a request's headers and body, see [sending]; null outside one. */
+    private var sent: HashSet<String>? = null
+
+    /** Each secret's servers, as `https://host:port`: it's kept only while the file sends it to these. */
+    private val secretHosts = HashMap<String, MutableSet<String>>()
+
+    private fun <T> withSecrets(f: () -> T): T {
+        val was = secretOk
+        secretOk = true
+        try {
+            return f()
+        } finally {
+            secretOk = was
+        }
+    }
+
+    /** `token == null`: a secret read to see whether it's set, which sends it nowhere. */
+    private fun <T> checking(f: () -> T): T {
+        val was = sent
+        sent = null
+        try {
+            return withSecrets(f)
+        } finally {
+            sent = was
+        }
+    }
+
+    /**
+     * A request's headers or body, which may hold secrets: those it reads are bound to the servers its [url] goes
+     * to, which must be written out (see [servers]), so an edit that sends a secret elsewhere loses it.
+     */
+    private fun sending(
+        e: Expr,
+        scope: Scope,
+        url: Expr,
+    ): Ev {
+        val was = sent
+        val names = HashSet<String>()
+        sent = names
+        val ev =
+            try {
+                withSecrets { ex(e, scope) }
+            } finally {
+                sent = was
+            }
+        if (names.isNotEmpty()) {
+            val hosts = servers(url, scope, names.first())
+            for (n in names) secretHosts.getOrPut(n) { HashSet() } += hosts
+        }
+        return ev
+    }
+
+    /** Where a URL that a secret goes along with can go: each server written out, or none where it's null. */
+    private fun servers(
+        e: Expr,
+        s: Scope,
+        name: String,
+    ): List<String> {
+        if (e is Expr.Cond) return servers(e.a, s, name) + servers(e.b, s, name)
+        if (ex(e, s).const == Null) return emptyList()
+        val host = server(e, s) ?: fail("$name is a secret, so the server it goes to is written out: \"https://api.example.com/…\", not a value", e.pos)
+        if (host.startsWith("http://")) fail("$name is a secret, so it goes only to an https:// server, where nothing on the way can read it", e.pos)
+        if (host.startsWith("ws://")) fail("$name is a secret, so it goes only to a wss:// server, where nothing on the way can read it", e.pos)
+        return listOf(host)
+    }
+
+    /** The scheme, host and port [e] starts with when they're fixed text, lowercased; null when a value could change them. */
+    private fun server(
+        e: Expr,
+        s: Scope,
+    ): String? {
+        val whole = constText(e, s)
+        val start = whole ?: constantStart(e, s)
+        return FIXED_HOST.find(start)?.takeIf { whole != null || it.range.last + 1 < start.length }?.value?.lowercase()
+    }
+
+    /** The fixed text [e] starts with. */
+    private fun constantStart(
+        e: Expr,
+        s: Scope,
+    ): String =
+        when (e) {
+            is Expr.Interp -> {
+                val out = StringBuilder()
+                for (p in e.parts) {
+                    val c = constText(p, s) ?: return out.append(constantStart(p, s)).toString()
+                    out.append(c)
+                }
+                out.toString()
+            }
+            is Expr.Binary -> if (e.op == "+") constText(e.a, s)?.let { it + constantStart(e.b, s) } ?: constantStart(e.a, s) else ""
+            else -> constText(e, s).orEmpty()
+        }
+
+    /** [e] as text when it's fixed. */
+    private fun constText(
+        e: Expr,
+        s: Scope,
+    ): String? {
+        if (e is Expr.Interp) return e.parts.map { constText(it, s) ?: return null }.joinToString("")
+        val c = ex(e, s).const
+        return if (c is Str || c is Num) c.toString() else null
+    }
+
     private val sources = HashSet<String>()
     private val components = HashMap<String, Component>()
     private val commands = LinkedHashSet<String>()
@@ -289,7 +420,14 @@ class Compiler private constructor(
             if (d !is Decl.Meta && d !is Decl.Trigger && d.name in slots) fail("'${d.name}' is already declared", d.pos)
             when (d) {
                 is Decl.Source -> reserve(d.name, d.pos).also { sources += d.name }
-                is Decl.State -> reserve(d.name, d.pos).also { states += d.name }
+                is Decl.State ->
+                    reserve(d.name, d.pos).also {
+                        states += d.name
+                        if (d.secret) {
+                            since(SECRET, d.pos)
+                            secrets += d.name
+                        }
+                    }
                 is Decl.Asset -> reserve(d.name, d.pos)
                 else -> {}
             }
@@ -297,7 +435,7 @@ class Compiler private constructor(
         for (d in body.decls) {
             when (d) {
                 is Decl.Source -> globals[slots[d.name]!!] = source(d)
-                is Decl.State -> globals[slots[d.name]!!] = Global.State(d.name, ex(d.init, root), d.persist)
+                is Decl.State -> globals[slots[d.name]!!] = Global.State(d.name, ex(d.init, root), d.persist, d.secret)
                 is Decl.Asset -> globals[slots[d.name]!!] = asset(d)
                 is Decl.Let -> {
                     val g = let(d)
@@ -348,6 +486,7 @@ class Compiler private constructor(
             onTap = onTap,
             triggers = triggers,
             commands = commands.toList(),
+            secretHosts = secretHosts.mapValues { it.value.sorted() },
             requires = requires,
             needsLinux = guest || requires.isNotEmpty(),
             programs = scripts.flatMap(ShellWords::programs).toSortedSet(),
@@ -476,7 +615,7 @@ class Compiler private constructor(
                 val url = ex(e.args[0], root)
                 (url.const as? Str)?.v?.let { if (!it.startsWith("https://") && !it.startsWith("http://")) fail("http takes an http:// or https:// URL", e.args[0].pos) }
                 commands += "http GET " + ((url.const as? Str)?.v ?: "(a URL built from widget values)")
-                Global.Source(d.name, "http", url, (every ?: 60.0).coerceAtLeast(5.0), d.json, timeout.coerceIn(1, 300), d.status, e.args.getOrNull(1)?.let { ex(it, root) })
+                Global.Source(d.name, "http", url, (every ?: 60.0).coerceAtLeast(5.0), d.json, timeout.coerceIn(1, 300), d.status, e.args.getOrNull(1)?.let { sending(it, root, e.args[0]) })
             }
             e is Expr.Call && e.name in setOf("cmd", "stream") -> {
                 if (e.args.size != 1 || e.named.isNotEmpty()) fail("${e.name}(\"command\") takes one command", e.pos)
@@ -779,6 +918,7 @@ class Compiler private constructor(
                             fail(if (slot == null) "unknown state '${s.name}'; declare it with: state ${s.name} = ..." else "'${s.name}' isn't a state and can't be assigned", s.pos)
                         }
                         val call = s.value as? Expr.Call
+                        if (call?.name == "post") return@map post(call, inner, slot)
                         if (call?.name == "run") {
                             // result = run("..."): the output arrives later, when the command finishes.
                             if (call.args.size != 1 || call.named.isNotEmpty()) fail("run takes one command", call.pos)
@@ -794,6 +934,7 @@ class Compiler private constructor(
                     }
                     is Stmt.Do -> {
                         val call = s.call as Expr.Call
+                        if (call.name == "post") return@map post(call, inner, null)
                         val arity = Builtins.actions[call.name] ?: fail("'${call.name}' isn't an action (${Builtins.actions.keys.joinToString()})", call.pos)
                         if (call.args.size !in arity) fail("${call.name} takes ${arity.first}-${arity.last} values", call.pos)
                         val args = call.args.map { ex(it, inner) }
@@ -819,6 +960,36 @@ class Compiler private constructor(
                     }
                 }
             }
+
+    /** `post(url, body, headers)`, and `x = post(...)` into [slot]: sent from Android, so it needs no Linux. */
+    private fun post(
+        call: Expr.Call,
+        scope: Scope,
+        slot: Int?,
+    ): (Env) -> Unit {
+        if (call.args.size !in 1..3) fail("post(\"https://...\", body, headers) takes a URL, optionally a body and a map of headers", call.pos)
+        for ((k, v) in call.named) if (k != "method") fail("post takes method:, and no other named arguments", v.pos)
+        since("post", call.pos)
+        val method =
+            call.named.firstOrNull { it.first == "method" }?.second?.let { m ->
+                since(POST_METHOD, m.pos)
+                (constant(m, "method") as? Str)?.v?.uppercase()?.takeIf { it in POST_METHODS }
+                    ?: fail("method: is one of ${POST_METHODS.joinToString { "\"$it\"" }}", m.pos)
+            } ?: "POST"
+        val url = ex(call.args[0], scope)
+        (url.const as? Str)?.v?.let { if (!it.startsWith("https://") && !it.startsWith("http://")) fail("post takes an http:// or https:// URL", call.args[0].pos) }
+        commands += "http $method " + ((url.const as? Str)?.v ?: "(a URL built from widget values)")
+        val body = call.args.getOrNull(1)?.let { sending(it, scope, call.args[0]) }
+        val headers = call.args.getOrNull(2)?.let { sending(it, scope, call.args[0]) }
+        return { env ->
+            val target = url(env)
+            // Like any action whose value hasn't loaded: a null URL sends nothing.
+            if (target != Null) {
+                val fields = (headers?.invoke(env) as? Obj)?.fields.orEmpty().mapValues { it.value.toString() }
+                env.host.post(target.toString(), body?.invoke(env) ?: Null, fields, slot, method)
+            }
+        }
+    }
 
     // Expressions
 
@@ -847,6 +1018,13 @@ class Compiler private constructor(
         }
         return slots[name]?.let { Ref.Slot(it) }
     }
+
+    private fun isSecret(
+        e: Expr,
+        s: Scope,
+    ) = e is Expr.Name && e.name in secrets && lookup(e.name, s) is Ref.Slot
+
+    private fun isUnset(e: Expr) = e is Expr.Lit && (e.value == Null || e.value == Str(""))
 
     private fun ex(
         e: Expr,
@@ -880,8 +1058,9 @@ class Compiler private constructor(
                 }
             }
             is Expr.Binary -> {
-                val a = ex(e.a, s)
-                val b = ex(e.b, s)
+                // `token == null` says whether it's set, which a widget shows (sign in, or the data).
+                val check = (e.op == "==" || e.op == "!=") && (isSecret(e.a, s) && isUnset(e.b) || isSecret(e.b, s) && isUnset(e.a))
+                val (a, b) = if (check) checking { ex(e.a, s) to ex(e.b, s) } else ex(e.a, s) to ex(e.b, s)
                 when (e.op) {
                     // Like JS: `x || "none"` gives x when it's set.
                     "&&" -> fold(listOf(a, b)) { env -> a(env).let { if (!it.truthy) it else b(env) } }
@@ -938,7 +1117,20 @@ class Compiler private constructor(
     ): Ev {
         when (val ref = lookup(e.name, s)) {
             is Ref.Local -> return Ev(null) { env -> env.local(ref.depth, ref.index) }
-            is Ref.Slot -> return Ev(null) { env -> env.host.read(ref.index) }
+            is Ref.Slot -> {
+                // Never shown, run or copied: on screen or in Linux, it would be out.
+                if (e.name in secrets) {
+                    sent?.add(e.name)
+                    if (!secretOk) {
+                        fail(
+                            "${e.name} is a secret: it goes only into http(...)'s and post(...)'s headers and body, written out in them, not through a let " +
+                                "({Authorization: \"Bearer \${${e.name}}\"}), or into ${e.name} == null, != null or != \"\"",
+                            e.pos,
+                        )
+                    }
+                }
+                return Ev(null) { env -> env.host.read(ref.index) }
+            }
             null -> {}
         }
         Builtins.constants[e.name]?.let { return Ev.of(it) }
@@ -974,6 +1166,7 @@ class Compiler private constructor(
         if (e.name in Builtins.actions) fail("${e.name}(...) is an action; use it in a handler like onTap", e.pos)
         if (e.name in setOf("history", "prev")) fail("${e.name}(...) keeps samples over time, so it only works as: let x = ${e.name}(...)", e.pos)
         if (e.name in setOf("cmd", "stream", "http", "file")) fail("${e.name}(...) is a source: source x = ${e.name}(\"...\")", e.pos)
+        if (e.name == "post") fail("post(...) sends from a handler: onTap: post(...), or x = post(...) for the answer", e.pos)
         val b = Builtins.all[e.name] ?: fail("unknown function '${e.name}'", e.pos)
         since(e.name, e.pos)
         if (e.named.isNotEmpty()) fail("${e.name} takes no named arguments", e.named[0].second.pos)

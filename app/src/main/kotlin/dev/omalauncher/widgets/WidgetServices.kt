@@ -54,6 +54,7 @@ import dev.omalauncher.widgets.runtime.Alarm
 import dev.omalauncher.widgets.runtime.Media
 import dev.omalauncher.widgets.runtime.Modes
 import dev.omalauncher.widgets.runtime.Notifications
+import dev.omalauncher.widgets.runtime.SecretBox
 import dev.omalauncher.widgets.runtime.Services
 import dev.omalauncher.widgets.runtime.Streams
 import dev.omalauncher.widgets.runtime.Volume
@@ -521,12 +522,16 @@ class WidgetServices(
         url: String,
         headers: Map<String, String>,
         timeoutSeconds: Int,
+        body: ByteArray?,
+        method: String,
     ): ShellResult =
         withContext(Dispatchers.IO) {
             if (!url.startsWith("https://") && !url.startsWith("http://")) return@withContext ShellResult("", "not an http(s) URL: $url", -1)
             try {
                 val start = URL(url)
                 var target = start
+                var sendMethod = if (body != null) method else "GET"
+                var sendBody = body
                 // Followed here rather than by HttpURLConnection, which would take the widget's headers (an API key, a
                 // secret) along to whatever server a redirect names: they go only to the server the widget wrote out.
                 repeat(MAX_REDIRECTS + 1) {
@@ -537,10 +542,20 @@ class WidgetServices(
                         connection.readTimeout = timeoutSeconds * 1000
                         connection.setRequestProperty("User-Agent", "pilot-os-widgets")
                         if (origin(target) == origin(start)) headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
+                        connection.requestMethod = sendMethod
+                        // A DELETE usually has no body, and some servers refuse one.
+                        sendBody?.takeIf { sendMethod != "DELETE" || it.isNotEmpty() }?.let { bytes ->
+                            connection.doOutput = true
+                            connection.setFixedLengthStreamingMode(bytes.size)
+                            connection.outputStream.use { it.write(bytes) }
+                        }
                         val code = connection.responseCode
                         val location = connection.getHeaderField("Location")
                         if (code in REDIRECTS && location != null) {
-                            target = redirect(target, URL(target, location))
+                            val next = redirect(code, target, URL(target, location), sendMethod, sendBody)
+                            target = next.url
+                            sendMethod = next.method
+                            sendBody = next.body
                             return@repeat
                         }
                         val stream = if (code >= 400) connection.errorStream else connection.inputStream
@@ -554,8 +569,15 @@ class WidgetServices(
                 ShellResult("", "too many redirects", -1)
             } catch (e: IOException) {
                 ShellResult("", e.message ?: e.toString(), -1)
+            } catch (e: IllegalArgumentException) {
+                // A header Android won't send: an empty name, a line break or a control character in one.
+                ShellResult("", "a header can't be sent: ${e.message ?: e}", -1)
             }
         }
+
+    override fun seal(plain: ByteArray) = SecretBox.seal(plain)
+
+    override fun unseal(sealed: ByteArray) = SecretBox.unseal(sealed)
 
     private fun copy(text: String) {
         context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("widget", text))
@@ -664,12 +686,27 @@ class WidgetServices(
 /** A URL's scheme, host and port: a redirect that keeps them keeps the widget's headers. */
 internal fun origin(u: URL) = Triple(u.protocol, u.host.lowercase(), if (u.port == -1) u.defaultPort else u.port)
 
-/** Where a redirect from [from] to [to] goes. Throws when it isn't followed: to a URL that isn't http(s), or from https down to http. */
+internal class Redirect(
+    val url: URL,
+    val method: String,
+    val body: ByteArray?,
+)
+
+/**
+ * Where a [code] redirect from [from] to [to] goes, and what's sent there: as browsers do, 303 asks for a GET, as 301
+ * and 302 do for a POST; the others send the same again. Throws when it isn't followed: to a URL that isn't http(s),
+ * from https down to http, or a body (a secret in it, say) to another server than the one the widget wrote out.
+ */
 internal fun redirect(
+    code: Int,
     from: URL,
     to: URL,
-): URL {
+    method: String = "GET",
+    body: ByteArray? = null,
+): Redirect {
     if (to.protocol != "https" && to.protocol != "http") throw IOException("redirected to a URL that isn't http(s), not followed")
     if (from.protocol == "https" && to.protocol == "http") throw IOException("redirected from https to http (${to.host}), not followed")
-    return to
+    if (code == 303 || (code == 301 || code == 302) && method == "POST") return Redirect(to, "GET", null)
+    if (body != null && body.isNotEmpty() && origin(to) != origin(from)) throw IOException("redirected to another server (${to.host}), which would get the request's body: not followed")
+    return Redirect(to, method, body)
 }

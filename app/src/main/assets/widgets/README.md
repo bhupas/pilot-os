@@ -73,6 +73,7 @@ that read it redraw. Properties are separated by newlines or `;`.
 | `source a = android.alarm` | the next alarm set in any clock app: `{set, time, app}`, updated as it changes. `time` is in Unix seconds (`fmtTime(a.time, "EEE HH:mm")`, or `at a.time`), `app` the clock app's package (`androidApp(a.app)`); both null when no alarm is set (owl 7) |
 | `source m = android.modes` | the phone's modes: `{dnd, saver, ringer, torch}`, updated as they change. `dnd` is Do Not Disturb in any form, `saver` battery saver, `ringer` is `normal`, `vibrate` or `silent`, and `torch` is null on a phone without a flash. Switch the torch with `torch(...)` (owl 7) |
 | `state x = 0` | a value that handlers can change. Add `persist` to keep it across restarts: `state endsAt = 0 persist` |
+| `state token = null secret` | a token, API key or password, kept across restarts encrypted with a key that never leaves the phone; it only goes into requests. See Web APIs (owl 12) |
 | `let x = expr` | a derived value, recomputed only when what it reads changes. It can use sources, state and earlier lets |
 | `let h = history(x, 60)` | the last 60 values of `x`, sampled whenever a source updates (for Sparkline). With `persist` it survives restarts, unless it's older than it would take to fill |
 | `let p = prev(x)` | the previous value of `x`, for rates: `let rate = (bytes - p) / 5` |
@@ -80,7 +81,7 @@ that read it redraw. Properties are separated by newlines or `;`.
 | `asset logo = base64"iVBOR..."` | an embedded image (under 2 MB) for `Image { src: logo }`, so the widget is one self-contained file |
 | `requires { pacman: ["jq", "curl"] }` | packages the widget's commands need; see Dependencies |
 | `meta { description: "..."; version: "1.0"; license: "MIT"; category: "news" }` | needed to publish to the widget store (see Sharing) |
-| `meta { owl: 9 }` | the language version the widget needs (this launcher has 9; the default is 1). Older launchers say "update the launcher" instead of failing on what they don't know. `Terminal` needs 2, `sprite` 3, triggers, `file`, `Slider`, `Input`, `android.notifications`, `android.volume`, `volume` and `notification` need 4, and `screen { }`, `screen()`, `close()`, `screenWidth` and `screenHeight` need 5, `Input`'s `focus`, `sh()` and `corners` 6, `android.alarm`, `android.modes`, `torch`, `share` and `haptic` 7, `android.calendar` and `parseTime` 8 (from 8, text is Google Sans Flex unless `font: mono`), and `addEvent`, `editEvent`, `deleteEvent`, `Sheet`, `if` in handlers and a screen's `onBack` 9; using them without declaring it is an error |
+| `meta { owl: 12 }` | the language version the widget needs (this launcher has 12; the default is 1). Older launchers say "update the launcher" instead of failing on what they don't know. `Terminal` needs 2, `sprite` 3, triggers, `file`, `Slider`, `Input`, `android.notifications`, `android.volume`, `volume` and `notification` need 4, and `screen { }`, `screen()`, `close()`, `screenWidth` and `screenHeight` need 5, `Input`'s `focus`, `sh()` and `corners` 6, `android.alarm`, `android.modes`, `torch`, `share` and `haptic` 7, `android.calendar` and `parseTime` 8 (from 8, text is Google Sans Flex unless `font: mono`), `addEvent`, `editEvent`, `deleteEvent`, `Sheet`, `if` in handlers and a screen's `onBack` 9, and `secret`, `post(...)` and `Input`'s `password` 12; using them without declaring it is an error. See Versions |
 | `onTap: ...` | runs when the tile (not a button inside it) is tapped |
 | `screen { ... }` | a full-screen view of the widget, opened with `screen()`; see Screens (owl 5) |
 | `every 10s { ... }`, `at t { ... }`, `when c { ... }`, `on x { ... }` | statements that run without a tap; see Triggers |
@@ -220,7 +221,7 @@ when lists reorder), and `let x = ...` inside any node.
 | `Spacer` | empty space: `size`, `width`, `height` or `weight` |
 | `Slider` | a horizontal slider: `value`, `min` (0), `max` (100), `step`, `color`, `track`, `live`. `onChange` gets the chosen `value` when the finger lifts, or at every step while dragging with `live: true`. Full width and 28 dp tall unless sized (owl 4) |
 | `Sheet` | a bottom sheet over the screen, as Google's apps open a form or a choice: shown while it's in the tree (`if adding { Sheet { ... } }`), with a `title`, its nodes under it. `onDismiss` (needed) runs when Back, a swipe down or a tap beside it closes it: set the state that shows it back. Only in a `screen { }` (owl 9) |
-| `Input` | a one-line text field: `text` (what it shows; replaces what's typed when it changes), `placeholder`, `color`, `fontSize`, `clear: true` (empty it after submitting), `focus: true` (focus it and raise the keyboard when the screen opens, or when `focus` turns true; only in a `screen { }`, owl 6), `keyboard: "number"` (the number keys, for amounts and times like 1430; owl 9). `onChange` gets the text as `value` as it's typed, `onSubmit` when the keyboard's send key is pressed (owl 4) |
+| `Input` | a one-line text field: `text` (what it shows; replaces what's typed when it changes), `placeholder`, `color`, `fontSize`, `clear: true` (empty it after submitting), `focus: true` (focus it and raise the keyboard when the screen opens, or when `focus` turns true; only in a `screen { }`, owl 6), `keyboard: "number"` (the number keys, for amounts and times like 1430; owl 9), `password: true` (dots, and a keyboard that neither suggests nor learns what's typed, for a token or a password; owl 12). `onChange` gets the text as `value` as it's typed, `onSubmit` when the keyboard's send key is pressed (owl 4) |
 | `Terminal` | a live terminal (foot) in the tile: `command` (default: the login shell), `fontSize` (points; foot.ini has 8). Fills the space unless sized. See below |
 
 Every node also takes:
@@ -254,6 +255,7 @@ which change nothing); other widgets keep their own intervals:
 | `app("gtk3-demo")` | starts a graphical Linux app |
 | `run("cmd")` | runs in the background (on its own shell, never retried), then refreshes this widget |
 | `x = run("cmd")` | the same, and puts the command's output into the state `x` when it finishes |
+| `post("https://...", body, headers)` | sends an HTTP POST from Android: a map or list `body` goes as JSON, text as it is; `headers` is a map like `http(...)`'s. `x = post(...)` puts the answer into the state `x` when it arrives: `{code, ok, out, err}`, `out` parsed when it's JSON. `method: "PUT"`, `"PATCH"` or `"DELETE"` sends that instead. Never retried; a null URL sends nothing; a 2xx answer refreshes the widget's sources. See Web APIs (owl 12) |
 | `androidApp("org.pkg")` | opens an Android app by package name |
 | `copy(text)` | copies text to the Android clipboard |
 | `notify("title", "text")` | posts an Android notification (if the launcher may post them) |
@@ -563,6 +565,83 @@ widget "build" {
   }
 }
 ```
+
+## Web APIs
+
+`http(...)` sources only read. For the rest of a web API (signing in, saving a change) a handler sends
+with `post(url, body, headers)` (owl 12). It goes out from Android, so it needs no Linux, once per tap,
+and is listed for review as `http POST https://…`:
+
+```owl
+widget "todo" {
+  meta { owl: 12 }
+  state added = null
+  source items = http("https://api.example.com/items") json
+  on added { notify("todo", added.ok ? "added" : "couldn't add: ${added.code}") }
+  Column {
+    for i in items ?? [] { Text { text: i.title } }
+  }
+  screen {
+    Input { placeholder: "add…"; clear: true; onSubmit: added = post("https://api.example.com/items", {title: value}) }
+  }
+}
+```
+
+`method: "PUT"` replaces what's at the URL, `method: "PATCH"` changes some of its fields and
+`method: "DELETE"` removes it, each like a POST otherwise; a DELETE goes without a body unless it's given
+one. Of two posts into the same state, the last one's answer lands. A redirect to another server never
+gets the body, and one from https down to http is never followed.
+
+### Tokens and passwords
+
+Whenever a widget needs an API key, a token or a password, keep it in a `secret` state, never in a
+plain or `persist` one (owl 12). A secret is kept across restarts encrypted with a key that never leaves
+the phone, in a file of its own beside the widget's `persist` values, so Linux, a backup or a shared
+copy of the widget never holds it. Never write a token into the file itself either: ask for it with an
+`Input` whose `password: true` shows dots.
+
+The compiler lets a secret go only into `http(...)`'s and `post(...)`'s headers and `post`'s body
+(through anything there, like `upper(...)`), written out at each call, since a `let` can't hold it, and
+into `token == null`, `token != null` or `token != ""` to see whether it's set. Showing it, putting it in
+a URL, a command or a notification, copying it, a trigger on it or assigning it to another state is a
+compile error. A handler may set it: `token = value` from the Input, `token = null` to sign out;
+`owl-send` can't, so owl-check's preview shows the widget signed out, and the user types the token in on
+the phone. The server a secret goes to is written out in the URL, not taken from a value, and it's an
+`https://` one. Errors never quote it.
+
+```owl
+widget "nas" {
+  meta { owl: 12 }
+  state token = null secret
+  source files = http(token == null ? null : "https://nas.example.com/api/files", {Authorization: "Bearer ${token}"}) json
+  Column {
+    if token == null {
+      Text { text: "Sign in"; onTap: screen() }
+    } else {
+      for f in files ?? [] { Text { text: f.name } }
+    }
+  }
+  screen {
+    Input { placeholder: "API token"; password: true; onSubmit: { token = value; close() } }
+    Text { text: "Sign out"; style: muted; onTap: token = null }
+  }
+}
+```
+
+Gate the source on the token with a `null` URL, as above: without it, the source asks right away with
+`Bearer …` (null as text) and fails. A user name that isn't secret can sit in a plain `persist` state
+next to a secret password. A secret is kept for the servers it was typed in for: when the file changes
+to send it to another one, or no longer calls it `secret`, the widget starts without it and asks again.
+
+## Versions
+
+`meta { owl: N }` is checked first: a launcher that has less than `N` asks to be updated. Then every
+feature the widget uses must be at or below `N`; the Declarations table lists which needs what. Levels 1
+to 7 are the same as in Omalauncher, the launcher Pilot OS comes from; 8 and 9 are Pilot OS's own
+(calendar, sheets) and differ from Omalauncher's 8 and 9. From 10 on, a feature taken from Omalauncher
+keeps the level it has there, so a widget from Omalauncher's store that declares `owl: 12` for a secret
+means the same here. Levels with nothing listed (10 and 11 so far) are Omalauncher features Pilot OS
+doesn't have: a widget using one fails to compile on that feature's name, and the store leaves it out.
 
 ## Without Linux
 

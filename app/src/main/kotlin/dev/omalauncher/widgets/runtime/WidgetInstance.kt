@@ -69,12 +69,22 @@ interface Services {
         timeoutSeconds: Int,
     ): ShellResult
 
-    /** An HTTP GET from Android, not the guest: [ShellResult.code] is the HTTP status, or -1 if the request failed. */
+    /**
+     * An HTTP request from Android, not the guest: a GET, or [method] with [body] for post(...). [ShellResult.code] is
+     * the HTTP status, or -1 if the request failed.
+     */
     suspend fun http(
         url: String,
         headers: Map<String, String>,
         timeoutSeconds: Int,
+        body: ByteArray? = null,
+        method: String = "POST",
     ): ShellResult
+
+    /** Encrypts a widget's secrets with a key that never leaves the phone; null when there's no key. */
+    fun seal(plain: ByteArray): ByteArray? = null
+
+    fun unseal(sealed: ByteArray): ByteArray? = null
 
     /** Runs [command] for `x = run(...)`; [done] gets the result, or null if the command couldn't run. */
     fun run(
@@ -131,6 +141,8 @@ class WidgetInstance(
     private val onError: (String) -> Unit,
     /** Where `persist` state and histories are kept between runs. */
     private val savedFile: File? = null,
+    /** Where `secret` states are kept between runs, sealed (see [Services.seal]). */
+    private val secretFile: File? = null,
     /** screen() and close(): opens or closes the widget's screen { }. */
     private val onScreen: (Boolean) -> Unit = {},
     /** Linux is installed and running; `optional` sources wait for it. Snapshot state. */
@@ -175,6 +187,11 @@ class WidgetInstance(
 
     private var lastSaved: List<Value>? = null
 
+    /** Slots of `state ... secret`. */
+    private val secrets = program.globals.indices.filter { (program.globals[it] as? Global.State)?.secret == true }
+
+    private var lastSealed: List<Value>? = null
+
     init {
         program.globals.forEachIndexed { i, g ->
             cells[i] =
@@ -188,6 +205,53 @@ class WidgetInstance(
         // State starts from its initial value; it may read sources, which are still null here.
         program.globals.forEachIndexed { i, g -> if (g is Global.State) write(i, eval(g.init, root, g.name)) }
         restore()
+        unseal()
+    }
+
+    private fun unseal() {
+        val file = secretFile?.takeIf { secrets.isNotEmpty() && it.exists() } ?: return
+        // As if just written: one that can't be read (another install's key, or a keystore not ready yet) stays for the
+        // next start, rather than being deleted as all unset, until a secret is set again.
+        lastSealed = secrets.map { read(it) }
+        val unreadable = "couldn't read the secrets it kept, so it asks for them again"
+        val text = runCatching { file.readBytes() }.getOrNull()?.let(services::unseal)?.toString(Charsets.UTF_8) ?: return report(unreadable)
+        val saved = (runCatching { Json.parse(text) }.getOrNull() as? Obj)?.fields ?: return report(unreadable)
+        for (i in secrets) {
+            val name = program.globals[i].name
+            // Sealed for other servers: the file was changed to send it elsewhere, so it's asked for again.
+            if ((saved[name] as? Obj)?.fields?.get("hosts") == hosts(name)) (saved[name] as Obj).fields["value"]?.let { write(i, it) }
+        }
+        lastSealed = secrets.map { read(it) }
+    }
+
+    private fun hosts(name: String): Value = Lst(program.secretHosts[name].orEmpty().map { Str(it) })
+
+    /** Seals the secrets if they changed since the last write, or deletes the file once none is set. Locked like [save]. */
+    @Synchronized
+    private fun seal(values: List<Value>) {
+        val file = secretFile ?: return
+        if (values == lastSealed) return
+        runCatching {
+            if (values.all { it == Null || it == Str("") }) {
+                file.delete()
+            } else {
+                val json =
+                    Json.write(
+                        Obj(
+                            secrets.indices.associate {
+                                val name = program.globals[secrets[it]].name
+                                name to Obj(mapOf("value" to values[it], "hosts" to hosts(name)))
+                            },
+                        ),
+                    ) ?: return
+                val bytes = services.seal(json.toByteArray()) ?: error("no key to encrypt them with")
+                file.parentFile?.mkdirs()
+                val tmp = File(file.path + ".tmp")
+                tmp.writeBytes(bytes)
+                tmp.renameTo(file)
+            }
+            lastSealed = values
+        }.onFailure { report("couldn't keep the secrets: ${it.message}") }
     }
 
     private fun restore() {
@@ -309,6 +373,33 @@ class WidgetInstance(
         }
     }
 
+    /** The answer each state waits for, so of two post()s into one, only the last one's lands. */
+    private val posts = ConcurrentHashMap<Int, Int>()
+
+    override fun post(
+        url: String,
+        body: Value,
+        headers: Map<String, String>,
+        slot: Int?,
+        method: String,
+    ) {
+        val json = if (body is Obj || body is Lst) Json.write(body) else null
+        val bytes = (json ?: if (body == Null) "" else body.toString()).toByteArray()
+        val sent = if (json != null && headers.keys.none { it.equals("Content-Type", true) }) headers + ("Content-Type" to "application/json") else headers
+        val scope = scope ?: return
+        val n = slot?.let { posts.merge(it, 1, Int::plus) }
+        scope.launch {
+            val r = services.http(url, sent, POST_TIMEOUT_S, bytes, method)
+            val ok = r.code in 200..299
+            if (!ok && slot == null) report("post: ${if (r.code > 0) "HTTP ${r.code}" else "request failed"}: ${r.err}")
+            if (slot != null && posts[slot] == n) {
+                write(slot, Obj(mapOf("code" to Num(r.code.toDouble()), "ok" to bool(ok), "out" to if (r.out.isEmpty()) Null else Json.parseOrText(r.out), "err" to Str(r.err))))
+            }
+            // What it changed shows without waiting for the next interval.
+            if (ok) refresh()
+        }
+    }
+
     override fun act(
         name: String,
         args: List<Value>,
@@ -377,12 +468,20 @@ class WidgetInstance(
     }
 
     override fun report(message: String) {
+        val message = withoutSecrets(message)
         // Full, it stops growing: an error that quotes a changing value would otherwise add to it all day.
         if (reported.size < 50 && reported.add(message)) {
             Log.w("widgets", "${program.name}: $message")
             onError(message)
         }
     }
+
+    /** An error never quotes a secret, as it is or as a URL carries it. */
+    private fun withoutSecrets(message: String) =
+        secrets.fold(message) { m, i ->
+            val v = read(i).takeIf { it != Null }?.toString().orEmpty()
+            if (v.isEmpty()) m else m.replace(v, "•••").replace(java.net.URLEncoder.encode(v, "UTF-8").replace("+", "%20"), "•••")
+        }
 
     /**
      * The image for [src], or null until it's decoded, which happens off the
@@ -453,6 +552,10 @@ class WidgetInstance(
         program.globals.forEachIndexed { i, g ->
             if (g is Global.Source || g is Global.State || g is Global.Sampled) {
                 val j = old.program.globals.indexOfFirst { it.name == g.name && it::class == g::class }
+                // A secret that becomes plain, or goes to other servers, isn't carried over: the edit would send it out.
+                val wasSecret = (old.program.globals.getOrNull(j) as? Global.State)?.secret == true
+                val isSecret = (g as? Global.State)?.secret == true
+                if ((wasSecret || isSecret) && (wasSecret != isSecret || old.program.secretHosts[g.name] != program.secretHosts[g.name])) return@forEachIndexed
                 if (j >= 0) write(i, old.read(j))
             }
         }
@@ -482,6 +585,12 @@ class WidgetInstance(
         // A scope of its own, so stop() ends everything the widget started, image decodes included.
         val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
         this.scope = scope
+        if (secrets.isNotEmpty() && secretFile != null) {
+            // Every change, not every few seconds: a token typed in and the launcher stopped must not be lost.
+            scope.launch {
+                snapshotFlow { secrets.map { read(it) } }.collect { values -> withContext(Dispatchers.IO) { seal(values) } }
+            }
+        }
         if (persisted.isNotEmpty() && savedFile != null) {
             // At most one write every few seconds, however fast the sources sample.
             scope.launch {
@@ -536,15 +645,15 @@ class WidgetInstance(
                                 // other intervals count from the start of the update, however long it took.
                                 val target = if (g.kind == "clock") wait - System.currentTimeMillis() % wait else (start + wait - System.currentTimeMillis()).coerceAtLeast(0)
                                 // Sleeps until the interval is up, or a refresh() wakes it early; an http source also wakes when
-                                // the URL it's built from state changes (a search as it's typed), once the typing pauses.
-                                val url = if (g.kind == "http") eval(g.arg!!, root, g.name) else null
+                                // the URL or headers it's built from state change (a search as it's typed, a token typed in), once the typing pauses.
+                                val url = if (g.kind == "http") request(g) else null
                                 val moved =
                                     withTimeoutOrNull(target) {
                                         if (url == null) {
                                             refreshes.first { it != seen }
                                             false
                                         } else {
-                                            merge(refreshes.filter { it != seen }.map { false }, snapshotFlow { eval(g.arg!!, root, g.name) }.filter { it != url }.map { true }).first()
+                                            merge(refreshes.filter { it != seen }.map { false }, snapshotFlow { request(g) }.filter { it != url }.map { true }).first()
                                         }
                                     }
                                 if (moved == true) delay(URL_SETTLE_MS)
@@ -678,6 +787,8 @@ class WidgetInstance(
             val states = program.globals.filterIsInstance<Global.State>().joinToString { it.name }
             return if (i < 0) "no state '$name' (states: ${states.ifEmpty { "none" }})" else "'$name' isn't a state, so it can't be set (states: ${states.ifEmpty { "none" }})"
         }
+        // Typed in on the phone only: from outside, a script could set one the user never chose.
+        if ((program.globals[i] as Global.State).secret) return "'$name' is a secret, so it can't be set from outside"
         write(i, value)
         refresh()
         return null
@@ -710,6 +821,7 @@ class WidgetInstance(
         terminals.clear()
         // A change made during the write interval would otherwise be lost.
         if (persisted.isNotEmpty()) save(persisted.map { read(it) })
+        if (secrets.isNotEmpty()) seal(secrets.map { read(it) })
     }
 
     private suspend fun update(
@@ -725,7 +837,7 @@ class WidgetInstance(
                         val r =
                             if (g.kind == "http") {
                                 val headers = (g.headers?.let { eval(it, root, g.name) } as? Obj)?.fields.orEmpty().mapValues { it.value.toString() }
-                                services.http(target, headers, g.timeout)
+                                services.http(target, headers, g.timeout, null)
                             } else {
                                 services.cmd(target, g.timeout)
                             }
@@ -753,6 +865,9 @@ class WidgetInstance(
         write(slot, value)
         sample(g)
     }
+
+    /** What an http source asks for: its URL and headers, as they are now. */
+    private fun request(g: Global.Source) = eval(g.arg!!, root, g.name) to g.headers?.let { eval(it, root, g.name) }
 
     /**
      * A timeout, or a non-zero exit that printed to stderr. A quiet non-zero
@@ -835,6 +950,9 @@ class WidgetInstance(
 
         /** Decoded images larger than this are dropped; Android refuses to draw past 100 MB. */
         private const val MAX_IMAGE_BYTES = 32 shl 20
+
+        /** How long a post(...) waits for its answer. */
+        private const val POST_TIMEOUT_S = 30
     }
 }
 

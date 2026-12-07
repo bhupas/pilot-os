@@ -31,6 +31,18 @@ interface Host {
         args: List<Value>,
     )
 
+    /**
+     * `post(url, body, headers)` in a handler: sends it from Android, and with `x = post(...)` writes
+     * `{code, ok, out, err}` to [slot] when the answer comes.
+     */
+    fun post(
+        url: String,
+        body: Value,
+        headers: Map<String, String>,
+        slot: Int?,
+        method: String,
+    ) {}
+
     /** `x = run("...")` in a handler: runs [command] and writes its output to [slot] when it finishes. */
     fun runInto(
         command: String,
@@ -247,6 +259,8 @@ sealed interface Global {
         val init: Ev,
         /** Saved across restarts. */
         val persist: Boolean = false,
+        /** `secret`: saved across restarts encrypted, apart from [persist]'s values; it only goes into requests. */
+        val secret: Boolean = false,
     ) : Global
 
     class Let(
@@ -307,6 +321,8 @@ class Program(
     val triggers: List<Trigger>,
     /** Shell commands this widget can run, known without running it; for reviewing shared widgets. */
     val commands: List<String>,
+    /** Each `secret` state's servers, sorted: its sealed value is kept only while these stay the same. */
+    val secretHosts: Map<String, List<String>> = emptyMap(),
     /** Declared dependencies: package manager -> package names, e.g. pacman -> [jq, curl]. */
     val requires: Map<String, List<String>>,
     /**

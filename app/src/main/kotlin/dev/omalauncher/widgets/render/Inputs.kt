@@ -152,6 +152,8 @@ internal fun InputNode(
     val given = p.observe("text")?.takeIf { it != Null }?.toString()
     val placeholder = p.observe("placeholder")?.toString().orEmpty()
     val clear = p.observe("clear")?.truthy == true
+    // Dots, and a keyboard that neither suggests nor learns what's typed: for a token or a password (owl 12).
+    val password = p.observe("password")?.truthy == true
     val color = p.color("color") { Palette.foreground }
     val style = WidgetMono.copy(fontSize = textUnit(p.observe("fontSize")) ?: WidgetMono.fontSize).let { if (sans(p)) it.copy(fontFamily = GoogleSans) else it }
     val onChange = p.el.handlers["onChange"]
@@ -187,9 +189,15 @@ internal fun InputNode(
         cursorBrush = SolidColor(Palette.accent),
         keyboardOptions =
             KeyboardOptions(
-                keyboardType = if (p.observe("keyboard")?.toString() == "number") androidx.compose.ui.text.input.KeyboardType.Number else androidx.compose.ui.text.input.KeyboardType.Unspecified,
+                keyboardType =
+                    when {
+                        password -> androidx.compose.ui.text.input.KeyboardType.Password
+                        p.observe("keyboard")?.toString() == "number" -> androidx.compose.ui.text.input.KeyboardType.Number
+                        else -> androidx.compose.ui.text.input.KeyboardType.Unspecified
+                    },
                 imeAction = if (onSubmit != null) ImeAction.Send else ImeAction.Done,
             ),
+        visualTransformation = if (password) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
         keyboardActions =
             KeyboardActions(onAny = {
                 onSubmit?.run(p.env, listOf(Str(field.text)))
