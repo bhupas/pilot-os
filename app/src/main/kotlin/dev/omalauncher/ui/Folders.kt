@@ -1,6 +1,8 @@
 package dev.omalauncher.ui
 
-import androidx.compose.animation.core.animateIntOffsetAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -78,6 +80,8 @@ fun FolderTile(
     onTap: () -> Unit,
 ) {
     val bare = LauncherStyle.bareAppIcons
+    // Apps in it when it first showed just are; one dropped in since grows into its place in the badge.
+    val known = remember(folder.key) { folder.apps.mapTo(HashSet()) { it.key } }
     BoxWithConstraints(
         modifier
             .tileFrame(focused)
@@ -99,7 +103,12 @@ fun FolderTile(
                             for (col in 0 until 2) {
                                 val i = row * 2 + col
                                 Box(Modifier.size(mini), contentAlignment = Alignment.Center) {
-                                    folder.apps.getOrNull(i)?.let { AppGlyph(it.label, icons.getOrNull(i), mini) }
+                                    folder.apps.getOrNull(i)?.let { app ->
+                                        key(app.key) {
+                                            val fresh = remember { known.add(app.key) }
+                                            Box(Modifier.growIn(fresh)) { AppGlyph(app.label, icons.getOrNull(i), mini) }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -108,6 +117,18 @@ fun FolderTile(
             }
             if (label) TileLabel(folder.name)
         }
+    }
+}
+
+/** Grows into its place on a spring when [fresh] (added where it shows); just there otherwise. */
+@Composable
+private fun Modifier.growIn(fresh: Boolean): Modifier {
+    val shown = remember { Animatable(if (fresh) 0f else 1f) }
+    LaunchedEffect(Unit) { shown.animateTo(1f, Motion.spatial()) }
+    return graphicsLayer {
+        alpha = shown.value.coerceIn(0f, 1f)
+        scaleX = shown.value
+        scaleY = shown.value
     }
 }
 
@@ -196,6 +217,8 @@ internal fun FolderPanel(
     open: Boolean,
     /** The app a finger is dragging, if it's one of these: its place stays empty while the others sort around it. */
     carried: String? = null,
+    /** Where an app was just let go of (Arrange.landed), in the grid's pixels. */
+    landed: (String) -> IntOffset? = { null },
 ) {
     val density = LocalDensity.current
     val panel = geometry.panel.toRect()
@@ -240,8 +263,9 @@ internal fun FolderPanel(
                 // Closing, an app that has faded out goes, so the tile under it gets the next tap rather than it.
                 val shown by remember(open, start) { derivedStateOf { open || reveal(progress(), start) > 0f } }
                 if (shown) {
-                    // Apps making way for a dragged one slide to their new places.
-                    val at = animateIntOffsetAsState(IntOffset(r.left, r.top), Motion.spatial(), label = "folder app")
+                    // Apps making way for a dragged one slide to their new places; the one let go of settles from there.
+                    val at = remember { Animatable(landed(app.key) ?: r.topLeft, IntOffset.VectorConverter, IntOffset.VisibilityThreshold) }
+                    LaunchedEffect(r.topLeft) { at.animateTo(r.topLeft, Motion.spatial()) }
                     render(
                         app,
                         Modifier

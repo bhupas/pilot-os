@@ -21,6 +21,7 @@ import androidx.compose.animation.slideInHorizontally
 import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -305,6 +306,31 @@ internal fun Modifier.riseFromBar(
         clipRect(bottom = size.height - left + 1.dp.toPx() + foot.toPx()) { this@drawWithContent.drawContent() }
     }
 
+/** How much bigger something gets at the height of a [pop]. */
+internal const val POP = 0.08f
+
+/**
+ * A short pop, out and back with a little give, as a folder does taking an app in: from wherever it is, this goes out
+ * to about 1 and settles at 0. Scale by `1 + POP * value`.
+ */
+internal suspend fun Animatable<Float, AnimationVector1D>.pop() = animateTo(0f, spring(dampingRatio = 0.4f, stiffness = 600f), initialVelocity = 40f)
+
+/** [pop]s each time [count] grows: a folder taking an app in. */
+@Composable
+internal fun Modifier.popOnGrowth(count: Int): Modifier {
+    val seen = remember { intArrayOf(count) }
+    val bump = remember { Animatable(0f) }
+    LaunchedEffect(count) {
+        val grew = count > seen[0]
+        seen[0] = count
+        if (grew) bump.pop()
+    }
+    return graphicsLayer {
+        scaleX = 1f + POP * bump.value
+        scaleY = scaleX
+    }
+}
+
 /** How small a pressed tile or button gets: enough to feel it go down, not to look like it moved. */
 private const val PRESSED_SCALE = 0.96f
 
@@ -476,6 +502,9 @@ internal class Haptics(
 
     /** Something dragged was let go where it now stays. */
     fun drop() = perform(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.GESTURE_END else HapticFeedbackConstants.CONTEXT_CLICK)
+
+    /** Something held starts to move with the finger: a tile lifted off home. */
+    fun lift() = perform(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.GESTURE_START else HapticFeedbackConstants.CLOCK_TICK, small = true)
 
     /** The vibrator's [effect] (a VibrationEffect.EFFECT_*), as touch feedback, if settings › gestures › haptics allow it. */
     private fun click(effect: Int) {

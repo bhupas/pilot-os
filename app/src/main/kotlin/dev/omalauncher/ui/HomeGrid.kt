@@ -2,6 +2,11 @@ package dev.omalauncher.ui
 
 import androidx.compose.runtime.SideEffect
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.unit.round
 import androidx.compose.runtime.Stable
 import androidx.compose.foundation.pager.PagerState
 import android.os.SystemClock
@@ -233,6 +238,14 @@ internal class Carry(
     val grab: Offset,
 )
 
+/** An app let go of over a folder (or an app, making one), flying from [from] into the folder [into] at [to], in the grid's pixels. */
+internal class Flight(
+    val item: HomeItem,
+    val from: IntRect,
+    val to: IntRect,
+    val into: String,
+)
+
 /** Arranging state shared by the pages, since a carried tile outlives the page it came from. */
 @Stable
 internal class Arrange {
@@ -257,6 +270,33 @@ internal class Arrange {
 
     /** A finger is holding a tile (lifted, dragging or resizing); the action bar waits for release. */
     var holding by mutableStateOf(false)
+
+    /** The tile just let go of, where it was then (in its page's pixels, or the grid's for an open folder's app) and when. */
+    private var landing: Triple<String, IntOffset, Long>? = null
+
+    fun land(
+        key: String,
+        at: IntOffset,
+    ) {
+        landing = Triple(key, at, SystemClock.uptimeMillis())
+    }
+
+    /**
+     * Where the tile [key] was let go of, once: it settles from there into its place rather than jumping. Only right
+     * after, so one shown much later (an app that stayed in its closed folder) doesn't fly in from there.
+     */
+    fun landed(key: String): IntOffset? =
+        landing?.takeIf { it.first == key && SystemClock.uptimeMillis() - it.third < LANDING_MS }?.second.also { if (landing?.first == key) landing = null }
+
+    /** An app let go of over a folder or another app, on its way into the folder there. */
+    var flight by mutableStateOf<Flight?>(null)
+
+    /** How many times each tile has popped, taking an app in or giving one up: each one more pops it again. */
+    val pops = mutableStateMapOf<String, Int>()
+
+    fun pop(key: String) {
+        pops[key] = (pops[key] ?: 0) + 1
+    }
 
     fun drop() {
         carry = null
@@ -302,7 +342,8 @@ internal fun HomeGrid(
     onDoubleTapEmpty: () -> Unit = {},
     onNoRoom: (HomeItem) -> Unit,
     onMove: (HomeItem, Int) -> Unit,
-    onGroup: (Shortcut, HomeItem) -> Unit,
+    /** Puts an app into the folder dropped on, or a new one with the app dropped on; returns the folder's key. */
+    onGroup: (Shortcut, HomeItem) -> String?,
     /** Moves an app within its folder to just before another of its apps, or with null to the end. */
     onReorder: (Shortcut, String?) -> Unit,
     /** Names a folder (its key, the name), typed on the open folder's title. */
@@ -410,6 +451,7 @@ internal fun HomeGrid(
                             if (!moved && (position - start).getDistance() > viewConfiguration.touchSlop) {
                                 moved = true
                                 arrange.carry = Carry(item, from, cell, hold)
+                                feel.lift()
                             }
                             if (!moved) continue
                             arrange.finger = position
@@ -426,6 +468,7 @@ internal fun HomeGrid(
                                         // Like Android, the other apps make way once the finger rests over a place a moment.
                                         now - aimSince > REORDER_MS -> {
                                             onReorder(item as Shortcut, apps.filter { it.key != item.key }.getOrNull(to)?.key)
+                                            feel.tick()
                                             aimSince = 0L
                                         }
                                     }
@@ -439,6 +482,7 @@ internal fun HomeGrid(
                                 arrange.folder = null
                                 sorting = null
                                 outSince = 0L
+                                feel.tick()
                             }
                             val edgeSide = if (position.x < edge) -1 else if (position.x > size.width - edge) 1 else 0
                             when {
@@ -466,6 +510,8 @@ internal fun HomeGrid(
                             val groups = item is Shortcut && (over?.first is Shortcut || over?.first is Folder)
                             val target = over?.takeIf { groups || !inFolder }
                             arrange.grouping = groups
+                            // Over a new folder or tile to drop on: felt as it changes.
+                            if (target != null && target.first.key != arrange.swapWith) feel.tick()
                             arrange.swapWith = target?.first?.key
                             arrange.preview =
                                 if (over != null) {
@@ -479,10 +525,22 @@ internal fun HomeGrid(
                         val page = arrange.page
                         val target = arrange.swapWith?.let { key -> itemsOn(page).firstOrNull { it.key == key } }
                         val drop = arrange.preview
-                        val grouping = arrange.grouping
+                        val grouping = target != null && arrange.grouping && moved
                         arrange.drop()
+                        val g = current.second
+                        val side = g.side(position)
+                        // Where the carried tile is as it's let go of, in the grid's pixels.
+                        val top = position - hold
                         when {
-                            target != null && grouping && moved -> onGroup(item as Shortcut, target)
+                            grouping -> {
+                                val to = layout.cell(target.key)?.let { g.rect(g.fit(it, target)) }
+                                val into = onGroup(item as Shortcut, target)
+                                if (into != null && to != null) {
+                                    // A new folder takes the app's place as it is there, rather than growing in.
+                                    if (into != target.key) arrange.land(into, to.topLeft)
+                                    arrange.flight = Flight(item, IntRect(top.round(), g.rect(cell).size), g.screen(to, side), into)
+                                }
+                            }
                             // Swapping trades places and sizes, like swapping windows in Hyprland; across pages it trades pages too.
                             target != null ->
                                 layout.cell(target.key)?.let { other ->
@@ -499,8 +557,15 @@ internal fun HomeGrid(
                             }
                         }
                         layout.save()
-                        // Set down where it now stays.
-                        if (moved) feel.drop()
+                        if (moved && !grouping) {
+                            // It settles from where it was let go of, into its new place or back to its old one: on its
+                            // page, or in the open folder it was sorting.
+                            arrange.land(item.key, (if (sorting != null) top else g.local(top, side)).round())
+                            // Taken out of its folder, the folder gives a little as it lets go of it.
+                            if (inFolder && sorting == null && drop != null) (item as Shortcut).folder?.let(arrange::pop)
+                            // Set down where it now stays; into a folder, it's felt as it lands there (Flight).
+                            feel.drop()
+                        }
                         return moved
                     }
 
@@ -666,6 +731,7 @@ internal fun HomeGrid(
                     progress = { folderOpen.value },
                     open = openFolder != null,
                     carried = arrange.carry?.item?.key,
+                    landed = arrange::landed,
                 )
             }
 
@@ -688,6 +754,47 @@ internal fun HomeGrid(
                                 scaleY = 0.96f
                                 alpha = 0.85f
                             },
+                        true,
+                    )
+                }
+            }
+
+            // An app let go of over a folder (or an app, making one) shrinks into it, and the folder pops as it lands.
+            arrange.flight?.let { flight ->
+                androidx.compose.runtime.key(flight) {
+                    val p = remember { Animatable(0f) }
+                    LaunchedEffect(Unit) {
+                        var landed = false
+
+                        fun land() {
+                            if (landed) return
+                            landed = true
+                            arrange.pop(flight.into)
+                            feel.confirm()
+                        }
+                        try {
+                            p.animateTo(1f, Motion.spatialExit()) { if (value > 0.9f) land() }
+                        } finally {
+                            land()
+                            if (arrange.flight === flight) arrange.flight = null
+                        }
+                    }
+                    val to = flight.to.center - IntOffset(flight.from.width / 2, flight.from.height / 2)
+                    render(
+                        flight.item,
+                        Modifier
+                            .offset { lerp(flight.from.topLeft, to, p.value) }
+                            .size(with(density) { flight.from.width.toDp() }, with(density) { flight.from.height.toDp() })
+                            .zIndex(5f)
+                            .graphicsLayer {
+                                // From the carried tile's look down into the folder's middle.
+                                val t = p.value
+                                scaleX = 0.96f - 0.76f * t
+                                scaleY = scaleX
+                                alpha = 0.85f * (1f - t * t)
+                            }
+                            // Only drawn: a tap on it as it lands doesn't open the app.
+                            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } } },
                         true,
                     )
                 }
@@ -728,8 +835,49 @@ private suspend fun AwaitPointerEventScope.consumeUntilUp(id: PointerId) {
     }
 }
 
+/**
+ * Where the tile [key] at [rect] is drawn, and how it moves. One let go of settles from where the finger left it
+ * ([Arrange.landed]); one moved slides to its new place (resized, it's just there, as its size can't slide); and one
+ * taking an app in ([Arrange.pop]) pops.
+ */
+@Composable
+private fun Modifier.tileMotion(
+    key: String,
+    rect: IntRect,
+    arrange: Arrange,
+): Modifier {
+    val landed = remember { arrange.landed(key) }
+    val at = remember { Animatable(landed ?: rect.topLeft, IntOffset.VectorConverter, IntOffset.VisibilityThreshold) }
+    val size = remember { arrayOf(rect.size) }
+    val resized = size[0] != rect.size
+    LaunchedEffect(rect) {
+        if (size[0] != rect.size) {
+            size[0] = rect.size
+            at.snapTo(rect.topLeft)
+        } else {
+            at.animateTo(rect.topLeft, Motion.spatial())
+        }
+    }
+    val pops = arrange.pops[key] ?: 0
+    val popped = remember { intArrayOf(pops) }
+    val bump = remember { Animatable(0f) }
+    LaunchedEffect(pops) {
+        if (pops > popped[0]) {
+            popped[0] = pops
+            bump.pop()
+        }
+    }
+    return offset { if (resized) rect.topLeft else at.value }.graphicsLayer {
+        scaleX = 1f + POP * bump.value
+        scaleY = scaleX
+    }
+}
+
 /** How long a carried tile rests against a side edge before the page turns. */
 private const val PAGE_TURN_MS = 600L
+
+/** How soon after it's let go of a tile must show to settle from there. */
+private const val LANDING_MS = 500L
 
 /** How long an app dragged in its open folder rests over another place before the apps make way; Launcher3's REORDER_DELAY. */
 private const val REORDER_MS = 250L
@@ -793,7 +941,7 @@ private fun TiledPage(
                 render(
                     item,
                     Modifier
-                        .offset { IntOffset(rect.left, rect.top) }
+                        .tileMotion(item.key, rect, arrange)
                         .size(with(density) { rect.width.toDp() }, with(density) { rect.height.toDp() }),
                     selected == item.key || arrange.swapWith == item.key,
                 )

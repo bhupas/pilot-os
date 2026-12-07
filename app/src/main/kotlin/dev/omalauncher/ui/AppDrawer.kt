@@ -1359,7 +1359,7 @@ private fun AppList(
                     if (icons) {
                         apps.map(::AppSlot).chunked(columns).forEachIndexed { r, cells -> iconRow("$title:$r", cells) }
                     } else {
-                        items(apps, key = { "a:" + it.key }) { hit -> TextAppRow(runtime, hit, handlers) }
+                        items(apps, key = { "a:" + it.key }) { hit -> TextAppRow(runtime, hit, handlers, modifier = Modifier.animateItem(placementSpec = Motion.spatial())) }
                     }
                 }
                 // Folders first, at the top, as One UI's drawer keeps them.
@@ -1368,7 +1368,7 @@ private fun AppList(
                     if (icons) {
                         folders.chunked(columns).forEachIndexed { r, cells -> iconRow("folders:$r", cells) }
                     } else {
-                        items(folders, key = { it.key }) { folder -> FolderRow(folder, openIt, menuAt) }
+                        items(folders, key = { it.key }) { folder -> FolderRow(folder, openIt, menuAt, Modifier.animateItem(placementSpec = Motion.spatial())) }
                     }
                 }
                 // Pilot OS's own apps: the chat, the store, Linux apps and settings.
@@ -1385,7 +1385,7 @@ private fun AppList(
                 if (icons) {
                     androidRows.forEachIndexed { r, cells -> iconRow("android:$r", cells) }
                 } else {
-                    items(entries, key = { "a:" + it.slot.key }) { entry -> TextAppRow(runtime, (entry.slot as AppSlot).hit, handlers, entry.letter) }
+                    items(entries, key = { "a:" + it.slot.key }) { entry -> TextAppRow(runtime, (entry.slot as AppSlot).hit, handlers, entry.letter, Modifier.animateItem(placementSpec = Motion.spatial())) }
                 }
             }
             // How many of the list's items a section takes: its label, then its apps (rows of them as icons).
@@ -1619,6 +1619,7 @@ private fun TextAppRow(
     handlers: AppHandlers,
     /** The letter it starts, shown beside it when it's the first app of that letter. */
     letter: Char? = null,
+    modifier: Modifier = Modifier,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     var bounds by remember { mutableStateOf(Rect.Zero) }
@@ -1627,7 +1628,7 @@ private fun TextAppRow(
     val (icon, mask, glyph) = hit.icons(runtime)
     // The whole width a target, its icon then its name, as every row of the list has them; it gives a little when pressed.
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .heightIn(min = 44.dp)
             .onGloballyPositioned { bounds = it.screenBounds() }
@@ -1928,7 +1929,7 @@ private fun FolderCell(
             ).padding(horizontal = 4.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        AppIcon(folder.name, null, null, folderGlyph(folder.icon), 48.dp)
+        Box(Modifier.popOnGrowth(folder.hits.size)) { AppIcon(folder.name, null, null, folderGlyph(folder.icon), 48.dp) }
         Spacer(Modifier.height(4.dp))
         BasicText(folder.name, style = Mono.copy(fontSize = TextSize.Small, textAlign = TextAlign.Center), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -1940,12 +1941,13 @@ private fun FolderRow(
     folder: FolderSlot,
     onOpen: (String, Rect) -> Unit,
     onMenu: (String, Rect) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val press = remember { MutableInteractionSource() }
     val haptics = LocalHapticFeedback.current
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .heightIn(min = 44.dp)
             .onGloballyPositioned { bounds = it.screenBounds() }
@@ -1962,7 +1964,7 @@ private fun FolderRow(
             ).padding(start = LetterGutter, end = 8.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AppIcon(folder.name, null, null, folderGlyph(folder.icon), RowIconSize)
+        Box(Modifier.popOnGrowth(folder.hits.size)) { AppIcon(folder.name, null, null, folderGlyph(folder.icon), RowIconSize) }
         Spacer(Modifier.width(14.dp))
         BasicText(folder.name, Modifier.weight(1f, fill = false), style = Mono.copy(fontSize = 19.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
         BasicText("  ${folder.hits.size}", style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
@@ -2016,7 +2018,7 @@ private fun FolderView(
                 }
             }
         } else {
-            items(folder.hits, key = { it.key }) { hit -> TextAppRow(runtime, hit, handlers) }
+            items(folder.hits, key = { it.key }) { hit -> TextAppRow(runtime, hit, handlers, modifier = Modifier.animateItem(placementSpec = Motion.spatial())) }
         }
     }
 }
@@ -2031,6 +2033,7 @@ private fun AddAppsSheet(
 ) {
     val folders = runtime.folders
     val inFolder = folders.folders.firstOrNull { it.name == name }?.apps.orEmpty().toSet()
+    val feel = rememberHaptics()
     TileSheet("Add apps", name, onDismiss) {
         for (hit in pool.sortedBy { it.label.lowercase() }) {
             val checked = hit.key in inFolder
@@ -2039,7 +2042,10 @@ private fun AddAppsSheet(
                 Modifier
                     .fillMaxWidth()
                     .clip(LauncherStyle.shape(16.dp))
-                    .clickable { if (checked) folders.remove(listOf(hit.key)) else folders.add(listOf(hit.key), name) }
+                    .clickable {
+                        feel.toggle(!checked)
+                        if (checked) folders.remove(listOf(hit.key)) else folders.add(listOf(hit.key), name)
+                    }
                     .padding(horizontal = 4.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -2132,6 +2138,7 @@ internal fun FolderPicker(
     onDismiss: () -> Unit,
 ) {
     val folders = runtime.folders
+    val feel = rememberHaptics()
     var naming by remember { mutableStateOf(false) }
     if (naming) {
         val suggested =
@@ -2143,6 +2150,7 @@ internal fun FolderPicker(
             }
         TextDialog("New folder", suggested.orEmpty(), "create", onDismiss = onDismiss) { name ->
             folders.add(listOf(hit.key), name)
+            feel.confirm()
             onDismiss()
         }
         return
@@ -2152,6 +2160,7 @@ internal fun FolderPicker(
         for (folder in folders.folders.filter { it.name != current }) {
             SheetRow(Icons.Folder, folder.name) {
                 folders.add(listOf(hit.key), folder.name)
+                feel.confirm()
                 onDismiss()
             }
         }
