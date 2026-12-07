@@ -303,7 +303,10 @@ internal const val APP_MIN_WIDTH = 480
 /**
  * The scale a window of [width] x [height] pixels draws at on a screen of [screen]: lower when its app can't lay
  * itself out smaller than [minWidth] x [minHeight] logical pixels there, so none of it is cut off. VS Code is at least
- * 400 wide and a phone at scale 3 is 360: at 2 it gets 540, smaller but whole and still sharp.
+ * 400 wide and a phone at scale 3 is 360: at 2 it gets 540, smaller but whole and still sharp. One step down at most:
+ * at 1 a phone's apps are too small to touch, and an app that still doesn't fit (GNOME Calculator is 616 tall, more
+ * than a phone in landscape or above its keyboard) is drawn a little smaller instead
+ * ([dev.omalauncher.wayland.shrinkToFit]).
  */
 internal fun fitScale(
     screen: Int,
@@ -311,4 +314,7 @@ internal fun fitScale(
     height: Int,
     minWidth: Int,
     minHeight: Int,
-): Int = (screen downTo 2).firstOrNull { width / it >= minWidth && height / it >= minHeight } ?: 1
+): Int {
+    val lowest = maxOf(1, screen - 1)
+    return (screen downTo lowest).firstOrNull { width / it >= minWidth && height / it >= minHeight } ?: lowest
+}
