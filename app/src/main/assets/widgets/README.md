@@ -82,7 +82,7 @@ that read it redraw. Properties are separated by newlines or `;`.
 | `asset logo = base64"iVBOR..."` | an embedded image (under 2 MB) for `Image { src: logo }`, so the widget is one self-contained file |
 | `requires { pacman: ["jq", "curl"] }` | packages the widget's commands need; see Dependencies |
 | `meta { description: "..."; version: "1.0"; license: "MIT"; category: "news" }` | needed to publish to the widget store (see Sharing) |
-| `meta { owl: 18 }` | the language version the widget needs (this launcher has 18; the default is 1). Older launchers say "update the launcher" instead of failing on what they don't know. `Terminal` needs 2, `sprite` 3, triggers, `file`, `Slider`, `Input`, `android.notifications`, `android.volume`, `volume` and `notification` need 4, and `screen { }`, `screen()`, `close()`, `screenWidth` and `screenHeight` need 5, `Input`'s `focus`, `sh()` and `corners` 6, `android.alarm`, `android.modes`, `torch`, `share` and `haptic` 7, `android.calendar` and `parseTime` 8 (from 8, text is Google Sans Flex unless `font: mono`), `addEvent`, `editEvent`, `deleteEvent`, `Sheet`, `if` in handlers and a screen's `onBack` 9, `secret`, `post(...)` and `Input`'s `password` 12, and `ws(...)`, `send(...)`, `on … each` and `pin:` 17, and `Browser` and `web(...)` 18; using them without declaring it is an error. See Versions |
+| `meta { owl: 22 }` | the language version the widget needs (this launcher has 22; the default is 1). Older launchers say "update the launcher" instead of failing on what they don't know. `Terminal` needs 2, `sprite` 3, triggers, `file`, `Slider`, `Input`, `android.notifications`, `android.volume`, `volume` and `notification` need 4, and `screen { }`, `screen()`, `close()`, `screenWidth` and `screenHeight` need 5, `Input`'s `focus`, `sh()` and `corners` 6, `android.alarm`, `android.modes`, `torch`, `share` and `haptic` 7, `android.calendar` and `parseTime` 8 (from 8, text is Google Sans Flex unless `font: mono`), `addEvent`, `editEvent`, `deleteEvent`, `Sheet`, `if` in handlers and a screen's `onBack` 9, `secret`, `post(...)` and `Input`'s `password` 12, and `ws(...)`, `send(...)`, `on … each` and `pin:` 17, `Browser` and `web(...)` 18, and 3D (`scene`, `model`, the meshes and the vector maths) 22; using them without declaring it is an error. See Versions |
 | `onTap: ...` | runs when the tile (not a button inside it) is tapped |
 | `screen { ... }` | a full-screen view of the widget, opened with `screen()`; see Screens (owl 5) |
 | `every 10s { ... }`, `at t { ... }`, `when c { ... }`, `on x { ... }` | statements that run without a tap; see Triggers |
@@ -494,11 +494,69 @@ Canvas {
 | `image(src, x, y, w, h)` | |
 | `sprite(rows, x, y, pixel)` | pixel art (owl 3): `rows` is a list of strings, or one `"""` string of lines, with one letter per art pixel and `.` for empty. `palette: {b: accent, e: background}` colors each letter; letters it doesn't name aren't drawn, so one art can be drawn in parts that move separately. Without a palette every letter takes `fill`/`color`. `pixel` is the size of an art pixel in dp; edges land on whole screen pixels, so no seams show |
 | `translate(x, y) { }`, `rotate(deg, cx, cy) { }`, `scale(sx, sy, cx, cy) { }`, `clip(x, y, w, h) { }`, `layer(alpha) { }` | apply to the calls inside |
+| `scene(camera) { model(mesh) }` | 3D models, lit and seen through a camera; see 3D (owl 22) |
 
 Styles: `fill:` (a color or gradient), `stroke:`, `width:` (stroke width),
 `cap: round/butt/square`. Without either, a shape is filled with `color:` or
 the foreground. A widget that reads `time` animates every frame while it's on
 screen.
+
+### 3D
+
+`scene(camera) { }` in a Canvas draws 3D models (owl 22). Each `model(mesh, ...)` inside it is placed,
+turned, lit and seen through the camera; the launcher does that work, not the widget. A scene holds only
+`model` calls (with `if`, `for` and `let` around them); draw the Canvas's 2D calls before it, to show
+behind, or after it, over it.
+
+```owl
+widget "spin" {
+  meta { owl: 22 }
+  let cam = {eye: [0, 2, 5], look: [0, 0, 0]}
+  Canvas {
+    scene(cam, fog: background) {
+      model(cube(), turn: [0, time * 40, 0], color: accent)
+      model(plane(8), at: [0, -0.5, 0], scale: 10, color: surface)
+    }
+    text("a cube", width / 2, 20, align: center)
+  }
+}
+```
+
+Space: `y` is up, and with the default camera `x` runs right and `z` toward you, as in OBJ files and
+OpenGL. The built-in meshes are one unit across.
+
+**The camera** is a map: `eye` (where it is, `[0, 0, 5]`), `look` (the point it looks at, `[0, 0, 0]`),
+`up` (`[0, 1, 0]`), `fov` (degrees from the canvas's top to its bottom, 60), `near` and `far` (0.1 and
+1000; nothing nearer or farther is drawn). Points are lists or `{x, y, z}` maps. Build it in a let from
+states, and the camera moves with them.
+
+`scene(camera, ...)` takes `light:` (the direction the light comes from, `[0.4, 1, 0.6]`), `ambient:`
+(how bright the side turned from the light still is, 0 to 1, 0.35) and `fog:` (a color, usually
+`background`, that things fade into from halfway to `far`).
+
+`model(mesh, ...)` takes `at:` (`[0, 0, 0]`), `turn:` (degrees around x, y and z, `[pitch, heading,
+roll]`), `scale:` (a number, or `[x, y, z]`), `color:` (for faces without a color of their own; the
+foreground if left out), `image:` (a texture, an `Image` src, laid on by the mesh's texture places, so
+give it `color: white`), `ambient:` (its own; 1 is unlit, for things that glow), `smooth:` (shading
+across faces or face by face) and `twoSided: true` (draws faces turned away too).
+
+**Meshes** are values made once, in a top-level let, and drawn as often as wanted: `cube()`,
+`sphere(n)` (`n` segments around, 16), `cylinder(n)`, `cone(n)`, `plane(n)` (a square on the ground of
+`n` x `n` cells), `terrain(heights, colors)` (ground from rows of heights, one unit apart),
+`mesh(points, faces, colors)` (your own: `[x, y, z]` points, faces of three or more point numbers
+counterclockwise from outside) and `parseObj(text, materials)` (a Wavefront OBJ file's text, from
+`file(...)` or `http(...)`; `materials` maps its `usemtl` names to colors). A mesh has up to 65536
+triangles; a `model` of `null` (a file still loading) draws nothing.
+
+**Vector maths** for games: `dist(a, b)` (how far apart two points are; `dist(v)` a vector's length),
+`dot(a, b)`, `cross(a, b)`, `norm(v)`, `turn(v, [pitch, heading, roll])` (turns a vector as `turn:`
+turns a model) and `project(point, camera, width, height)`, where a point shows on a Canvas that size,
+`{x, y, depth}`, or `null` behind the camera.
+
+There's no depth buffer: within one model the order is right from any side, but between models
+triangles are sorted by their distance from the camera, so keep models apart, and draw the ground in a
+scene of its own first, what stands on it in a second with the same camera. One scene draws at most
+60000 triangles a frame.
 
 ## Shader
 
@@ -752,7 +810,7 @@ feature the widget uses must be at or below `N`; the Declarations table lists wh
 to 7 are the same as in Omalauncher, the launcher Pilot OS comes from; 8 and 9 are Pilot OS's own
 (calendar, sheets) and differ from Omalauncher's 8 and 9. From 10 on, a feature taken from Omalauncher
 keeps the level it has there, so a widget from Omalauncher's store that declares `owl: 12` for a secret
-means the same here. Levels with nothing listed (10, 11 and 13 to 16 so far) are Omalauncher features Pilot OS
+means the same here. Levels with nothing listed (10, 11, 13 to 16 and 19 to 21 so far) are Omalauncher features Pilot OS
 doesn't have: a widget using one fails to compile on that feature's name, and the store leaves it out.
 
 ## Without Linux

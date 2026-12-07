@@ -22,7 +22,7 @@ class Compiler private constructor(
          * instead of failing on what they don't know. Bump it with every
          * addition a widget could depend on: nodes, properties, builtins.
          */
-        const val LEVEL = 18
+        const val LEVEL = 22
         private const val MAX_ASSET_BYTES = 2 shl 20
 
         fun compile(src: String): Program =
@@ -100,8 +100,16 @@ class Compiler private constructor(
                 "layer" to DrawOp(1..1, group = true),
                 // owl 3: pixel art from rows of letters, one color per letter.
                 "sprite" to DrawOp(4..4),
+                // owl 22: 3D, models seen through a camera.
+                "scene" to DrawOp(1..1, group = true),
+                "model" to DrawOp(1..1),
             )
-        private val DRAW_NAMED = setOf("fill", "stroke", "width", "cap", "radius", "closed", "size", "color", "align", "bold", "palette")
+
+        /** scene(camera)'s own options, and model(mesh)'s. */
+        private val SCENE_NAMED = setOf("light", "ambient", "fog")
+        private val MODEL_NAMED = setOf("at", "turn", "scale", "color", "image", "ambient", "smooth", "twoSided")
+
+        private val DRAW_NAMED = setOf("fill", "stroke", "width", "cap", "radius", "closed", "size", "color", "align", "bold", "palette") + SCENE_NAMED + MODEL_NAMED
 
         /** What needs a newer language than 1, with the version: using one without `meta { owl: N }` is an error. */
         private val SINCE =
@@ -125,7 +133,9 @@ class Compiler private constructor(
                 // owl 17: a server's own certificate trusted by its SHA-256, and WebSockets.
                 listOf(HTTP_PIN, "ws", "send", ON_EACH).associateWith { 17 } +
                 // owl 18: a web page in a tile, and the buttons that steer it.
-                listOf("Browser", "web").associateWith { 18 }
+                listOf("Browser", "web").associateWith { 18 } +
+                // owl 22: 3D in a Canvas, the meshes it draws and the vector maths for moving them.
+                listOf("scene", "model", "cube", "plane", "sphere", "cylinder", "cone", "terrain", "mesh", "parseObj", "project", "turn", "dot", "cross", "norm", "dist").associateWith { 22 }
 
         /** Web views a widget may hold: each is a renderer of its own. */
         private const val MAX_BROWSERS = 2
@@ -413,6 +423,9 @@ class Compiler private constructor(
 
     /** How many `for`s and components the nodes being compiled are in: a Browser's page is one node's. */
     private var repeated = 0
+
+    /** Compiling a scene(...)'s body, which holds only models. */
+    private var inScene = false
     private var nodes = 0
     private var maxNodes = MAX_NODES
 
@@ -840,6 +853,16 @@ class Compiler private constructor(
         if (op.group && it.body == null) fail("${c.name}(...) wraps drawing calls: ${c.name}(...) { ... }", c.pos)
         if (!op.group && it.body != null) fail("${c.name}(...) takes no { } body", c.pos)
         for ((k, v) in c.named) if (k !in DRAW_NAMED) fail("unknown option '$k' (${DRAW_NAMED.joinToString()})", v.pos)
+        val own = if (c.name == "scene") SCENE_NAMED else if (c.name == "model") MODEL_NAMED else null
+        for ((k, v) in c.named) {
+            if (own != null && k !in own) fail("${c.name} takes ${own.joinToString()}, not '$k'", v.pos)
+            if (own == null && k != "color" && (k in SCENE_NAMED || k in MODEL_NAMED)) fail("'$k' is an option of scene(...) or model(...)", v.pos)
+        }
+        when {
+            c.name == "model" && !inScene -> fail("model(...) draws in 3D, so it goes inside scene(camera) { ... }", c.pos)
+            c.name == "scene" && inScene -> fail("a scene can't hold another scene", c.pos)
+            inScene && c.name != "model" -> fail("a scene holds model(...) calls; draw ${c.name}(...) on the Canvas after the scene, over it", c.pos)
+        }
         since(c.name, c.pos)
         nodes++
         return WNode.Draw(
@@ -848,7 +871,13 @@ class Compiler private constructor(
             c.named.associate { (k, v) -> k to (enumOrNull(k, v, scope) ?: ex(v, scope)) },
             it.body?.let { b ->
                 noProps(b, c.name)
-                items(b.items, scope, Children.DRAW)
+                val scene = c.name == "scene"
+                if (scene) inScene = true
+                try {
+                    items(b.items, scope, Children.DRAW)
+                } finally {
+                    if (scene) inScene = false
+                }
             },
             it.pos,
         )
