@@ -6,6 +6,52 @@ desktop use). Written for the next coding agent: read this after
 
 Last updated 2026-12-07, at commit `957e19d` on `main`.
 
+## Merged late on 2026-12-07, not yet tried on a phone
+
+Everything builds and passes `./gradlew :owl:test :app:testDebugUnitTest`. Already
+tried on the S23:
+- Stop Linux from its notification
+- the D-Bus session bus, Linux notifications and the keyring
+- proot 5.1.107.102 (hard links, VS Code keeps its window)
+- terminals keeping what they detach
+- tar without TAR_OPTIONS
+
+Merged after the phone was unplugged, so check these first; each merge
+commit's branch report is in its commit messages:
+- **App-wide motion and haptics**:
+  - sheets and the app list no longer re-blur the wallpaper every frame;
+    re-measure the folder's Add apps sheet with `dumpsys gfxinfo` (it was
+    61% janky);
+  - one haptics helper.
+- **Patched Mesa for windowed OpenGL apps in GPU mode** (`linux/Gpu.kt`,
+  `scripts/mesa`). Check `es2gears_wayland` and Firefox `about:support`
+  (WebRender, not Software). Fallback: GPU off in Linux settings.
+  Chromium/VS Code stay software by design (item 7 below).
+- **The built-in terminal** (libghostty-vt, off by default; Style › terminal)
+  and keyboard suggestions in terminals (on by default; vim and btop
+  hotkeys wait for the word to end).
+  `app/src/main/cpp/ghostty-vt/` is gitignored: build it with
+  `scripts/fetch-ghostty-vt.sh` (Zig; Fedora needs a `shasum` shim).
+- **Keyboard and gamepad navigation** (`ui/KeyFocus.kt`): an accent ring,
+  Super+D for the app list, Super+T for a terminal, B to go back. Check that
+  a mouse alone never shows the ring.
+- **Widget language up to owl 29** (secrets, `post`, `ws`, `pin:`, Browser,
+  3D, calls/sms from a tap); the level mapping is in AGENTS.md and the widget
+  README.
+- **Small upstream fixes:**
+  - FlorisBoard Shift;
+  - the ⌨ button switch (Style › font);
+  - preview dismiss guard;
+  - speech recognizer refusal;
+  - cliamp download to disk.
+
+Still open:
+- Postgres needs System V shared memory. With `--sysvipc`, initdb hung at
+  the bootstrap; not shipped.
+- The session bus signs in anonymously (`SessionBus.kt`). proot 102 now
+  passes root as the peer across proots, so the stock EXTERNAL `session.conf`
+  may work again; try it before switching.
+
 ## Status: compiles and passes tests
 
 `d2917e9` and `957e19d` were pushed without being built. They are now fixed
