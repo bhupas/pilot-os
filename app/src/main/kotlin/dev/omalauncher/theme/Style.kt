@@ -1,6 +1,7 @@
 package dev.omalauncher.theme
 
 import androidx.compose.runtime.Immutable
+import dev.omalauncher.wayland.KeyLayout
 
 /**
  * One setting in style.toml. [key] is its place in the file ("widgets.gaps-in");
@@ -52,6 +53,20 @@ sealed class Setting<T>(
         doc: String,
     ) : Setting<String>(key, default, doc) {
         override fun decode(value: Any): String = nonBlank(value, "takes text in quotes")
+    }
+
+    /** One of [options], in quotes. */
+    class Choice(
+        key: String,
+        default: String,
+        val options: List<String>,
+        doc: String,
+    ) : Setting<String>(key, default, doc) {
+        override fun decode(value: Any): String {
+            val v = (value as? String)?.trim()?.lowercase()
+            require(v != null && v in options) { "takes ${options.joinToString(", ") { "\"$it\"" }}" }
+            return v
+        }
     }
 
     protected fun nonBlank(
@@ -152,6 +167,14 @@ class Style(
 
         val TERMINAL_FONT = Setting.Text("terminal.font", "JetBrains Mono", "The terminals' font family; fc-list :spacing=100 lists those installed.")
         val TERMINAL_TEXT = Setting.Number("terminal.text", 12.0, 6.0..32.0, "The terminals' em size in dp, before Android's font size: 10 smaller, 12 default, 14 larger.")
+
+        val KEYBOARD_LAYOUT =
+            Setting.Choice(
+                "keyboard.layout",
+                KeyLayout.US.id,
+                KeyLayout.IDS,
+                "The layout Linux apps read a hardware keyboard's keys in, and get the soft keyboard's text on: \"us\", or \"dk\" for Danish.",
+            )
     }
 
     /** A system bar's band on home; [name] is its section in the file. */
@@ -192,7 +215,7 @@ object StyleFile {
         with(Style) {
             listOf(THEME, BACKGROUND, APP_TILES, GAPS_IN, GAPS_OUT, TILE_BORDER_WIDTH, TILE_BORDER, TILE_BORDER_FOCUSED) +
                 listOf(SCREEN_GAPS_OUT, MONOCHROME_ICONS) +
-                STATUS_BAR.all + NAVIGATION_BAR.all + listOf(TERMINAL_FONT, TERMINAL_TEXT)
+                STATUS_BAR.all + NAVIGATION_BAR.all + listOf(TERMINAL_FONT, TERMINAL_TEXT, KEYBOARD_LAYOUT)
         }
 
     private val byKey = ALL.associateBy { it.key }

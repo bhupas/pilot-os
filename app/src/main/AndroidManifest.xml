@@ -71,6 +71,15 @@
         android:label="Pilot OS"
         android:theme="@style/Theme.Omalauncher"
         android:usesCleartextTraffic="true">
+        <!-- Samsung DeX: keep the process (and with it Linux and its windows) when DeX starts or stops or the
+             density changes, rather than restarting the app. -->
+        <meta-data
+            android:name="com.samsung.android.keepalive.density"
+            android:value="true" />
+        <meta-data
+            android:name="com.samsung.android.multidisplay.keep_process_alive"
+            android:value="true" />
+
 
         <activity
             android:name=".MainActivity"
@@ -132,7 +141,22 @@
             android:exported="false"
             android:resizeableActivity="true"
             android:theme="@style/Theme.Omalauncher.Window"
-            android:windowSoftInputMode="adjustResize" />
+            android:windowSoftInputMode="adjustResize">
+            <layout
+                android:defaultWidth="960dp"
+                android:defaultHeight="640dp"
+                android:minWidth="320dp"
+                android:minHeight="240dp" />
+        </activity>
+
+        <!-- A Linux app's icon on the phone's own launcher (SystemShortcuts): opens the app, shows nothing itself. -->
+        <activity
+            android:name=".LinuxAppShortcutActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
 
         <activity
             android:name=".LinuxWindowActivity"
@@ -143,7 +167,14 @@
             android:documentLaunchMode="always"
             android:exported="false"
             android:resizeableActivity="true"
-            android:windowSoftInputMode="adjustResize|stateAlwaysHidden" />
+            android:windowSoftInputMode="adjustResize|stateAlwaysHidden">
+            <!-- A new window's size in DeX and other desktop modes, rather than a phone-shaped one. -->
+            <layout
+                android:defaultWidth="960dp"
+                android:defaultHeight="640dp"
+                android:minWidth="320dp"
+                android:minHeight="240dp" />
+        </activity>
 
         <!-- Recents names a task after its activity's manifest label, so the common windows get their own. -->
         <activity-alias

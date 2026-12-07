@@ -456,6 +456,8 @@ internal class AppHandlers(
     val hideOther: (AppHit) -> Unit = {},
     /** Asks, then uninstalls the Linux package the app comes from. */
     val uninstallLinux: (dev.omalauncher.linux.LinuxApp) -> Unit = {},
+    /** Puts the Linux app on the phone's own home screen (One UI's, DeX's desktop); null when that home can't take it. */
+    val pinToSystem: ((dev.omalauncher.linux.LinuxApp) -> Unit)? = null,
     /** Whether the Linux app comes from a package, so it can be uninstalled (the launcher's own entries can't). */
     val packaged: (dev.omalauncher.linux.LinuxApp) -> Boolean = { false },
     /** The widget or tool behind a launcher app, if it is one. */
@@ -513,6 +515,7 @@ private fun AppHit.actions(handlers: AppHandlers): List<AppAction> {
                 ask,
                 toFolder,
                 outOfFolder,
+                handlers.pinToSystem?.let { pin -> AppAction(Icons.Plus, "Add to the phone's home screen (One UI, DeX)", pill = true) { pin(app) } },
                 hideOther,
                 if (handlers.packaged(app)) AppAction(Icons.Delete, "Uninstall", red = true, short = "Uninstall") { handlers.uninstallLinux(app) } else null,
             )

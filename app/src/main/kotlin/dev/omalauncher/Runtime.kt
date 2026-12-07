@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import dev.omalauncher.linux.AGENTS
@@ -25,6 +26,7 @@ import dev.omalauncher.linux.AudioBridge
 import dev.omalauncher.linux.Bootstrap
 import dev.omalauncher.linux.FILES_COMMAND
 import dev.omalauncher.linux.Gpu
+import dev.omalauncher.linux.KeymapFiles
 import dev.omalauncher.linux.LinuxApp
 import dev.omalauncher.linux.AndroidBridge
 import dev.omalauncher.linux.OpenBridge
@@ -51,6 +53,7 @@ import dev.omalauncher.ui.bitmapMask
 import dev.omalauncher.ui.decodeIcon
 import dev.omalauncher.upgrade.Provisioner
 import dev.omalauncher.wayland.AndroidClipboard
+import dev.omalauncher.wayland.KeyLayout
 import dev.omalauncher.wayland.OutputInfo
 import dev.omalauncher.wayland.WaylandServer
 import dev.omalauncher.wayland.XdgToplevel
@@ -67,6 +70,7 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 import kotlin.math.ceil
+import kotlin.math.floor
 
 /**
  * Process-wide state: the launcher (themes, widgets, Android apps) and the
@@ -82,6 +86,7 @@ class Runtime(
     val terminals = TerminalTiles(this)
     val style = StyleStore(context)
     val terminalFont = TerminalFont(proot, style)
+    private val keymaps = KeymapFiles(proot)
     val linuxApps = mutableStateListOf<LinuxApp>()
 
     /** Icons of [linuxApps] by desktop id; apps without a PNG icon have no entry. */
@@ -201,6 +206,12 @@ class Runtime(
         // foot.ini follows the terminal settings, from the Style menu or the file alike.
         scope.launch {
             snapshotFlow { style.style[Style.TERMINAL_FONT] to style.style[Style.TERMINAL_TEXT] }.drop(1).collect { terminalFont.write() }
+        }
+        // The windows' keymap follows keyboard.layout; with Linux off, it catches up as Linux comes up.
+        scope.launch {
+            snapshotFlow { style.style[Style.KEYBOARD_LAYOUT] }.drop(1).collect {
+                if (linux) withContext(Dispatchers.IO) { applyKeymap() }
+            }
         }
         androidApps.start()
         // Omarchy's Super bindings inside Linux windows; the home screen handles its own (see MainActivity).
@@ -366,7 +377,7 @@ class Runtime(
             proot.prepareRootfs()
             provisioner.sync()
             audio.start()
-            synchronized(server) { server.input.setKeymap(proot.keymap.path) }
+            applyKeymap()
             agents.load()
         }
         widgets.linuxChanged(true)
@@ -414,6 +425,8 @@ class Runtime(
             ),
         )
         terminalFont.update(metrics.density, context.resources.configuration.fontScale, scale, metrics.widthPixels)
+        // Windows open at the old scale would keep their old logical size; the server only resends wl_output.
+        wm.reconfigureAll()
     }
 
     /**
@@ -421,10 +434,13 @@ class Runtime(
      * Android's own UI, which touch needs, and a phone is about 360 px wide, the size libadwaita lays out for phones.
      * [TerminalFont] keeps the terminal's text at its size.
      */
-    private fun outputScale() =
-        ceil(context.resources.displayMetrics.density)
-            .toInt()
-            .coerceIn(1, 4)
+    private fun outputScale(): Int {
+        val density = context.resources.displayMetrics.density
+        // On a monitor with a mouse, touch-sized apps waste the screen: round to the nearest scale, halves down
+        // (DeX's usual 1.5 is 1, as on a desktop at that size), so Linux apps lay out like a PC's.
+        val scale = if (isDesktopMode(context.resources.configuration)) floor(density + 0.4f) else ceil(density)
+        return scale.toInt().coerceIn(1, 4)
+    }
 
     /** Re-runs update steps that failed, e.g. offline; see [Bootstrap.updates]. */
     fun retryUpdates() {
@@ -546,7 +562,22 @@ class Runtime(
         shortcut.component?.let { androidApps.open(it, shortcut.profile) }
     }
 
+    /** Puts [app] on the phone's own home screen (One UI's, DeX's desktop); false if that home can't take one. */
+    fun pinToSystemHome(app: LinuxApp) = SystemShortcuts.pin(context, app, linuxIcons[app.id]?.asAndroidBitmap())
+
+    /**
+     * Opens [app] from its icon on the phone's launcher ([SystemShortcuts]): its current desktop entry once Linux has
+     * read them, the shortcut's copy before. With Linux off, the launcher opens on it, to offer it.
+     */
+    fun openFromShortcut(app: LinuxApp) {
+        start()
+        val opened = withLinux { launch(linuxApps.firstOrNull { it.id == app.id } ?: app) }
+        if (!opened) context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
     fun launch(app: LinuxApp) {
+        // Recently opened Linux apps are listed on Pilot OS's icon in the phone's launcher, for DeX's taskbar and drawer.
+        SystemShortcuts.used(context, app, linuxIcons[app.id]?.asAndroidBitmap())
         // Our own Files app: open it directly rather than round-tripping through the guest.
         if (app.exec == FILES_COMMAND) return openFiles()
         // The chat's agent opens as the launcher's chat, as asking it from search does.
@@ -625,6 +656,23 @@ class Runtime(
             val code = runCatching { proot.run("exec $command") { Log.i(TAG, "[${command.take(24)}] $it") } }.getOrElse { -1 }
             Log.i(TAG, "exited $code: $command")
             onExit()
+        }
+    }
+
+    /**
+     * Gives the windows the keymap in style.toml's keyboard.layout, compiling it first if the one there
+     * is in another layout. One that doesn't compile leaves the last keymap in use. Blocks: IO.
+     */
+    private fun applyKeymap() {
+        synchronized(keymaps) {
+            // Read now, not when asked: the newest layout wins when a change and Linux's start overlap.
+            val layout = KeyLayout.of(style.style[Style.KEYBOARD_LAYOUT])
+            if (keymaps.compiled() != layout) {
+                runCatching { keymaps.compile(layout) }.onFailure { Log.w(TAG, "no keymap in ${layout.id}", it) }
+            }
+            val compiled = keymaps.compiled() ?: return
+            synchronized(server) { server.input.setKeymap(proot.keymap.path) }
+            keyboard.layout = compiled
         }
     }
 

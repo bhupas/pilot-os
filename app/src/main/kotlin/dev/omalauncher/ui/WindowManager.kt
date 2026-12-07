@@ -114,6 +114,9 @@ class WindowManager : WindowManagerHooks {
 
     fun close(window: XdgToplevel) = synchronized(server) { window.close() }
 
+    /** Sizes every window again, at a new [scale]: moving into or out of DeX changes it under open windows. */
+    fun reconfigureAll() = synchronized(server) { sizes.keys.toList().forEach(::configure) }
+
     fun focus(toplevel: XdgToplevel?) {
         val previous = focused
         focused = toplevel
@@ -171,7 +174,8 @@ class WindowManager : WindowManagerHooks {
         dy: Float,
         source: Int,
         steps: Int = 0,
-    ) = server.postInput { pointerAxis(dx, dy, source, steps) }
+        stepsX: Int = 0,
+    ) = server.postInput { pointerAxis(dx, dy, source, steps, stepsX) }
 
     fun wantsTouch(surface: Surface) = synchronized(server) { server.input.wantsTouch(surface) }
 

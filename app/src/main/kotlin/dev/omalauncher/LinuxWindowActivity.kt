@@ -2,6 +2,7 @@ package dev.omalauncher
 
 import android.app.ActivityManager
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -9,6 +10,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -38,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.omalauncher.ui.ExtraKeys
@@ -68,6 +71,9 @@ class LinuxWindowActivity : ComponentActivity() {
         }
         this.window = window
         applySystemBars(this, Palette.isLight)
+        // Before the first frame: DeX's taskbar takes the window's icon and name as it opens, else it shows Pilot OS's.
+        val firstLabel = runtime.displayName(window.appId, window.title)
+        describeTask(firstLabel, runtime.iconNamed(runtime.agentOf(window.appId, firstLabel)?.name ?: firstLabel)?.asAndroidBitmap())
         setContent {
             LaunchedEffect(Palette.isLight) { applySystemBars(this@LinuxWindowActivity, Palette.isLight) }
             AppWindow(runtime, window)
@@ -79,24 +85,32 @@ class LinuxWindowActivity : ComponentActivity() {
             // Terminals retitle constantly; only a new label changes the Recents card.
             val label = runtime.displayName(window.appId, window.title)
             val appIcon = runtime.iconNamed(runtime.agentOf(window.appId, label)?.name ?: label)
-            LaunchedEffect(label, appIcon, Palette.accent) {
-                val icon = appIcon?.asAndroidBitmap() ?: taskIcon(label, Palette.background.toArgb(), Palette.accent.toArgb())
-                val description =
-                    if (Build.VERSION.SDK_INT >= 37) {
-                        ActivityManager.TaskDescription
-                            .Builder()
-                            .setLabel(label)
-                            .setIcon(Icon.createWithBitmap(icon))
-                            .setPrimaryColor(Palette.background.toArgb())
-                            .build()
-                    } else {
-                        // Builder.setIcon(Icon) is API 37+; the bitmap constructor still works before that.
-                        @Suppress("DEPRECATION")
-                        ActivityManager.TaskDescription(label, icon, Palette.background.toArgb())
-                    }
-                setTaskDescription(description)
-            }
+            LaunchedEffect(label, appIcon, Palette.accent) { describeTask(label, appIcon?.asAndroidBitmap()) }
         }
+    }
+
+    /** The task's name and icon in Recents and DeX's taskbar, and the caption's title: the Linux app's, not Pilot OS's. */
+    private fun describeTask(
+        label: String,
+        appIcon: Bitmap?,
+    ) {
+        val icon = appIcon ?: taskIcon(label, Palette.background.toArgb(), Palette.accent.toArgb())
+        val description =
+            if (Build.VERSION.SDK_INT >= 37) {
+                ActivityManager.TaskDescription
+                    .Builder()
+                    .setLabel(label)
+                    .setIcon(Icon.createWithBitmap(icon))
+                    .setPrimaryColor(Palette.background.toArgb())
+                    .build()
+            } else {
+                // Builder.setIcon(Icon) is API 37+; the bitmap constructor still works before that.
+                @Suppress("DEPRECATION")
+                ActivityManager.TaskDescription(label, icon, Palette.background.toArgb())
+            }
+        setTaskDescription(description)
+        // DeX's caption bar and taskbar show the activity's title, not the task's label.
+        title = label
     }
 
     override fun onStart() {
@@ -107,6 +121,25 @@ class LinuxWindowActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         window?.let(runtime.wm::focus)
+    }
+
+    /**
+     * In DeX several windows are resumed at once; the one Android gives the keys to is the top resumed one.
+     * Clicking its caption, the taskbar or Alt+Tab focuses it without a resume or a press inside it.
+     */
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        if (isTopResumedActivity) focusThis()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) focusThis()
+    }
+
+    private fun focusThis() {
+        val w = window ?: return
+        if (runtime.wm.focused !== w && w in runtime.wm.appWindows) runtime.wm.focus(w)
     }
 
     override fun onStop() {
@@ -122,6 +155,10 @@ class LinuxWindowActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // DeX turns a right-click nobody took into Back; the click already reached Linux as a button.
+        if (event.keyCode == KeyEvent.KEYCODE_BACK && event.isFromSource(InputDevice.SOURCE_MOUSE)) return true
+        // Keys Android gives this window go to its Linux window, whichever had them last.
+        focusThis()
         if (runtime.keyboard.handle(event)) return true
         return super.dispatchKeyEvent(event)
     }
@@ -192,7 +229,10 @@ private fun AppWindow(
                 )
                 // Over the SurfaceView, which Compose's pointer input doesn't reach.
                 Box(Modifier.fillMaxSize().linuxWindowInput(runtime.wm, window))
-                Box(
+                // A hardware keyboard (DeX, a keyboard cover) needs no button over the window's corner.
+                val config = LocalConfiguration.current
+                val hardKeyboard = config.keyboard != Configuration.KEYBOARD_NOKEYS && config.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
+                if (!hardKeyboard) Box(
                     Modifier
                         .align(Alignment.BottomEnd)
                         .padding(12.dp)

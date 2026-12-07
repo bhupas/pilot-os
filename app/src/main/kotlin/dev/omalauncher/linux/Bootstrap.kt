@@ -8,6 +8,7 @@ import dev.omalauncher.httpGet
 import dev.omalauncher.upgrade.Provisioner
 import dev.omalauncher.upgrade.StepJournal
 import dev.omalauncher.upgrade.writeAtomically
+import dev.omalauncher.wayland.KeyLayout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -303,6 +304,7 @@ class Bootstrap(
                 provisioner.forgetAll()
                 choiceFile.delete()
                 proot.keymap.delete()
+                proot.keymapLayout.delete()
                 context.cacheDir.listFiles { f -> f.name.startsWith(tarballName) }?.forEach { it.delete() }
                 log.clear()
             }
@@ -560,14 +562,8 @@ class Bootstrap(
         conf.writeText(text.replace(Regex("(?m)^NoExtract = (.*)$")) { "NoExtract = ${it.groupValues[1]} usr/bin/bwrap" })
     }
 
-    private fun compileKeymap() {
-        guest(
-            "xkbcli compile-keymap --layout us > /tmp/keymap.xkb || " +
-                "/usr/lib/xkbcommon/xkbcli-compile-keymap --layout us > /tmp/keymap.xkb",
-        )
-        // Clients mmap the keymap and parse it as a C string.
-        writeAtomically(proot.keymap, proot.hostFile("/tmp/keymap.xkb").readBytes() + 0)
-    }
+    /** US to start with; Runtime recompiles it in style.toml's keyboard.layout as Linux comes up. */
+    private fun compileKeymap() = KeymapFiles(proot).compile(KeyLayout.US, ::guest)
 
     private fun installCliamp() {
         // With timeouts: a stalled download would otherwise hang setup, or as an update step, pacman's lock.

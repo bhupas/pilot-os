@@ -7,6 +7,8 @@ import java.io.File
 const val BTN_LEFT = 0x110
 const val BTN_RIGHT = 0x111
 const val BTN_MIDDLE = 0x112
+const val BTN_SIDE = 0x113
+const val BTN_EXTRA = 0x114
 
 /** wl_pointer.axis_source values. */
 const val AXIS_SOURCE_WHEEL = 0
@@ -149,7 +151,9 @@ class Input(
             42, 54 -> MOD_SHIFT
             58 -> MOD_LOCK
             29, 97 -> MOD_CTRL
-            56, 100 -> MOD_ALT
+            56 -> MOD_ALT
+            // Right Alt: AltGr in layouts like the Danish one, which picks @ on 2; plain Alt in US.
+            100 -> keymap?.levelThreeBit ?: MOD_ALT
             125, 126 -> MOD_SUPER
             else -> 0
         }
@@ -199,12 +203,13 @@ class Input(
         }
     }
 
-    /** Scroll by logical pixels; positive is down/right. [steps] is the wheel click count, if any. */
+    /** Scroll by logical pixels; positive is down/right. [steps] and [stepsX] are the wheel's clicks, if any. */
     fun pointerAxis(
         dx: Float,
         dy: Float,
         source: Int,
         steps: Int = 0,
+        stepsX: Int = 0,
     ) {
         val s = pointerFocus ?: return
         val time = now()
@@ -214,7 +219,10 @@ class Input(
                 if (p.version >= 5 && steps != 0) p.send(p.event(8).uint(0).int(steps))
                 p.send(p.event(4).uint(time).uint(0).fixed(dy))
             }
-            if (dx != 0f) p.send(p.event(4).uint(time).uint(1).fixed(dx))
+            if (dx != 0f) {
+                if (p.version >= 5 && stepsX != 0) p.send(p.event(8).uint(1).int(stepsX))
+                p.send(p.event(4).uint(time).uint(1).fixed(dx))
+            }
             p.frame()
         }
     }

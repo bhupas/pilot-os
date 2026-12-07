@@ -5,15 +5,19 @@ import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isBackPressed
+import androidx.compose.ui.input.pointer.isForwardPressed
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import dev.omalauncher.wayland.AXIS_SOURCE_FINGER
 import dev.omalauncher.wayland.AXIS_SOURCE_WHEEL
+import dev.omalauncher.wayland.BTN_EXTRA
 import dev.omalauncher.wayland.BTN_LEFT
 import dev.omalauncher.wayland.BTN_MIDDLE
 import dev.omalauncher.wayland.BTN_RIGHT
+import dev.omalauncher.wayland.BTN_SIDE
 import dev.omalauncher.wayland.SurfaceHit
 import dev.omalauncher.wayland.XdgToplevel
 import kotlin.math.roundToInt
@@ -128,7 +132,7 @@ private fun handleMouse(
         }
         PointerEventType.Scroll -> {
             val d = change.scrollDelta
-            wm.scroll(d.x * WHEEL_STEP, d.y * WHEEL_STEP, AXIS_SOURCE_WHEEL, d.y.roundToInt())
+            wm.scroll(d.x * WHEEL_STEP, d.y * WHEEL_STEP, AXIS_SOURCE_WHEEL, d.y.roundToInt(), d.x.roundToInt())
             return previousButtons
         }
         else -> Unit
@@ -137,7 +141,10 @@ private fun handleMouse(
     val buttons =
         (if (event.buttons.isPrimaryPressed) 1 else 0) or
             (if (event.buttons.isSecondaryPressed) 2 else 0) or
-            (if (event.buttons.isTertiaryPressed) 4 else 0)
+            (if (event.buttons.isTertiaryPressed) 4 else 0) or
+            // A mouse's thumb buttons: back and forward in browsers and file managers.
+            (if (event.buttons.isBackPressed) 8 else 0) or
+            (if (event.buttons.isForwardPressed) 16 else 0)
     val pressed = buttons and previousButtons.inv()
     if (pressed != 0 && !wm.onPress(window, hit)) return buttons
     // Keep the grab on the pressed surface while dragging.
@@ -149,4 +156,4 @@ private fun handleMouse(
     return buttons
 }
 
-private val BUTTONS = listOf(1 to BTN_LEFT, 2 to BTN_RIGHT, 4 to BTN_MIDDLE)
+private val BUTTONS = listOf(1 to BTN_LEFT, 2 to BTN_RIGHT, 4 to BTN_MIDDLE, 8 to BTN_SIDE, 16 to BTN_EXTRA)

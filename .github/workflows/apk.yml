@@ -1,0 +1,46 @@
+name: apk
+
+# Tests and builds installable APKs for a branch, without a release: run it from the Actions tab
+# or by pushing to a dex-* branch. The APKs are signed with the runner's debug key, so they install
+# beside a build signed with another key, not over it.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['dex-*']
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Test
+        run: ./gradlew :owl:test :app:testDebugUnitTest
+
+      - name: Fetch proot
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq libarchive-tools
+          ndk=$(sed -n 's/^NDK_VERSION=//p' scripts/fetch-proot.sh)
+          [ -d "$ANDROID_HOME/ndk/$ndk" ] || yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ndk" >/dev/null
+          scripts/fetch-proot.sh
+
+      - name: Build
+        run: ./gradlew :app:assembleDebug :app:assembleAgent
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apks
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            app/build/outputs/apk/agent/*.apk
+          retention-days: 7
