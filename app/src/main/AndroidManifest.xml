@@ -168,10 +168,11 @@
             android:exported="false"
             android:resizeableActivity="true"
             android:windowSoftInputMode="adjustResize|stateAlwaysHidden">
-            <!-- A new window's size in DeX and other desktop modes, rather than a phone-shaped one. -->
+            <!-- A new window's size in DeX and other desktop modes: 1080p, in real pixels whatever the density;
+                 a smaller screen gets it shrunk to fit. -->
             <layout
-                android:defaultWidth="960dp"
-                android:defaultHeight="640dp"
+                android:defaultWidth="1920px"
+                android:defaultHeight="1080px"
                 android:minWidth="320dp"
                 android:minHeight="240dp" />
         </activity>
