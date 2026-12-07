@@ -64,15 +64,6 @@ private val BROWSER_PACKAGES = listOf("firefox")
 private const val CLIAMP_VERSION = "v2.3.0"
 private const val CLIAMP_URL = "https://github.com/bjarneo/cliamp/releases/download/$CLIAMP_VERSION/cliamp-linux-"
 
-private val MIRRORS =
-    listOf(
-        "de.mirror.archlinuxarm.org",
-        "fl.us.mirror.archlinuxarm.org",
-        "eu.mirror.archlinuxarm.org",
-        "dk.mirror.archlinuxarm.org",
-        "mirror.archlinuxarm.org",
-    )
-
 /**
  * Firmware and kernel modules are useless under proot; pacman never unpacks them. Nor bwrap: the launcher binds
  * its shim there, and bubblewrap (which GTK 4 apps pull in) would otherwise fail on the file in its way.
@@ -210,8 +201,17 @@ class Bootstrap(
             Step("noextract-bwrap-1", Stage.Configure, "Configuring packages", network = false) { noExtractBwrap() },
             Step("machine-id-1", Stage.Configure, "Configuring packages", network = false) { writeMachineId() },
             Step("packages-1", Stage.Packages, "Installing the terminal and its apps", network = true) {
-                // The x86_64 bootstrap is from 2024: today's packages are signed by keys it doesn't have yet.
-                guest((if (x86) "pacman -Sy --noconfirm archlinux-keyring && " else "") + pacmanInstall(PACKAGES, refresh = true))
+                try {
+                    // The x86_64 bootstrap is from 2024: today's packages are signed by keys it doesn't have yet.
+                    guest((if (x86) "pacman -Sy --noconfirm archlinux-keyring && " else "") + pacmanInstall(PACKAGES, refresh = true))
+                } catch (e: IllegalStateException) {
+                    // The next try starts on another mirror, with freshly downloaded databases.
+                    if (Mirrors.downloadFailed(log.toList())) {
+                        Mirrors.rotate(proot.rootfs, log.toList())
+                        Mirrors.clearSyncDatabases(proot.rootfs)
+                    }
+                    throw e
+                }
             },
             Step("keymap-1", Stage.Packages, "Setting up the keyboard", network = false, isDone = { proot.keymap.exists() }) { compileKeymap() },
             Step("cliamp-$CLIAMP_VERSION", Stage.Packages, "Installing the music player", network = true) { installCliamp() },
@@ -567,9 +567,9 @@ class Bootstrap(
         }
         File(root, "etc/hosts").writeText("127.0.0.1 localhost\n::1 localhost\n")
         File(root, "etc/locale.conf").writeText("LANG=C.UTF-8\n")
-        // The geo-balanced default mirror often lags behind; pacman falls through this list on 404s.
-        File(root, "etc/pacman.d/mirrorlist").writeText(
-            if (x86) X86_MIRRORS.joinToString("") { "Server = https://$it/\$repo/os/\$arch\n" } else MIRRORS.joinToString("") { "Server = http://$it/\$arch/\$repo\n" },
+        // pacman falls through this list on 404s; Arch Linux ARM's starts near the phone (Mirrors).
+        File(root, Mirrors.PATH).writeText(
+            if (x86) X86_MIRRORS.joinToString("") { "Server = https://$it/\$repo/os/\$arch\n" } else Mirrors.mirrorlist(Mirrors.ordered(Mirrors.country(context))),
         )
         // pacman drops privileges and uses Landlock for downloads; neither works under proot.
         // Its low-speed timeout aborts big packages on slow phone connections, every retry.
