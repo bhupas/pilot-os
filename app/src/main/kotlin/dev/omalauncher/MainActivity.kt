@@ -22,6 +22,9 @@ import dev.omalauncher.ui.chatSession
 import dev.omalauncher.ui.LauncherRoot
 import dev.omalauncher.ui.LauncherState
 import dev.omalauncher.ui.PromptRequest
+import dev.omalauncher.ui.RightClickAsLongPress
+import dev.omalauncher.ui.isEscape
+import dev.omalauncher.ui.isEscapeUp
 import dev.omalauncher.widgets.market.Share
 
 /** The home screen: widgets, pinned apps and the drawer; Linux windows open as their own tasks. */
@@ -175,16 +178,29 @@ class MainActivity : ComponentActivity() {
         if (intent.getBooleanExtra(ScheduledAsk.OPEN_CHAT, false) || intent.action == Intent.ACTION_ASSIST) runtime.openChat()
     }
 
-    /** Every touch on home goes down somewhere: an app opened next opens from there. */
+    private val rightClick = RightClickAsLongPress { super.dispatchTouchEvent(it) }
+
+    /** Every touch on home goes down somewhere: an app opened next opens from there. A right-click is a long press. */
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) LaunchOrigin.touched(window.decorView, event.rawX, event.rawY)
+        if (rightClick.onTouch(event)) return true
         return super.dispatchTouchEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (rightClick.onGeneric(event)) return true
+        return super.dispatchGenericMotionEvent(event)
     }
 
     /** Launcher shortcuts (Super+key), then typing into a terminal tile that has the keyboard. Back stays the launcher's. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.isMetaPressed && event.action == KeyEvent.ACTION_DOWN && shortcut(event.keyCode)) return true
         if (event.keyCode != KeyEvent.KEYCODE_BACK && runtime.terminals.active != null && runtime.keyboard.handle(event)) return true
+        // Esc closes what's open, as Back does, when a text field doesn't want it first.
+        if (isEscape(event) && currentFocus?.onCheckIsTextEditor() != true) {
+            if (isEscapeUp(event)) onBackPressedDispatcher.onBackPressed()
+            return true
+        }
         return super.dispatchKeyEvent(event)
     }
 

@@ -14,6 +14,21 @@ import dev.omalauncher.ui.applySystemBars
 
 /** The Files app for the Linux file system: its own task and Recents card, opened from the drawer or `pilot-files` in a terminal. */
 class FilesActivity : ComponentActivity() {
+    /** A right-click opens a file's menu, as a long press does; Esc goes back. Desktop use, in DeX or on a tablet. */
+    private val rightClick = dev.omalauncher.ui.RightClickAsLongPress { super.dispatchTouchEvent(it) }
+
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean = rightClick.onTouch(event) || super.dispatchTouchEvent(event)
+
+    override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean = rightClick.onGeneric(event) || super.dispatchGenericMotionEvent(event)
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (dev.omalauncher.ui.isEscape(event) && currentFocus?.onCheckIsTextEditor() != true) {
+            if (dev.omalauncher.ui.isEscapeUp(event)) onBackPressedDispatcher.onBackPressed()
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     private val runtime get() = (application as App).runtime
     private var startPath by mutableStateOf(DEFAULT_PATH)
 

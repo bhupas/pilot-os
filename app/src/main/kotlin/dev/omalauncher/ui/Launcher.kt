@@ -292,7 +292,9 @@ private fun DesktopScreen(
     // Settings › appearance: the wallpaper, ours or Android's, a little darker under home.
     if (LauncherStyle.wallpaperDim > 0) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = LauncherStyle.wallpaperDim / 100f)))
     SystemBarFrames()
-    StatusBar(LauncherStyle.statusBar)
+    // In DeX or a window of its own (split screen, a tablet's pop-up view), hiding the bars would take the screen over.
+    val windowed = dev.omalauncher.isDesktopMode(LocalConfiguration.current) || (LocalView.current.context as? Activity)?.isInMultiWindowMode == true
+    StatusBar(LauncherStyle.statusBar || windowed)
     val covered = remember(state) { { state.homeCovered || runtime.widgets.openScreen != null } }
     // Only the pages home shows widgets.
     val pages = LauncherStyle.home == HomeLayout.Pages
