@@ -177,19 +177,22 @@ fun StoreScreen(
         )
     }
     // A widget's page is a page of its own: its name as the title, and the bar's back, as the system's, goes to the list.
-    // Beside the list, the list stays, and back leaves the store.
+    // It comes over the list from the end and Back sends it away, as settings' pages (PageSwitch). Beside the list, the
+    // list stays, and back leaves the store.
     val covering = detail?.takeUnless { wide }
-    OverlayPanel(
-        covering?.name ?: "Widget Store",
-        onDismiss = { if (covering != null) closeDetail() else onDismiss() },
-        actions = { if (covering == null) IconButton(Icons.Refresh, "refresh", onClick = { scope.launch { market.refresh() } }) },
-    ) {
-        if (covering != null) {
+    PageSwitch(covering, back = "store widget") { widget ->
+    if (widget != null) {
+        OverlayPanel(widget.name, onDismiss = { closeDetail() }) {
             BackHandler { closeDetail() }
-            showDetail(covering, Modifier)
-            return@OverlayPanel
+            showDetail(widget, Modifier)
         }
-
+        return@PageSwitch
+    }
+    OverlayPanel(
+        "Widget Store",
+        onDismiss = onDismiss,
+        actions = { IconButton(Icons.Refresh, "refresh", onClick = { scope.launch { market.refresh() } }) },
+    ) {
         val q = query.trim().lowercase()
 
         fun matches(vararg texts: String?) = q.isEmpty() || texts.any { it != null && q in it.lowercase() }
@@ -426,6 +429,7 @@ fun StoreScreen(
             }
         }
     }
+    }
 }
 
 private const val ALL = "all"
@@ -471,11 +475,16 @@ private fun Chip(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val haptics = rememberHaptics()
     BasicText(
         sentenceCase(label),
         Modifier
             .frame(1.dp, if (selected) Palette.tonal else Palette.border, if (selected) Palette.tonal else Color.Transparent, radius = 12.dp)
-            .clickable(onClick = onClick)
+            .clickable {
+                // A new filter is a step, felt as one.
+                if (!selected) haptics.tick()
+                onClick()
+            }
             .padding(horizontal = 14.dp, vertical = 10.dp),
         style = Mono.copy(fontSize = TextSize.Body, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
     )

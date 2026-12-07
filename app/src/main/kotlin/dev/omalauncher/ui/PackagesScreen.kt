@@ -145,9 +145,10 @@ fun PackagesScreen(
             }
         }
     }
-    open?.let { pkg ->
+    // A page further in, over the list, which stays as it was: in from the end, and away on Back, as settings' pages.
+    PageTransitionFor(open, enter = SubPageEnter, exit = PageExit) { pkg ->
         // Back returns to the list, with its search as it was.
-        BackHandler { open = null }
+        BackHandler(enabled = open != null) { open = null }
         PackageDetailsPage(runtime, pkg, act = { act(it) }, onDismiss = { open = null })
     }
 }

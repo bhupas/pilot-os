@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 
 /** The wallpaper as home draws it, and where the pages have scrolled it to: what glass surfaces blur behind them. */
 class Backdrop(
@@ -61,9 +62,16 @@ val cardAlpha: Float
 /**
  * Glass: the wallpaper under this element, blurred as settings › appearance › blur says, then [tint] at [cardAlpha]
  * over it. Without a wallpaper of our own to blur, just the tint. Fills its parent; put it first in a Box.
+ *
+ * [drift] is how far, in px, something sliding into place (a sheet rising) is still away from where it comes to rest:
+ * its glass is the wallpaper under that place all the way, so the slide only moves it rather than blurring it again
+ * every frame, which made sheets stutter as they rose.
  */
 @Composable
-fun BoxScope.Glass(tint: androidx.compose.ui.graphics.Color = Palette.surface) {
+fun BoxScope.Glass(
+    tint: androidx.compose.ui.graphics.Color = Palette.surface,
+    drift: () -> Offset = { Offset.Zero },
+) {
     val backdrop = LocalBackdrop.current
     val radius = LauncherStyle.drawerBlur.radius
     // Solid cards hide what's behind them: no blur to draw.
@@ -74,7 +82,13 @@ fun BoxScope.Glass(tint: androidx.compose.ui.graphics.Color = Palette.surface) {
         val wallpaper = remember(backdrop.bitmap) { ShaderBrush(ImageShader(backdrop.bitmap, TileMode.Clamp, TileMode.Clamp)) }
         // Blurred with the wallpaper around it too, then cut to this element: glass beside glass (the list on the bar's
         // card) has the same color where they meet, rather than each blurring only its own patch and leaving a seam.
-        Box(Modifier.matchParentSize().clipToBounds().onGloballyPositioned { origin = it.positionOnScreen() }) {
+        // In whole pixels, so the same place is the same value and doesn't draw the blur again.
+        Box(
+            Modifier.matchParentSize().clipToBounds().onGloballyPositioned {
+                val at = it.positionOnScreen() - drift()
+                origin = Offset(at.x.roundToInt().toFloat(), at.y.roundToInt().toFloat())
+            },
+        ) {
             Canvas(
                 Modifier
                     .layout { measurable, constraints ->

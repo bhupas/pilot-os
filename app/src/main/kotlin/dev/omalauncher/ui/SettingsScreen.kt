@@ -1,6 +1,7 @@
 package dev.omalauncher.ui
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.onSizeChanged
@@ -543,7 +544,9 @@ internal fun GroupTitle(title: String) =
 /** A group's rows on one rounded card with a hairline edge, a hairline between them. */
 @Composable
 internal fun GroupCard(vararg rows: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(LauncherStyle.shape(28.dp)).background(Palette.surface)) {
+    // Rows that come and go with a setting (a switch showing its options) open and close the card on a spring, its
+    // rounded foot going with it, rather than the card jumping to its new height.
+    Column(Modifier.fillMaxWidth().clip(LauncherStyle.shape(28.dp)).background(Palette.surface).animateContentSize(Motion.spatial())) {
         rows.forEachIndexed { i, row ->
             if (i > 0) Box(Modifier.padding(start = 64.dp).fillMaxWidth().height(1.dp).background(Palette.border))
             row()
@@ -640,7 +643,7 @@ internal fun DragGroupCard(
                                     onDragStart = {
                                         dragging = i
                                         offset = 0f
-                                        haptics.toggle(true)
+                                        haptics.lift()
                                     },
                                     onDragEnd = {
                                         val t = target

@@ -6,6 +6,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import android.os.Build
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.mutableFloatStateOf
@@ -244,8 +246,33 @@ private val BACK_CORNER = 32.dp
  */
 private val PageEnter get() = fadeIn(tween(PAGE_MS - AXIS_OUT_MS, easing = LinearOutSlowInEasing)) + scaleIn(tween(PAGE_MS, easing = Motion.EmphasizedDecelerate), initialScale = 0.92f)
 /** A page further in, over its screen's top page (which sinks behind it): a short step from the end as it fades in. */
-private val SubPageEnter get() = slideInHorizontally(tween(PAGE_MS, easing = Motion.EmphasizedDecelerate)) { it / 14 } + fadeIn(tween(PAGE_MS - AXIS_OUT_MS, easing = LinearOutSlowInEasing))
-private val PageExit get() = fadeOut(tween(PAGE_FADE_OUT_MS, easing = LinearOutSlowInEasing)) + scaleOut(tween(PAGE_MS, easing = Motion.EmphasizedDecelerate), targetScale = 0.9f)
+internal val SubPageEnter get() = slideInHorizontally(tween(PAGE_MS, easing = Motion.EmphasizedDecelerate)) { it / 14 } + fadeIn(tween(PAGE_MS - AXIS_OUT_MS, easing = LinearOutSlowInEasing))
+internal val PageExit get() = fadeOut(tween(PAGE_FADE_OUT_MS, easing = LinearOutSlowInEasing)) + scaleOut(tween(PAGE_MS, easing = Motion.EmphasizedDecelerate), targetScale = 0.9f)
+
+/**
+ * Pages further in over a screen (the chat's settings, memory, past chats), [pages] deep with the last on top, moving as
+ * [PageSwitch]'s do: one further in comes from the end over the one before, which sinks a little behind it, and Back
+ * sends it away shrinking as it fades, the one before coming forward. Nothing shows while [pages] is empty.
+ */
+@Composable
+internal fun <T : Any> PageStack(
+    pages: List<T>,
+    modifier: Modifier = Modifier,
+    content: @Composable (T) -> Unit,
+) = AnimatedContent(
+    pages,
+    modifier,
+    transitionSpec = {
+        if (targetState.size > initialState.size) {
+            SubPageEnter togetherWith scaleOut(depthMotion(), targetScale = 1f - PAGE_DEPTH)
+        } else {
+            // The page going is drawn over the one coming back.
+            (scaleIn(depthMotion(), initialScale = 1f - PAGE_DEPTH) togetherWith PageExit).apply { targetContentZIndex = -1f }
+        }
+    },
+    contentKey = { it.lastOrNull() },
+    label = "pages",
+) { stack -> stack.lastOrNull()?.let { content(it) } }
 
 /** How long a page takes to come or go, how long the old one takes to fade under a new one, and a page to fade away, in ms. */
 private const val PAGE_MS = 300
@@ -503,8 +530,14 @@ internal class Haptics(
     /** Something dragged was let go where it now stays. */
     fun drop() = perform(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.GESTURE_END else HapticFeedbackConstants.CONTEXT_CLICK)
 
-    /** Something held starts to move with the finger: a tile lifted off home. */
+    /** Something held starts to move with the finger: a tile lifted off home, a row picked up to reorder. */
     fun lift() = perform(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.GESTURE_START else HapticFeedbackConstants.CLOCK_TICK, small = true)
+
+    /** A long press took: a menu or sheet opens, a tile is picked up. */
+    fun longPress() = perform(HapticFeedbackConstants.LONG_PRESS)
+
+    /** A key of the launcher's own pressed (the extra keys over the keyboard): every press, however quick. */
+    fun key() = perform(HapticFeedbackConstants.KEYBOARD_TAP, small = true, alone = false)
 
     /** The vibrator's [effect] (a VibrationEffect.EFFECT_*), as touch feedback, if settings › gestures › haptics allow it. */
     private fun click(effect: Int) {
@@ -532,10 +565,12 @@ internal class Haptics(
     private fun perform(
         effect: Int,
         small: Boolean = false,
+        /** Whether it stands for one moment, so it's dropped right after another: keys are each felt. */
+        alone: Boolean = true,
     ) {
         // Two moments at once (the bar focused as the app list opens) answer once.
         val now = SystemClock.uptimeMillis()
-        if (!allowed(small) || now - lastAt < TOGETHER_MS) return
+        if (!allowed(small) || (alone && now - lastAt < TOGETHER_MS)) return
         lastAt = now
         view.performHapticFeedback(effect)
     }

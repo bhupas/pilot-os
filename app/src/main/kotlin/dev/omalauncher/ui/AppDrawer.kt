@@ -133,8 +133,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.width
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.graphics.ColorFilter
 import dev.omalauncher.AndroidApp
@@ -601,7 +599,7 @@ private fun HitCell(
     val (icon, mask, glyph) = hit.icons(runtime)
     var menuOpen by remember { mutableStateOf(false) }
     var bounds by remember { mutableStateOf(Rect.Zero) }
-    val haptics = LocalHapticFeedback.current
+    val haptics = rememberHaptics()
     val press = remember { MutableInteractionSource() }
     Column(
         Modifier
@@ -616,7 +614,7 @@ private fun HitCell(
                 indication = LocalIndication.current,
                 onClick = { handlers.launch(hit) },
                 onLongClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    haptics.longPress()
                     menuOpen = true
                 },
             ).padding(horizontal = 4.dp, vertical = 6.dp),
@@ -781,7 +779,8 @@ internal fun AppPanel(
                             }
                         }.clip(RoundedCornerShape(BarCorner)),
                 ) {
-                    Glass()
+                    // The blur under where it comes to rest, sliding up with it: not blurred again every frame of the way.
+                    Glass(drift = { Offset(0f, ((1f - rise()) * state.panelHeight).roundToInt().toFloat()) })
                     // The sheets' handle, as they have it: the list is one of them, and a drag on it brings the list down.
                     Box(
                         Modifier
@@ -1623,7 +1622,7 @@ private fun TextAppRow(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     var bounds by remember { mutableStateOf(Rect.Zero) }
-    val haptics = LocalHapticFeedback.current
+    val haptics = rememberHaptics()
     val press = remember { MutableInteractionSource() }
     val (icon, mask, glyph) = hit.icons(runtime)
     // The whole width a target, its icon then its name, as every row of the list has them; it gives a little when pressed.
@@ -1640,7 +1639,7 @@ private fun TextAppRow(
                 indication = LocalIndication.current,
                 onClick = { handlers.launch(hit) },
                 onLongClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    haptics.longPress()
                     menuOpen = true
                 },
             ).padding(end = 8.dp, top = 4.dp, bottom = 4.dp),
@@ -1665,7 +1664,7 @@ private fun AlphabetIndex(
     modifier: Modifier = Modifier,
     onPick: (Char) -> Unit,
 ) {
-    val haptics = LocalHapticFeedback.current
+    val haptics = rememberHaptics()
     var current by remember { mutableStateOf<Char?>(null) }
     var finger by remember { mutableFloatStateOf(0f) }
     var width by remember { mutableIntStateOf(1) }
@@ -1675,7 +1674,7 @@ private fun AlphabetIndex(
         if (letter != current) {
             current = letter
             // A firm click per letter, so scrubbing can be felt.
-            haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
+            haptics.tick()
             onPick(letter)
         }
     }
@@ -1922,7 +1921,7 @@ private fun FolderCell(
     onMenu: (String, Rect) -> Unit,
 ) {
     val press = remember { MutableInteractionSource() }
-    val haptics = LocalHapticFeedback.current
+    val haptics = rememberHaptics()
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Column(
         Modifier
@@ -1935,7 +1934,7 @@ private fun FolderCell(
                 indication = LocalIndication.current,
                 onClick = { onOpen(folder.name, bounds) },
                 onLongClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    haptics.longPress()
                     onMenu(folder.name, bounds)
                 },
             ).padding(horizontal = 4.dp, vertical = 6.dp),
@@ -1956,7 +1955,7 @@ private fun FolderRow(
     modifier: Modifier = Modifier,
 ) {
     val press = remember { MutableInteractionSource() }
-    val haptics = LocalHapticFeedback.current
+    val haptics = rememberHaptics()
     var bounds by remember { mutableStateOf(Rect.Zero) }
     Row(
         modifier
@@ -1970,7 +1969,7 @@ private fun FolderRow(
                 indication = LocalIndication.current,
                 onClick = { onOpen(folder.name, bounds) },
                 onLongClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    haptics.longPress()
                     onMenu(folder.name, bounds)
                 },
             ).padding(start = LetterGutter, end = 8.dp, top = 4.dp, bottom = 4.dp),

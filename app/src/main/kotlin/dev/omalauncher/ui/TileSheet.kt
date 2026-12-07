@@ -72,6 +72,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.runtime.withFrameNanos
 
 /**
  * A sheet from the bottom of the screen over a dimmed home, as MINIMAA's long-press sheets are: a handle,
@@ -92,8 +95,18 @@ internal fun TileSheet(
     // opens it rather than cutting to it (Motion). A row's action closes it at once: what it opens takes over.
     val shown = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
-    // The app list's own motion (BarRise): docked on the bar, a sheet comes and goes as the list does.
-    LaunchedEffect(Unit) { shown.animateTo(1f, BarRise.open()) }
+    var sheetHeight by remember { mutableIntStateOf(1) }
+    // The app list's own motion (BarRise): docked on the bar, a sheet comes and goes as the list does. It sets off once
+    // its window is up and it's laid out and drawn: started at once, the spring ran on through those first long frames,
+    // and the sheet showed first part of the way up, then stuttered.
+    LaunchedEffect(Unit) {
+        // Not waiting for ever: a sheet that never laid out would stay an invisible window taking every touch.
+        withTimeoutOrNull(SHEET_WAIT_MS) {
+            snapshotFlow { sheetHeight > 1 }.first { it }
+            withFrameNanos { }
+        }
+        shown.animateTo(1f, BarRise.open())
+    }
     var leaving by remember { mutableStateOf(false) }
 
     fun dismiss() {
@@ -108,7 +121,6 @@ internal fun TileSheet(
     // springs back. The connection is kept, so it calls the caller's latest onDismiss, not the first one's.
     val currentOnDismiss by rememberUpdatedState(onDismiss)
     var pull by remember { mutableFloatStateOf(0f) }
-    var sheetHeight by remember { mutableIntStateOf(1) }
     val pullDown =
         remember {
             object : NestedScrollConnection {
@@ -157,7 +169,10 @@ internal fun TileSheet(
     // Behind for most of the way up, joined over the last of it: first it widens to the card's width, then the card's
     // corners square under it. Together, the card's squared corners stood out past the narrower sheet as shoulders.
     val rise = remember { { shown.value - pull / sheetHeight } }
-    val squared = remember { { BarRise.squared(rise()) } }
+    // Only changing over the last of the way up: read through derivedStateOf, the bar's cut-out isn't drawn again
+    // every frame before that.
+    val squaredNow = remember { derivedStateOf { BarRise.squared(rise()) } }
+    val squared = remember { { squaredNow.value } }
     if (dock != null) {
         LaunchedEffect(dock) { snapshotFlow { squared() }.collect { dock.sheetJoin = it } }
         DisposableEffect(dock) { onDispose { dock.sheetJoin = 0f } }
@@ -260,7 +275,12 @@ internal fun TileSheet(
             ) {
                 // On home, glass, as the list and the bar are. Over a page, the page's own solid surface: the wallpaper
                 // blurred there showed through as a second, different background.
-                if (dock != null) Glass() else Box(Modifier.matchParentSize().background(Palette.surface))
+                // Its glass is the blur under where it comes to rest, sliding up with it (riseFromBar's offset).
+                if (dock != null) {
+                    Glass(drift = { Offset(0f, ((1f - rise().coerceIn(0f, 1f)) * sheetHeight).roundToInt().toFloat()) })
+                } else {
+                    Box(Modifier.matchParentSize().background(Palette.surface))
+                }
             Column(
                 Modifier
                     .heightIn(max = 560.dp)
@@ -298,6 +318,9 @@ internal object WindowTop : androidx.compose.ui.window.PopupPositionProvider {
     ) = androidx.compose.ui.unit.IntOffset.Zero
 }
 
+/** Longest a sheet waits for its window and first layout before it rises anyway, in ms. */
+private const val SHEET_WAIT_MS = 300L
+
 /** A fling down this fast (px/s) closes a sheet, wherever it was let go. */
 private const val SHEET_FLING = 1200f
 
@@ -311,12 +334,17 @@ internal fun SheetOption(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    // A new choice is felt, as a step; picking the one already chosen isn't.
+    val haptics = rememberHaptics()
     Row(
         Modifier
             .fillMaxWidth()
             .clip(LauncherStyle.shape(16.dp))
             .then(if (selected) Modifier.background(Palette.tonal) else Modifier)
-            .clickable(onClick = onClick)
+            .clickable {
+                if (!selected) haptics.tick()
+                onClick()
+            }
             .padding(vertical = 12.dp, horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
