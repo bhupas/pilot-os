@@ -385,7 +385,10 @@ private fun DesktopScreen(
                 rename = { app -> renaming.value = app },
                 folderOf = { hit -> runtime.folders.folderOf(hit.key)?.name },
                 toFolder = { hit -> folderPicking.value = hit },
-                unfolder = { hit -> runtime.folders.remove(listOf(hit.key)) },
+                unfolder = { hit ->
+                    haptics.tick()
+                    runtime.folders.remove(listOf(hit.key))
+                },
                 shortcuts = { app ->
                     runtime.androidApps.shortcuts(app).map { shortcut ->
                         (shortcut.shortLabel ?: shortcut.longLabel ?: shortcut.id).toString() to {

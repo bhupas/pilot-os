@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.runtime.getValue
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -57,6 +58,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.Image
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import dev.omalauncher.widgets.dependencyProblem
 
 /** Home pages of JSON widgets on a snap grid, bordered and gapped like Omarchy windows. */
@@ -139,14 +141,30 @@ fun HomeScreen(
     }
 
     val feel = rememberHaptics()
+    val scope = rememberCoroutineScope()
+
+    /** Shrinks [item] away on home (HomeGrid's tileMotion), then [gone] takes it off; once, however often it's asked. */
+    fun leave(
+        item: HomeItem,
+        gone: () -> Unit,
+    ) {
+        if (item.key in arrange.leaving) return
+        arrange.leaving += item.key
+        scope.launch {
+            try {
+                delay(Motion.EXIT.toLong())
+            } finally {
+                arrange.leaving -= item.key
+                gone()
+            }
+        }
+    }
 
     fun remove(item: HomeItem) {
         state.editing = null
         feel.tick()
-        engine.removeFromHome(item)
+        leave(item) { engine.removeFromHome(item) }
     }
-
-    val scope = rememberCoroutineScope()
 
     /** Takes [item] off home and puts the shipped widget at [path] in its place, at its size. */
     fun replace(
@@ -155,7 +173,10 @@ fun HomeScreen(
     ) {
         val cell = engine.layout.cell(item.key)
         val page = item.page
-        remove(item)
+        // At once: the new one takes its cell.
+        state.editing = null
+        feel.tick()
+        engine.removeFromHome(item)
         scope.launch { engine.addBundled(path, page, cell) }
     }
 
@@ -199,7 +220,8 @@ fun HomeScreen(
                     val shown = i == pager.currentPage
                     // Stretching from one page's pill to the next, as the glance card's dots do.
                     val width by animateDpAsState(if (shown) 22.dp else 6.dp, Motion.fastSpatial(), label = "page dot")
-                    Box(Modifier.height(6.dp).width(width).clip(CircleShape).background(Palette.wallpaperText.copy(alpha = if (shown) 0.9f else 0.45f)))
+                    val ink by animateFloatAsState(if (shown) 0.9f else 0.45f, Motion.fade(), label = "page dot ink")
+                    Box(Modifier.height(6.dp).width(width).clip(CircleShape).background(Palette.wallpaperText.copy(alpha = ink)))
                 }
             }
         }
@@ -229,8 +251,10 @@ fun HomeScreen(
                     ) {
                         deleting = false
                         done()
-                        engine.layout.remove(item.key)
-                        engine.deleteOwn(item.spec)
+                        leave(item) {
+                            engine.layout.remove(item.key)
+                            engine.deleteOwn(item.spec)
+                        }
                     }
                 }
                 when {

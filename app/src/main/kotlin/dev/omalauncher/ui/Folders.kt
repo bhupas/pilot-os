@@ -1,6 +1,8 @@
 package dev.omalauncher.ui
 
-import androidx.compose.animation.core.animateIntOffsetAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -9,6 +11,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +52,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.lerp
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.unit.toOffset
+import androidx.compose.ui.unit.toRect
 import dev.omalauncher.widgets.Folder
 import dev.omalauncher.widgets.HomeItem
 import kotlin.math.ceil
@@ -66,6 +80,8 @@ fun FolderTile(
     onTap: () -> Unit,
 ) {
     val bare = LauncherStyle.bareAppIcons
+    // Apps in it when it first showed just are; one dropped in since grows into its place in the badge.
+    val known = remember(folder.key) { folder.apps.mapTo(HashSet()) { it.key } }
     BoxWithConstraints(
         modifier
             .tileFrame(focused)
@@ -87,7 +103,12 @@ fun FolderTile(
                             for (col in 0 until 2) {
                                 val i = row * 2 + col
                                 Box(Modifier.size(mini), contentAlignment = Alignment.Center) {
-                                    folder.apps.getOrNull(i)?.let { AppGlyph(it.label, icons.getOrNull(i), mini) }
+                                    folder.apps.getOrNull(i)?.let { app ->
+                                        key(app.key) {
+                                            val fresh = remember { known.add(app.key) }
+                                            Box(Modifier.growIn(fresh)) { AppGlyph(app.label, icons.getOrNull(i), mini) }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -96,6 +117,18 @@ fun FolderTile(
             }
             if (label) TileLabel(folder.name)
         }
+    }
+}
+
+/** Grows into its place on a spring when [fresh] (added where it shows); just there otherwise. */
+@Composable
+private fun Modifier.growIn(fresh: Boolean): Modifier {
+    val shown = remember { Animatable(if (fresh) 0f else 1f) }
+    LaunchedEffect(Unit) { shown.animateTo(1f, Motion.spatial()) }
+    return graphicsLayer {
+        alpha = shown.value.coerceIn(0f, 1f)
+        scaleX = shown.value
+        scaleY = shown.value
     }
 }
 
@@ -166,8 +199,9 @@ internal class FolderGeometry(
 
 /**
  * An open folder over the home grid, as Pixel's: a scrim, a rounded panel with the folder's name at the top and its
- * apps drawn by [render] in a grid. A tap on the name edits it in place ([onRename], as it's typed). Every other
- * touch is [HomeGrid]'s, like every touch on home.
+ * apps drawn by [render] in a grid. It grows out of its [tile] as [progress] goes from 0 to 1, its name and then its
+ * apps fading in one after another, and shrinks back into it the same way. A tap on the name edits it in place
+ * ([onRename], as it's typed). Every other touch is [HomeGrid]'s, like every touch on home.
  */
 @Composable
 internal fun FolderPanel(
@@ -175,59 +209,117 @@ internal fun FolderPanel(
     geometry: FolderGeometry,
     render: @Composable (HomeItem, Modifier, Boolean) -> Unit,
     onRename: (String) -> Unit,
+    /** The folder's tile, in the grid's pixels; null (it's gone) grows it from just inside its own place. */
+    tile: IntRect?,
+    /** How open it is: 0 in its tile, 1 open, a little past while it settles. Read as it draws, so it never recomposes. */
+    progress: () -> Float,
+    /** False while it closes, when it's only drawn: its name no longer takes a tap. */
+    open: Boolean,
     /** The app a finger is dragging, if it's one of these: its place stays empty while the others sort around it. */
     carried: String? = null,
+    /** Where an app was just let go of (Arrange.landed), in the grid's pixels. */
+    landed: (String) -> IntOffset? = { null },
 ) {
     val density = LocalDensity.current
-    // It opens growing out of the middle, as sheets and dialogs arrive (Motion).
-    Box(Modifier.fillMaxSize().zIndex(4f).entrance().background(Palette.overlay.copy(alpha = 0.6f))) {
-        val p = geometry.panel
-        Box(
-            Modifier
-                .offset { IntOffset(p.left, p.top) }
-                .size(with(density) { p.width.toDp() }, with(density) { p.height.toDp() })
-                // A borderless card, as a sheet is (../docs/DESIGN_SYSTEM.md).
-                .clip(LauncherStyle.shape(28.dp))
-                .background(Palette.popover),
-        )
-        FolderTitle(folder, geometry.title, onRename)
+    val panel = geometry.panel.toRect()
+    // What it grows out of: the tile's badge (FolderTile), a square in the middle of it, rounded as the badge is.
+    val from =
+        tile?.let { t ->
+            val side = minOf(t.width, t.height) * 0.85f
+            Rect(t.center.toOffset() - Offset(side / 2, side / 2), Size(side, side))
+        } ?: Rect(panel.center - Offset(panel.width, panel.height) * 0.4f, panel.size * 0.8f)
+    val fromRadius = with(density) { (from.width / 3).toDp() }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .zIndex(4f)
+            .drawBehind {
+                val t = progress().coerceAtLeast(0f)
+                drawRect(Palette.overlay.copy(alpha = 0.6f * t.coerceAtMost(1f)))
+                // A borderless card, as a sheet is (../docs/DESIGN_SYSTEM.md), from the badge to its own place; it
+                // fades over the badge as it lifts off it, and back into it.
+                val r = lerp(from, panel, t)
+                val radius = CornerRadius(lerp(fromRadius, 28.dp, t.coerceAtMost(1f)).toPx())
+                drawRoundRect(Palette.popover, r.topLeft, r.size, radius, alpha = (t * 5f).coerceAtMost(1f))
+            }.graphicsLayer {
+                // The name and apps scaled down into the card as it grows, centered in it.
+                val r = lerp(from, panel, progress().coerceAtLeast(0f))
+                val s = minOf(r.width / panel.width, r.height / panel.height)
+                transformOrigin = TransformOrigin(0f, 0f)
+                scaleX = s
+                scaleY = s
+                translationX = r.center.x - panel.center.x * s
+                translationY = r.center.y - panel.center.y * s
+            },
+    ) {
+        FolderTitle(folder, geometry.title, open, onRename, Modifier.graphicsLayer { alpha = reveal(progress(), 0.15f) })
+        // A short stagger, however many apps it holds.
+        val step = minOf(0.04f, 0.3f / folder.apps.size.coerceAtLeast(1))
         folder.apps.forEachIndexed { i, app ->
             if (app.key == carried) return@forEachIndexed
             val r = geometry.app(i)
+            val start = 0.2f + i * step
             key(app.key) {
-                // Apps making way for a dragged one slide to their new places.
-                val at = animateIntOffsetAsState(IntOffset(r.left, r.top))
-                render(
-                    app,
-                    Modifier
-                        .offset { at.value }
-                        .size(with(density) { r.width.toDp() }, with(density) { r.height.toDp() }),
-                    false,
-                )
+                // Closing, an app that has faded out goes, so the tile under it gets the next tap rather than it.
+                val shown by remember(open, start) { derivedStateOf { open || reveal(progress(), start) > 0f } }
+                if (shown) {
+                    // Apps making way for a dragged one slide to their new places; the one let go of settles from there.
+                    val at = remember { Animatable(landed(app.key) ?: r.topLeft, IntOffset.VectorConverter, IntOffset.VisibilityThreshold) }
+                    LaunchedEffect(r.topLeft) { at.animateTo(r.topLeft, Motion.spatial()) }
+                    render(
+                        app,
+                        Modifier
+                            .offset { at.value }
+                            .size(with(density) { r.width.toDp() }, with(density) { r.height.toDp() })
+                            .graphicsLayer {
+                                // One after another as it opens; the last goes first as it closes.
+                                val q = reveal(progress(), start)
+                                alpha = q
+                                scaleX = 0.85f + 0.15f * q
+                                scaleY = scaleX
+                            },
+                        false,
+                    )
+                }
             }
         }
     }
 }
+
+/** How far in a part of an opening folder is once the folder is [start] of the way open: 0 to 1, whole before it's open. */
+private fun reveal(
+    progress: Float,
+    start: Float,
+) = ((progress - start) / 0.45f).coerceIn(0f, 1f)
 
 /** The open folder's name, centered at the top of its panel; a tap edits it in place, saved as it's typed. */
 @Composable
 private fun FolderTitle(
     folder: Folder,
     at: IntRect,
+    open: Boolean,
     onRename: (String) -> Unit,
+    modifier: Modifier,
 ) {
     val density = LocalDensity.current
     var editing by remember(folder.key) { mutableStateOf(false) }
     var text by remember(folder.key) { mutableStateOf(folder.name) }
     val focus = remember { FocusRequester() }
+    // Closing, it's done: the keyboard goes with the folder.
+    LaunchedEffect(open) { if (!open) editing = false }
     val style = Mono.copy(fontSize = TextSize.Title, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
     Box(
-        Modifier
+        modifier
             .offset { IntOffset(at.left, at.top) }
             .size(with(density) { at.width.toDp() }, with(density) { at.height.toDp() })
             .clip(LauncherStyle.shape(16.dp))
-            .then(if (editing) Modifier.background(Palette.surface) else Modifier.clickable { editing = true })
-            .padding(horizontal = 12.dp),
+            .then(
+                when {
+                    editing -> Modifier.background(Palette.surface)
+                    open -> Modifier.clickable { editing = true }
+                    else -> Modifier
+                },
+            ).padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         if (editing) {
