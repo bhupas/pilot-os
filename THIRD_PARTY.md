@@ -54,6 +54,14 @@ block elements (1.4 MB to 0.3 MB); other characters fall back to Android's fonts
 come from [Omarchy](https://github.com/omacom/omarchy), MIT, Copyright (c) David Heinemeier Hansson.
 Pilot OS is not affiliated with Omarchy.
 
+## Mesa
+
+`app/src/main/assets/mesa-zink/mesa-zink.tar.xz`: [Mesa](https://mesa3d.org) 26.2.4 with
+the patches in `scripts/mesa/`, built by `scripts/mesa/build-aarch64.sh` (Omalauncher's build).
+Mesa is mostly MIT, with other files under the permissive licenses in its `licenses/` directory.
+The archive also carries [wayland-protocols](https://gitlab.freedesktop.org/wayland/wayland-protocols) (MIT).
+It is installed into the Linux guest when GPU acceleration is turned on.
+
 ## Bundled at build time
 
 `scripts/fetch-proot.sh` downloads pinned versions of Termux's builds of PRoot (GPL-2.0),
