@@ -230,7 +230,7 @@ private fun GpuRow(runtime: Runtime) {
             gpu.wanted && state is JobState.Failed -> "Off: the GPU failed its check after a system update"
             gpu.wanted -> "On · waiting for its check"
             state is JobState.Failed -> "The GPU failed its check; apps stay in software"
-            else -> "Experimental · faster OpenGL and Vulkan apps and games; terminal apps don't change"
+            else -> "Experimental · ${gpu.family ?: "GPU"} · faster OpenGL and Vulkan apps and games; terminal apps don't change"
         }
     Column(
         Modifier

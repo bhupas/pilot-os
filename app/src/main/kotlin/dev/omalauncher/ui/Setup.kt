@@ -94,6 +94,8 @@ internal fun SetupScreen(runtime: Runtime) {
     val themes = runtime.themes
     // Claude Code, like Omarchy's default agent; the first picked becomes the launcher's default.
     var picked by rememberSaveable { mutableStateOf(listOf(AGENTS.first().bin)) }
+    // On where the phone's GPU has a driver: it's checked before use, and apps stay in software if it fails.
+    var gpu by rememberSaveable { mutableStateOf(runtime.gpu.supported) }
     var started by remember { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf(runtime.userName) }
     // The page showing, 0 until STEPS - 1.
@@ -117,6 +119,7 @@ internal fun SetupScreen(runtime: Runtime) {
         started = true
         runtime.userName(name)
         // Notifications were offered with the other permissions: the install doesn't ask again (rememberLinuxInstall).
+        if (gpu) runtime.gpu.turnOnWithLinux()
         runtime.installLinux(AGENTS.filter { it.bin in picked })
         fetchTheme()
     }
@@ -158,7 +161,7 @@ internal fun SetupScreen(runtime: Runtime) {
                                 StepHeader(Icons.Apps, "Pick your home", "Change it any time.")
                                 HomeStyleGrid(themes, rememberPickedWallpaper(themes))
                             }
-                            step == 3 -> AssistantStep(picked) { picked = it }
+                            step == 3 -> AssistantStep(picked, { picked = it }, runtime.gpu.family?.let { family -> GpuPick(family, gpu) { gpu = it } })
                             else -> {
                                 StepHeader(Icons.Shield, "Allow what it uses", "So everything works later. Change them any time.")
                                 PermissionList(permissions)
@@ -253,9 +256,20 @@ private fun StepButtons(
 private fun AssistantStep(
     picked: List<String>,
     onChange: (List<String>) -> Unit,
+    gpu: GpuPick?,
 ) {
     StepHeader(Icons.Agent, "Your AI assistant", "It answers in search, builds apps and widgets, and uses your phone for you.")
     AgentPicker(picked, onChange)
+    if (gpu != null) {
+        Spacer(Modifier.height(12.dp))
+        Choice(
+            "Use the phone's GPU",
+            "${gpu.family} · faster OpenGL and Vulkan apps · experimental",
+            gpu.on,
+            last = true,
+            first = true,
+        ) { gpu.onChange(!gpu.on) }
+    }
     BasicText(
         "About 1 GB, downloaded in the background (best on Wi-Fi). Home is ready right away.",
         Modifier.padding(top = 16.dp).fillMaxWidth(),
@@ -345,6 +359,13 @@ private fun ThemeDownloadProgress(
     BasicText(error, style = Mono.copy(color = Subtle, fontSize = TextSize.Small), maxLines = 3, overflow = TextOverflow.Ellipsis)
 }
 
+/** The setup screen's GPU acceleration toggle, where the phone's GPU ([family]) has a driver; see [dev.omalauncher.linux.Gpu]. */
+private class GpuPick(
+    val family: String,
+    val on: Boolean,
+    val onChange: (Boolean) -> Unit,
+)
+
 /** A toggle as a row of the agent picker's card: [title], a one-line [description], and a check box; tonal while on (../docs/DESIGN_SYSTEM.md). */
 @Composable
 private fun Choice(
@@ -352,13 +373,14 @@ private fun Choice(
     description: String,
     on: Boolean,
     last: Boolean,
+    first: Boolean = false,
     onToggle: () -> Unit,
 ) {
     val fill by animateColorAsState(if (on) Palette.tonal else Palette.surface, label = "choice")
     Row(
         Modifier
             .fillMaxWidth()
-            .groupedRow(first = false, last = last, inset = 20.dp, fill = fill)
+            .groupedRow(first = first, last = last, inset = 20.dp, fill = fill)
             .clickable(onClick = onToggle)
             .padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
