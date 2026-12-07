@@ -1831,7 +1831,19 @@ private fun ActionMenu(
     val pills = actions - row.toSet()
     val shown = remember { Animatable(0f) }
     LaunchedEffect(Unit) { shown.animateTo(1f, Motion.fastSpatial()) }
-    Popup(popupPositionProvider = WindowTop, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
+    // Dismissed (a tap beside it, Back), it sinks back toward the app as it fades; an action closes it at once.
+    val scope = rememberCoroutineScope()
+    var leaving by remember { mutableStateOf(false) }
+    val dismiss = {
+        if (!leaving) {
+            leaving = true
+            scope.launch {
+                shown.animateTo(0f, Motion.exit())
+                onDismiss()
+            }
+        }
+    }
+    Popup(popupPositionProvider = WindowTop, onDismissRequest = dismiss, properties = PopupProperties(focusable = true)) {
         var origin by remember { mutableStateOf(Offset.Zero) }
         val margin = with(LocalDensity.current) { 12.dp.toPx() }
         Box(
@@ -1840,7 +1852,7 @@ private fun ActionMenu(
                 .onGloballyPositioned { origin = it.positionOnScreen() }
                 .graphicsLayer { alpha = shown.value.coerceIn(0f, 1f) }
                 .background(Color.Black.copy(alpha = 0.4f))
-                .clickable(interactionSource = null, indication = null, onClick = onDismiss),
+                .clickable(interactionSource = null, indication = null, onClick = dismiss),
         ) {
             Column(
                 Modifier
