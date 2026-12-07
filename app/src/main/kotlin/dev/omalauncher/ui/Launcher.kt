@@ -473,82 +473,73 @@ private fun DesktopScreen(
         )
     }
     // The bar and the panel above it; the keyboard lifts both. Nothing here takes touches while the panel is closed,
-    // except the bar. A phone's landscape folds them into a rail beside the grid, and unfolds them over it, centered;
-    // with no grid (only the bar on home) they stay at the bottom.
-    val side = if (pages) homeSide() else null
-    if (side != null && !panelShown) {
-        if (runtime.terminals.active == null) {
-            // Asked to type or dictate (Super+A, a gesture): the rail unfolds into the bar, which takes the request.
-            LaunchedEffect(state.promptRequest) { if (state.promptRequest != null) state.open() }
-            SideRail(runtime, state, side, Modifier.fillMaxSize().safePadding())
-        }
-    } else {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .safePadding()
-                .imePadding()
-                .then(if (side != null) Modifier.wrapContentWidth().widthIn(max = ReadingWidth) else Modifier),
-        ) {
-            // As Searcho's home: the glance card's pages on the bar's own card, over the field. The pages keep room for
-            // them (cardHeight, kept while searching), so home's widgets stay put as the panel opens and closes.
-            val cardOn = side == null
-            if (!cardOn) SideEffect { state.cardHeight = 0 }
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
-                if (panelShown) {
-                    AppPanel(
-                        runtime = runtime,
-                        state = state,
-                        search = search,
-                        highlighted = highlighted,
-                        handlers = handlers,
-                        // It rises out of the bar's card, under the finger: slid down by what's left to open, and cut off
-                        // at the bar's top edge so it comes from behind it, its rounded top whole all the way.
-                        // Solid all the way, and as wide as the bar it comes out of, so the two stay one card.
-                        modifier = Modifier.onSizeChanged { state.panelHeight = it.height }.riseFromBar(foot = BarCorner) { state.drawer.value },
-                    )
-                }
-            }
-            // Hidden while a terminal tile types: it would sit on the keyboard, over the tile. The chat has the bar's card
-            // to itself while it's open, its own line in the field's place.
-            if (runtime.terminals.active == null && state.chatOpen == null) {
-                // Insets itself by the grid gap, so it lines up with the tiles and the gap still takes taps.
-                PromptBar(
-                    runtime,
-                    state,
+    // except the bar. At the bottom in every orientation, as in portrait; a phone on its side, too short for the glance
+    // card, shows the bar alone and narrower.
+    val compact = pages && phoneLandscape()
+    Column(
+        Modifier
+            .fillMaxSize()
+            .safePadding()
+            .imePadding()
+            .then(if (compact) Modifier.wrapContentWidth().widthIn(max = ReadingWidth) else Modifier),
+    ) {
+        // As Searcho's home: the glance card's pages on the bar's own card, over the field. The pages keep room for
+        // them (cardHeight, kept while searching), so home's widgets stay put as the panel opens and closes.
+        if (compact) SideEffect { state.cardHeight = 0 }
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+            if (panelShown) {
+                AppPanel(
+                    runtime = runtime,
+                    state = state,
                     search = search,
                     highlighted = highlighted,
-                    onLaunch = handlers.launch,
-                    // On the bar's card: the glance card's pages while home shows, the shortcuts while searching, one
-                    // turning into the other as the panel opens.
-                    top = {
-                        // The glance on home; with the list open, the shortcuts until typing starts, then nothing, so
-                        // what's found has their room too.
-                        val top = if (!searching) BarTop.Glance else if (state.query.isBlank()) BarTop.Shortcuts else BarTop.None
-                        AnimatedContent(
-                            top,
-                            // The old one goes quickly first, so the two never show over each other; the card's height follows,
-                            // the field under them staying where it is.
-                            transitionSpec = {
-                                (fadeIn(tween(Motion.MEDIUM, delayMillis = BAR_SWAP_OUT)) + slideInVertically(Motion.spatial()) { it / 4 }) togetherWith
-                                    fadeOut(tween(BAR_SWAP_OUT)) using SizeTransform(clip = true) { _, _ -> Motion.spatial() }
-                            },
-                            label = "bar top",
-                        ) { shown ->
-                            when {
-                                // Only as tall as the row, so the list and what's found sit right on it, with no gap left over.
-                                shown == BarTop.Shortcuts && LauncherStyle.barShortcuts.isNotEmpty() ->
-                                    Box(Modifier.height(ShortcutsHeight), contentAlignment = Alignment.Center) {
-                                        BarShortcuts(runtime, state, onAsk = { state.promptRequest = PromptRequest.Send })
-                                    }
-                                shown == BarTop.Glance && cardOn ->
-                                    Box(Modifier.onSizeChanged { state.cardHeight = it.height }) { SearchCard(runtime, framed = false) }
-                                else -> Spacer(Modifier.fillMaxWidth())
-                            }
-                        }
-                    },
+                    handlers = handlers,
+                    // It rises out of the bar's card, under the finger: slid down by what's left to open, and cut off
+                    // at the bar's top edge so it comes from behind it, its rounded top whole all the way.
+                    // Solid all the way, and as wide as the bar it comes out of, so the two stay one card.
+                    modifier = Modifier.onSizeChanged { state.panelHeight = it.height }.riseFromBar(foot = BarCorner) { state.drawer.value },
                 )
             }
+        }
+        // Hidden while a terminal tile types: it would sit on the keyboard, over the tile. The chat has the bar's card
+        // to itself while it's open, its own line in the field's place.
+        if (runtime.terminals.active == null && state.chatOpen == null) {
+            // Insets itself by the grid gap, so it lines up with the tiles and the gap still takes taps.
+            PromptBar(
+                runtime,
+                state,
+                search = search,
+                highlighted = highlighted,
+                onLaunch = handlers.launch,
+                // On the bar's card: the glance card's pages while home shows, the shortcuts while searching, one
+                // turning into the other as the panel opens.
+                top = {
+                    // The glance on home; with the list open, the shortcuts until typing starts, then nothing, so
+                    // what's found has their room too.
+                    val top = if (!searching) BarTop.Glance else if (state.query.isBlank()) BarTop.Shortcuts else BarTop.None
+                    AnimatedContent(
+                        top,
+                        // The old one goes quickly first, so the two never show over each other; the card's height follows,
+                        // the field under them staying where it is.
+                        transitionSpec = {
+                            (fadeIn(tween(Motion.MEDIUM, delayMillis = BAR_SWAP_OUT)) + slideInVertically(Motion.spatial()) { it / 4 }) togetherWith
+                                fadeOut(tween(BAR_SWAP_OUT)) using SizeTransform(clip = true) { _, _ -> Motion.spatial() }
+                        },
+                        label = "bar top",
+                    ) { shown ->
+                        when {
+                            // Only as tall as the row, so the list and what's found sit right on it, with no gap left over.
+                            shown == BarTop.Shortcuts && LauncherStyle.barShortcuts.isNotEmpty() ->
+                                Box(Modifier.height(ShortcutsHeight), contentAlignment = Alignment.Center) {
+                                    BarShortcuts(runtime, state, onAsk = { state.promptRequest = PromptRequest.Send })
+                                }
+                            shown == BarTop.Glance && !compact ->
+                                Box(Modifier.onSizeChanged { state.cardHeight = it.height }) { SearchCard(runtime, framed = false) }
+                            else -> Spacer(Modifier.fillMaxWidth())
+                        }
+                    }
+                },
+            )
         }
     }
 

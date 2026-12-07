@@ -41,6 +41,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.collectAsState
 import dev.omalauncher.Runtime
@@ -163,9 +164,7 @@ fun HomeScreen(
 
     // Overlays below are siblings of the pager inside this Box, so they never change the page's size.
     val density = LocalDensity.current
-    val side = homeSide()
     val turned = homeTurned()
-    val sideRoom = sideWidth()
     val barRoom = with(density) { state.barHeight.takeIf { it > 0 }?.toDp() ?: (PromptBarHeight + HomeGap + EdgeGap) }
     // Searcho's card sits between the pages and the bar.
     val dashRoom = with(density) { state.cardHeight.toDp() }
@@ -186,16 +185,11 @@ fun HomeScreen(
             .fillMaxSize()
             // Room for the bar, which DesktopScreen draws over the pages (so the keyboard lifts it without shrinking
             // the grid). The grid ends with a gap between tiles; below it the strip, another gap, the bar and the gap
-            // to the edge: the bar as measured, since a large font makes it taller. In a phone's landscape they stand beside it instead, on
-            // the side portrait's bottom turned to.
-            .padding(
-                start = if (side == HomeSide.Left) sideRoom else 0.dp,
-                end = if (side == HomeSide.Right) sideRoom else 0.dp,
-                bottom = if (side != null) 0.dp else barRoom,
-            ),
+            // to the edge: the bar as measured, since a large font makes it taller. Landscape too, as portrait.
+            .padding(bottom = barRoom),
     ) {
         // A pill per page, the one showing wider, along the top of the pages: the bottom is the card's and the bar's.
-        if (side == null && pager.pageCount > 1) {
+        if (pager.pageCount > 1) {
             Row(
                 Modifier.fillMaxWidth().height(PageDotsHeight).graphicsLayer { alpha = if (terminals.active == null) 1f else 0f },
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
@@ -339,9 +333,8 @@ fun HomeScreen(
                 }
             },
             // The glance card's room: home's to swipe and long-press where the card doesn't take the touch.
-            room = if (side == null) dashRoom else 0.dp,
+            room = dashRoom,
             turned = turned,
-            side = side,
             per = per,
             onLongPressEmpty = { state.perform(LauncherStyle.longPress, context) },
             onDoubleTapEmpty = { state.perform(LauncherStyle.doubleTap, context) },
@@ -427,3 +420,20 @@ private fun PreviewOption(
         BasicText(sentenceCase(name), Modifier.padding(start = 4.dp), style = Mono.copy(fontSize = TextSize.Item, fontWeight = FontWeight.SemiBold))
     }
 }
+
+/** Whether home turns portrait's grid on its side: landscape, unless the window shows two pages. */
+@Composable
+internal fun homeTurned(): Boolean {
+    val window = LocalWindowInfo.current.containerSize
+    return window.width > window.height && !showsTwoPages(window)
+}
+
+/** A phone turned sideways: too short for the glance card over the bar, which shows alone and narrower there. */
+@Composable
+internal fun phoneLandscape(): Boolean = homeTurned() && with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < 600.dp
+
+/**
+ * Whether home shows two pages side by side: when each half of the window is phone-shaped, as on a
+ * foldable's inner screen in either orientation. Phones, tablets and phone landscape show one.
+ */
+internal fun showsTwoPages(window: IntSize) = window.width / 2f / window.height in 0.4f..0.65f

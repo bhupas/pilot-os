@@ -77,7 +77,7 @@ import kotlinx.coroutines.launch
  * cells are in its own coordinates, [local] and [screen] convert.
  *
  * [gap] is between tiles; [pad] is around them on each side of a page: the gap to the screen's
- * edge, or the gap between tiles on the side the strip and the bar follow.
+ * edge, or the gap between tiles below, where the strip and the bar follow.
  */
 @Immutable
 private class Grid(
@@ -309,8 +309,6 @@ internal fun HomeGrid(
     modifier: Modifier = Modifier,
     room: Dp = 0.dp,
     turned: Boolean = false,
-    /** Where the strip and the bar stand beside the grid; null for below it. */
-    side: HomeSide? = null,
     per: Int = 1,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -321,14 +319,8 @@ internal fun HomeGrid(
         val density = LocalDensity.current
         val gap = with(density) { HomeGap.roundToPx() }
         val outer = with(density) { EdgeGap.roundToPx() }
-        // The screen's edge on every side but the one the strip and the bar follow, which gets the gap between tiles.
-        val pad =
-            GridPad(
-                left = if (side == HomeSide.Left) gap else outer,
-                top = outer,
-                right = if (side == HomeSide.Right) gap else outer,
-                bottom = if (side == null) gap else outer,
-            )
+        // The screen's edge on every side but the bottom, which the strip and the bar follow: the gap between tiles.
+        val pad = GridPad(left = outer, top = outer, right = outer, bottom = gap)
         // The grid stops [room] short of the bottom; the pages and their gestures go on below it.
         val height = constraints.maxHeight - with(density) { room.roundToPx() }
         val width = constraints.maxWidth / per
