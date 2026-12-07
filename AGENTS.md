@@ -6,6 +6,9 @@ things live and what must not break. [README.md](README.md) introduces the
 product, and [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) says how it fits
 together. This file covers building, running and changing it.
 
+Work in progress: [HANDOVER.md](HANDOVER.md) says where the DeX, desktop and
+GPU work stands and what to do next. Read it before continuing that work.
+
 Pilot OS is a fork of Omalauncher by Simon Schubert. The app id is
 `dev.pilot_os`; the Kotlin package stays `dev.omalauncher` on purpose, so
 upstream merges stay possible and the JNI names in `app/src/main/cpp/wlbridge.c`
