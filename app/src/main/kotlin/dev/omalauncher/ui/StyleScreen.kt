@@ -305,6 +305,24 @@ private fun TerminalSection(
                 style.update { it.with(Style.TERMINAL_TEXT, TerminalText.entries[i].em.toDouble()) }
             }
         }
+        Box(Modifier.padding(vertical = 8.dp).fillMaxWidth().height(1.dp).background(Palette.border))
+        val button = style.style[Style.KEYBOARD_BUTTON]
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable { style.update { it.with(Style.KEYBOARD_BUTTON, !button) } }
+                .padding(start = 8.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                BasicText("Keyboard button", style = Mono.copy(fontSize = TextSize.Item))
+                BasicText(
+                    "The ⌨ in the corner of Linux apps. Without it, the keyboard opens only when an app asks, like for a text field.",
+                    style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
+                )
+            }
+            Switch(button)
+        }
     }
     TerminalPreview(font, tiles)
     BasicText(

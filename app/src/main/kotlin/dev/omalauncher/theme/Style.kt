@@ -168,6 +168,15 @@ class Style(
         val TERMINAL_FONT = Setting.Text("terminal.font", "JetBrains Mono", "The terminals' font family; fc-list :spacing=100 lists those installed.")
         val TERMINAL_TEXT = Setting.Number("terminal.text", 12.0, 6.0..32.0, "The terminals' em size in dp, before Android's font size: 10 smaller, 12 default, 14 larger.")
 
+        val KEYBOARD_BUTTON =
+            Setting.Flag(
+                "window.keyboard-button",
+                true,
+                "The ⌨ button in the corner of Linux apps, which shows or hides the phone's keyboard; it's hidden anyway while a " +
+                    "hardware keyboard is attached. Without it, the keyboard opens only when an app asks for it, like for a tapped " +
+                    "text field, and Android's back closes it.",
+            )
+
         val KEYBOARD_LAYOUT =
             Setting.Choice(
                 "keyboard.layout",
@@ -216,7 +225,7 @@ object StyleFile {
         with(Style) {
             listOf(THEME, BACKGROUND, APP_TILES, GAPS_IN, GAPS_OUT, TILE_BORDER_WIDTH, TILE_BORDER, TILE_BORDER_FOCUSED) +
                 listOf(SCREEN_GAPS_OUT, MONOCHROME_ICONS) +
-                STATUS_BAR.all + NAVIGATION_BAR.all + listOf(TERMINAL_FONT, TERMINAL_TEXT, KEYBOARD_LAYOUT)
+                STATUS_BAR.all + NAVIGATION_BAR.all + listOf(TERMINAL_FONT, TERMINAL_TEXT, KEYBOARD_BUTTON, KEYBOARD_LAYOUT)
         }
 
     private val byKey = ALL.associateBy { it.key }

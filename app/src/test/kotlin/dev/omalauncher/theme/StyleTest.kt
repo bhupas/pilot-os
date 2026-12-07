@@ -98,6 +98,14 @@ class StyleTest {
         assertEquals(listOf("navigation-bar.border-width"), decoded.problems.map { it.substringBefore(':') })
     }
 
+    /** The ⌨ button over Linux windows shows until someone hides it. */
+    @Test fun keyboardButtonShowsUnlessHidden() {
+        assertTrue(Style()[Style.KEYBOARD_BUTTON])
+        val decoded = StyleFile.decode(mapOf("window.keyboard-button" to false))
+        assertEquals(emptyList<String>(), decoded.problems)
+        assertFalse(decoded.style[Style.KEYBOARD_BUTTON])
+    }
+
     @Test fun gapsAndBordersReadApart() {
         val t = linkedMapOf<String, Any>("widgets.gaps-in" to 3.0, "widgets.gaps-out" to 20.0, "widgets.border-focused" to "#ff0000", "widgets.border-width" to 0.0)
         val decoded = StyleFile.decode(t)

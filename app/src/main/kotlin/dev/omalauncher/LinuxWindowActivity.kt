@@ -46,8 +46,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import dev.omalauncher.theme.Style
 import dev.omalauncher.ui.ExtraKeys
 import dev.omalauncher.ui.KeyboardSink
+import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.extraKeysWanted
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.linuxWindowInput
@@ -299,7 +301,7 @@ private fun AppWindow(
                 // A hardware keyboard (DeX, a keyboard cover) needs no button over the window's corner.
                 val config = LocalConfiguration.current
                 val hardKeyboard = config.keyboard != Configuration.KEYBOARD_NOKEYS && config.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
-                if (!hardKeyboard) Box(
+                if (!hardKeyboard && LauncherStyle.style[Style.KEYBOARD_BUTTON]) Box(
                     Modifier
                         .align(Alignment.BottomEnd)
                         .padding(12.dp)
