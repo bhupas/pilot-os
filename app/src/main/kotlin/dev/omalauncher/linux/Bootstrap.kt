@@ -7,7 +7,6 @@ import dev.omalauncher.LauncherData
 import dev.omalauncher.httpGet
 import dev.omalauncher.upgrade.Provisioner
 import dev.omalauncher.upgrade.StepJournal
-import dev.omalauncher.upgrade.writeAtomically
 import dev.omalauncher.wayland.KeyLayout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -606,9 +605,24 @@ class Bootstrap(
     private fun compileKeymap() = KeymapFiles(proot).compile(KeyLayout.US, ::guest)
 
     private fun installCliamp() {
-        // With timeouts: a stalled download would otherwise hang setup, or as an update step, pacman's lock.
-        val bytes = httpGet(CLIAMP_URL + if (x86) "amd64" else "arm64", readTimeout = 30_000)
-        writeAtomically(File(proot.rootfs, "usr/local/bin/cliamp"), bytes, executable = true)
+        val target = File(proot.rootfs, "usr/local/bin/cliamp")
+        target.parentFile?.mkdirs()
+        val tmp = File(target.parentFile, ".cliamp.download")
+        // Streamed to disk: held whole while its buffer doubled, the tens of MB binary ran small phones' app heap out
+        // (48 MB on a 2 GB Android 10 one). With timeouts: a stalled download would otherwise hang setup, or as an
+        // update step, pacman's lock.
+        httpGet(CLIAMP_URL + if (x86) "amd64" else "arm64", readTimeout = 30_000) { input ->
+            tmp.outputStream().use { out ->
+                input.copyTo(out, 1 shl 16)
+                out.fd.sync()
+            }
+        }
+        tmp.setExecutable(true, false)
+        // One rename, so a running cliamp is never replaced by half a file.
+        if (!tmp.renameTo(target)) {
+            tmp.delete()
+            error("can't replace $target")
+        }
     }
 
     /**
