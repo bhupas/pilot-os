@@ -349,5 +349,7 @@ class Program(
     val animated: Boolean,
     /** Has a Terminal node. */
     val terminal: Boolean = false,
+    /** Has a Browser node: a web view in the tile, which keeps its page while the widget runs (owl 18). */
+    val browser: Boolean = false,
     val nodeCount: Int,
 )

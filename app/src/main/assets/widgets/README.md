@@ -82,7 +82,7 @@ that read it redraw. Properties are separated by newlines or `;`.
 | `asset logo = base64"iVBOR..."` | an embedded image (under 2 MB) for `Image { src: logo }`, so the widget is one self-contained file |
 | `requires { pacman: ["jq", "curl"] }` | packages the widget's commands need; see Dependencies |
 | `meta { description: "..."; version: "1.0"; license: "MIT"; category: "news" }` | needed to publish to the widget store (see Sharing) |
-| `meta { owl: 17 }` | the language version the widget needs (this launcher has 17; the default is 1). Older launchers say "update the launcher" instead of failing on what they don't know. `Terminal` needs 2, `sprite` 3, triggers, `file`, `Slider`, `Input`, `android.notifications`, `android.volume`, `volume` and `notification` need 4, and `screen { }`, `screen()`, `close()`, `screenWidth` and `screenHeight` need 5, `Input`'s `focus`, `sh()` and `corners` 6, `android.alarm`, `android.modes`, `torch`, `share` and `haptic` 7, `android.calendar` and `parseTime` 8 (from 8, text is Google Sans Flex unless `font: mono`), `addEvent`, `editEvent`, `deleteEvent`, `Sheet`, `if` in handlers and a screen's `onBack` 9, `secret`, `post(...)` and `Input`'s `password` 12, and `ws(...)`, `send(...)`, `on … each` and `pin:` 17; using them without declaring it is an error. See Versions |
+| `meta { owl: 18 }` | the language version the widget needs (this launcher has 18; the default is 1). Older launchers say "update the launcher" instead of failing on what they don't know. `Terminal` needs 2, `sprite` 3, triggers, `file`, `Slider`, `Input`, `android.notifications`, `android.volume`, `volume` and `notification` need 4, and `screen { }`, `screen()`, `close()`, `screenWidth` and `screenHeight` need 5, `Input`'s `focus`, `sh()` and `corners` 6, `android.alarm`, `android.modes`, `torch`, `share` and `haptic` 7, `android.calendar` and `parseTime` 8 (from 8, text is Google Sans Flex unless `font: mono`), `addEvent`, `editEvent`, `deleteEvent`, `Sheet`, `if` in handlers and a screen's `onBack` 9, `secret`, `post(...)` and `Input`'s `password` 12, and `ws(...)`, `send(...)`, `on … each` and `pin:` 17, and `Browser` and `web(...)` 18; using them without declaring it is an error. See Versions |
 | `onTap: ...` | runs when the tile (not a button inside it) is tapped |
 | `screen { ... }` | a full-screen view of the widget, opened with `screen()`; see Screens (owl 5) |
 | `every 10s { ... }`, `at t { ... }`, `when c { ... }`, `on x { ... }` | statements that run without a tap; see Triggers |
@@ -225,6 +225,7 @@ when lists reorder), and `let x = ...` inside any node.
 | `Sheet` | a bottom sheet over the screen, as Google's apps open a form or a choice: shown while it's in the tree (`if adding { Sheet { ... } }`), with a `title`, its nodes under it. `onDismiss` (needed) runs when Back, a swipe down or a tap beside it closes it: set the state that shows it back. Only in a `screen { }` (owl 9) |
 | `Input` | a one-line text field: `text` (what it shows; replaces what's typed when it changes), `placeholder`, `color`, `fontSize`, `clear: true` (empty it after submitting), `focus: true` (focus it and raise the keyboard when the screen opens, or when `focus` turns true; only in a `screen { }`, owl 6), `keyboard: "number"` (the number keys, for amounts and times like 1430; owl 9), `password: true` (dots, and a keyboard that neither suggests nor learns what's typed, for a token or a password; owl 12). `onChange` gets the text as `value` as it's typed, `onSubmit` when the keyboard's send key is pressed (owl 4) |
 | `Terminal` | a live terminal (foot) in the tile: `command` (default: the login shell), `fontSize` (points; foot.ini has 8). Fills the space unless sized. See below |
+| `Browser` | a web page in the tile, drawn by Android's WebView: `url` (https, at a host written in the file), `js: true` (script, off by default), `zoom` (text size, 1). `onNavigate`, `onTitle` and `onProgress` follow it, with `value`. Fills the space unless sized. See Browser (owl 18) |
 
 Every node also takes:
 
@@ -270,6 +271,7 @@ which change nothing); other widgets keep their own intervals:
 | `addEvent(title, start, end, allDay, calendarId)` | adds an event to one of the phone's calendars (an `id` from `android.calendar`'s `calendars`; the primary one when left out): `start` and `end` in Unix seconds, `end` (or `null`) an hour later when left out, `allDay` `true` for the whole day of `start`. Without leave to write to the calendar, Android asks first and the event is added once allowed. A `null` title does nothing, so `addEvent(synced ? title : null, …)` adds only when the user wants it (owl 9) |
 | `launcher("style")` | opens a launcher screen: `style` (theme, background, home screen, terminal; `themes` too), `agents`, `store`, `drawer`, `chat` (the chat with the assistant), `linux` (the sheet that installs Linux), `calendar` (asks to read the calendar, then opens the Cal mini app), `calendar:write` (asks to add events to it; owl 9) or `tool:name`, a mini app by its file name (`tool:pomo`) |
 | `refresh()` | re-runs this widget's sources now |
+| `web("back")` | steers the widget's Browser: `back`, `forward`, `reload` or `stop` (owl 18) |
 | `screen()` / `close()` | opens the widget's `screen { }` full screen, or closes it (owl 5) |
 | `media("toggle")` | controls what's playing: `toggle`, `play`, `pause`, `next`, `previous`, or `open` (brings up the player app) |
 | `volume(50)` | sets the media volume in percent; or `volume("up")`, `"down"`, `"mute"`, `"unmute"`, `"toggle"` (owl 4) |
@@ -541,6 +543,50 @@ widget "shell" {
   is removed or its file changes. When `command` exits, the tile offers a restart;
   use `"btop; exec bash"` to fall back to a shell.
 - `padding: 0` lets the terminal fill the tile's frame.
+
+## Browser
+
+A web page inside the tile, drawn by Android's own WebView, so it needs no Linux (owl 18):
+
+```owl
+widget "lobsters" {
+  size: 4x4
+  padding: 0
+  meta { owl: 18 }
+  state title = ""
+  Column {
+    Row {
+      gap: 8
+      Button { text: "‹"; onTap: web("back") }
+      Text { text: title; style: muted; maxLines: 1; weight: 1 }
+    }
+    Browser { url: "https://lobste.rs/"; zoom: 0.9; weight: 1; onTitle: title = value }
+  }
+}
+```
+
+- The page loads over https, from a host written out in the file: `"https://example.com/post/${id}"`.
+  `http://`, `file:`, `content:`, `javascript:` and `data:` don't compile, and a value can't be the host.
+  A link in the page to one of those loads nothing; one tapped in the page that another app takes
+  (`tel:`, `mailto:`) opens that app. The store lists the page as `browser GET https://…`.
+- Script is off unless the node says `js: true`, and DOM storage comes with it. Many sites need it. A
+  page gets no JavaScript bridge, can't reach the phone's files, opens no second window, and plays no
+  sound before a tap. An https page can't pull in `http://` either.
+- `zoom` is the page's text size, 1 by default and kept between 0.5 and 3.
+- The tile is inert until tapped, so swipes still turn pages and a long press still lifts it. Tapping
+  it gives the page its touches (a tap, a scroll, a pinch) until Back, which first goes back in the
+  page's history, or until home is covered by an app or the drawer.
+- `onNavigate` gets the `value` of each page it goes to, `onTitle` its title, and `onProgress` how
+  much has loaded, 0 to 1. `web("back")`, `"forward"`, `"reload"` and `"stop"` steer every Browser in
+  the file; `web(...)` in a file without one doesn't compile.
+- Two Browsers at most in a file. A Browser goes on a widget's tile, not in a `screen { }`, and not
+  inside a `for` or a component: its page belongs to the node. To show one of several pages, let a
+  state choose the url: `url: tab == "news" ? "https://lobste.rs/" : "https://example.com/"`. A tile
+  with a Browser and no `screen { }` doesn't open full screen.
+- The page keeps its place while the tile is off screen. It starts again when its `url`, `js` or
+  `zoom` changes, and ends with the widget. While the launcher is behind another app its script waits.
+- Browser tiles aren't previewed; `owl-check` says so in place of a picture. Every Browser shares one
+  WebView profile, so signing in in one signs in the rest.
 
 ## From scripts
 

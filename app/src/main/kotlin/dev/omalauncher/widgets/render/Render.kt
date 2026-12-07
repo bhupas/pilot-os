@@ -450,6 +450,23 @@ private fun Element(
                 TerminalView(term, mod.then(if (sized) Modifier else Modifier.fillMaxSize()))
             }
         }
+        "Browser" -> {
+            val url = p.observe("url")?.takeIf { it != Null }?.toString()
+            // Script off unless the node asks: it's what makes a page able to do anything on its own.
+            val js = p.observe("js")?.truthy == true
+            // A NaN or negative zoom throws as the page's text size is worked out.
+            val zoom = p.observe("zoom")?.num()?.takeIf { it.isFinite() && it > 0 } ?: 1.0
+            if (url != null) {
+                val page = remember(el, url, js, zoom) { inst.browser(el, url, js, zoom) }
+                BrowserView(
+                    page,
+                    mod.then(if (sized) Modifier else Modifier.fillMaxSize()),
+                    onTitle = el.handlers["onTitle"]?.let { a -> { v: String -> a.run(p.env, listOf(Str(v))) } },
+                    onNavigate = el.handlers["onNavigate"]?.let { a -> { v: String -> a.run(p.env, listOf(Str(v))) } },
+                    onProgress = el.handlers["onProgress"]?.let { a -> { v: Double -> a.run(p.env, listOf(Num(v))) } },
+                )
+            }
+        }
     }
 }
 

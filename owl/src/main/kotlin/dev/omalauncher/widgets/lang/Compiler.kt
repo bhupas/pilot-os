@@ -22,7 +22,7 @@ class Compiler private constructor(
          * instead of failing on what they don't know. Bump it with every
          * addition a widget could depend on: nodes, properties, builtins.
          */
-        const val LEVEL = 17
+        const val LEVEL = 18
         private const val MAX_ASSET_BYTES = 2 shl 20
 
         fun compile(src: String): Program =
@@ -57,6 +57,8 @@ class Compiler private constructor(
                 "Input" to Kind(setOf("text", "placeholder", "color", "fontSize", "clear", "focus", "keyboard", "password"), Children.NONE),
                 // owl 9: a bottom sheet over a screen, for a form or choices; shown while it's in the tree.
                 "Sheet" to Kind(setOf("title"), Children.UI),
+                // owl 18: a page from the web in the tile.
+                "Browser" to Kind(setOf("url", "js", "zoom"), Children.NONE),
             )
 
         val COMMON =
@@ -121,7 +123,15 @@ class Compiler private constructor(
                 // Omalauncher's owl 8, which means something else here, so it comes with the secrets it sends.
                 listOf(SECRET, "Input.password", "post", POST_METHOD).associateWith { 12 } +
                 // owl 17: a server's own certificate trusted by its SHA-256, and WebSockets.
-                listOf(HTTP_PIN, "ws", "send", ON_EACH).associateWith { 17 }
+                listOf(HTTP_PIN, "ws", "send", ON_EACH).associateWith { 17 } +
+                // owl 18: a web page in a tile, and the buttons that steer it.
+                listOf("Browser", "web").associateWith { 18 }
+
+        /** Web views a widget may hold: each is a renderer of its own. */
+        private const val MAX_BROWSERS = 2
+
+        /** web("...") commands. */
+        val WEB = setOf("back", "forward", "reload", "stop")
 
         /** `pin:` on http(...), post(...) or ws(...), named like this in [SINCE]. */
         const val HTTP_PIN = "pin:"
@@ -153,10 +163,17 @@ class Compiler private constructor(
         val MANAGERS = mapOf("pacman" to Regex("[a-z0-9@_+][a-z0-9@._+-]*"))
 
         private val HANDLER_PARAMS =
-            mapOf("onTap" to listOf("x", "y"), "onDrag" to listOf("dx", "dy", "x", "y"), "onChange" to listOf("value"), "onSubmit" to listOf("value"), "onDismiss" to emptyList())
+            mapOf(
+                "onTap" to listOf("x", "y"), "onDrag" to listOf("dx", "dy", "x", "y"), "onChange" to listOf("value"), "onSubmit" to listOf("value"), "onDismiss" to emptyList(),
+                "onNavigate" to listOf("value"), "onTitle" to listOf("value"), "onProgress" to listOf("value"),
+            )
 
         /** Handlers only some nodes have. */
-        private val HANDLER_KINDS = mapOf("onChange" to setOf("Slider", "Input"), "onSubmit" to setOf("Input"), "onDismiss" to setOf("Sheet"))
+        private val HANDLER_KINDS =
+            mapOf(
+                "onChange" to setOf("Slider", "Input"), "onSubmit" to setOf("Input"), "onDismiss" to setOf("Sheet"),
+                "onNavigate" to setOf("Browser"), "onTitle" to setOf("Browser"), "onProgress" to setOf("Browser"),
+            )
 
         /** What triggers bind in their statements. */
         private val TRIGGER_PARAMS = mapOf("on" to listOf("value", "old"))
@@ -388,6 +405,14 @@ class Compiler private constructor(
     private var guest = false
     private var animated = false
     private var terminal = false
+    private var browser = false
+    private var browsers = 0
+
+    /** Where a handler first calls web(...), which needs a Browser. */
+    private var webAt: Int? = null
+
+    /** How many `for`s and components the nodes being compiled are in: a Browser's page is one node's. */
+    private var repeated = 0
     private var nodes = 0
     private var maxNodes = MAX_NODES
 
@@ -475,6 +500,7 @@ class Compiler private constructor(
         if (screen == null) screenAction?.let { fail("screen() and close() need a screen { } block in the widget", it) }
         // Declared, so a launcher too old for it says "update the launcher" instead of failing on an unknown name.
         needs?.let { (v, feature, pos) -> if (level < v) fail("$feature needs owl $v: add meta { owl: $v }", pos) }
+        webAt?.let { if (!browser) fail("web(...) steers this file's Browser, and it has none: add Browser { url: \"https://host/page\" }", it) }
 
         return Program(
             name = ast.name ?: "widget",
@@ -500,6 +526,7 @@ class Compiler private constructor(
             programs = scripts.flatMap(ShellWords::programs).toSortedSet(),
             animated = animated,
             terminal = terminal,
+            browser = browser,
             nodeCount = tileNodes,
         )
     }
@@ -731,7 +758,12 @@ class Compiler private constructor(
         if (body.props.isNotEmpty() || body.handlers.isNotEmpty()) fail("a component's body holds nodes; put properties on a node inside it", d.pos)
         val scope = Scope(root, d.params.map { it.first })
         val defaults = d.params.map { (_, def) -> def?.let { ex(it, root) } }
-        return Component(d.params.map { it.first }, defaults, items(body.items, scope, Children.UI))
+        repeated++
+        try {
+            return Component(d.params.map { it.first }, defaults, items(body.items, scope, Children.UI))
+        } finally {
+            repeated--
+        }
     }
 
     // Items
@@ -778,7 +810,14 @@ class Compiler private constructor(
                 noProps(it.body, "for")
                 val list = ex(it.list, scope)
                 val inner = Scope(scope, listOfNotNull(it.name, it.index ?: "\u0000index"))
-                WNode.For(list, it.key?.let { k -> ex(k, inner) }, items(it.body.items, inner, mode), it.pos)
+                repeated++
+                val body =
+                    try {
+                        items(it.body.items, inner, mode)
+                    } finally {
+                        repeated--
+                    }
+                WNode.For(list, it.key?.let { k -> ex(k, inner) }, body, it.pos)
             }
             is Item.Let -> error("lets are gathered by items()")
             is Item.Call -> {
@@ -861,6 +900,16 @@ class Compiler private constructor(
                 listCommand(body.props.first { it.name == "command" }.value, command, scope, "Terminal command")
             }
             guest = true
+        }
+        if (n.type == "Browser") {
+            browser = true
+            if (repeated > 0) fail("a Browser can't go inside a for or a component: its page is the node's, so each copy would close the others'; write it out, two at most", n.pos)
+            if (inScreen != false) fail("a Browser goes on a widget's tile, not in a screen { }", n.pos)
+            if (++browsers > MAX_BROWSERS) {
+                fail("a widget has room for $MAX_BROWSERS Browsers, each a web view of its own: show another page by setting a Browser's url instead", n.pos)
+            }
+            val url = body.props.firstOrNull { it.name == "url" } ?: fail("a Browser needs a url: \"https://host/page\"", n.pos)
+            browserUrl(url.value, scope)
         }
         // Shaders get `time` whether they use it or not.
         if (n.type == "Shader") animated = true
@@ -975,10 +1024,12 @@ class Compiler private constructor(
                                 "volume" -> if (c !in VOLUME && c.toDoubleOrNull() == null) fail("volume takes a level in percent, or ${VOLUME.joinToString()}", call.pos)
                                 "torch" -> if (c !in TORCH) fail("torch takes true, false, ${TORCH.joinToString()}", call.pos)
                                 "notification" -> if (c !in NOTIFICATION) fail("notification takes ${NOTIFICATION.joinToString()} and a notification's key", call.pos)
+                                "web" -> if (c !in WEB) fail("web takes ${WEB.joinToString()}", call.pos)
                             }
                         }
                         since(call.name, call.pos)
                         if (call.name == "screen" || call.name == "close") screenAction = screenAction ?: call.pos
+                        if (call.name == "web") webAt = webAt ?: call.pos
                         if (call.name in setOf("run", "terminal", "app")) {
                             listCommand(call.args[0], args[0], inner, "${call.name}(…)")
                             // A tap on terminal(...) or app(...) without Linux offers to install it; run(...) would fail unseen.
@@ -1048,6 +1099,26 @@ class Compiler private constructor(
                 else -> null
             }
         }
+
+    /**
+     * A Browser's url: https only (file:, content:, javascript: and data: say where a file is or run code, and http
+     * sends the page in the clear), at a host written in the file, so the review shows where it goes.
+     */
+    private fun browserUrl(
+        e: Expr,
+        s: Scope,
+    ) {
+        if (e is Expr.Cond) return listOf(e.a, e.b).forEach { browserUrl(it, s) }
+        val whole = constText(e, s)
+        val start = whole ?: constantStart(e, s)
+        if (start.startsWith("http://")) fail("a Browser loads over https only", e.pos)
+        if (start.isNotEmpty() && !start.startsWith("https://")) {
+            fail("a Browser loads pages from the web, so https:// only: not file:, content:, javascript: or data:", e.pos)
+        }
+        if (ex(e, s).const == Null) return
+        if (server(e, s) == null) fail("a Browser's url is https:// at a host written in the file, \"https://host/${'$'}{path}\", not a value", e.pos)
+        commands += "browser GET " + (whole ?: "$start…")
+    }
 
     /** `send(x, message)`: a message on the connection of the ws(...) source `x`. */
     private fun send(

@@ -48,7 +48,7 @@ data class CatalogEntry(
 }
 
 /** What the compiler lists that Android does on its own, without Linux. */
-private val NO_LINUX = listOf("http ", "websocket ", "read Android ")
+private val NO_LINUX = listOf("http ", "websocket ", "browser GET ", "read Android ")
 
 object Catalog {
     /**

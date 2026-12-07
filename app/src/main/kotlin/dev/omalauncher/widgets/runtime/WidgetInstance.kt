@@ -22,6 +22,7 @@ import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.graphics.toArgb
 import dev.omalauncher.linux.ShellResult
 import dev.omalauncher.ui.EmbeddedTerminal
+import dev.omalauncher.widgets.render.EmbeddedBrowser
 import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.widgets.lang.Budget
@@ -427,6 +428,16 @@ class WidgetInstance(
         }
         if (name == "screen" || name == "close") {
             onScreen(name == "screen")
+            return
+        }
+        if (name == "web") {
+            if (browsers.isEmpty()) return report("web(...) needs a Browser tile in this widget")
+            when (args.firstOrNull()?.toString()) {
+                "back" -> browsers.values.forEach { it.back() }
+                "forward" -> browsers.values.forEach { it.forward() }
+                "reload" -> browsers.values.forEach { it.reload() }
+                "stop" -> browsers.values.forEach { it.stop() }
+            }
             return
         }
         // Only this widget refreshes afterwards; the others keep their own intervals.
@@ -937,6 +948,23 @@ class WidgetInstance(
         return services.terminal(command, fontSize).also { terminals[node] = it }
     }
 
+    /** The compiler allows two Browsers in a file, never in a `for` or a component, so each node has one page. */
+    private val browsers = HashMap<Any, EmbeddedBrowser>()
+
+    /** A Browser node's page; one whose url, js or zoom changed ends and a new one loads. */
+    fun browser(
+        node: Any,
+        url: String?,
+        js: Boolean,
+        zoom: Double,
+    ): EmbeddedBrowser {
+        browsers[node]?.let {
+            if (it.url == url && it.js == js && it.zoom == zoom) return it
+            it.close()
+        }
+        return EmbeddedBrowser(url, js, zoom).also { browsers[node] = it }
+    }
+
     /** [term] is one of this widget's terminals. */
     fun owns(term: EmbeddedTerminal?) = term != null && term in terminals.values
 
@@ -944,6 +972,8 @@ class WidgetInstance(
         scope?.cancel()
         terminals.values.forEach { it.close() }
         terminals.clear()
+        browsers.values.forEach { it.close() }
+        browsers.clear()
         // A change made during the write interval would otherwise be lost.
         if (persisted.isNotEmpty()) save(persisted.map { read(it) })
         if (secrets.isNotEmpty()) seal(secrets.map { read(it) })
