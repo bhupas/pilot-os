@@ -288,6 +288,8 @@ class Runtime(
         }
         // A terminal shown again after the text size changed catches up, with foot's own zoom keys.
         wm.created = { window -> if (followsTerminalFont(window.appId)) terminalFont.track(window) }
+        // A terminal's text has its own size (TerminalFont): it keeps the screen's scale where other apps get wider.
+        wm.keepsScale = { launchedNames.containsKey(it.appId) }
         wm.focusGained = { window -> wm.zoom(window, terminalFont.catchUp(window)) }
         wm.bringToFront = { window -> bringToFront(window) }
         wm.openAppWindow = { handle ->

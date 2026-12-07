@@ -34,6 +34,9 @@ class WindowManager : WindowManagerHooks {
     /** Each window's size in pixels, as its activity lays it out. */
     private val sizes = HashMap<XdgToplevel, Pair<Int, Int>>()
 
+    /** Windows that keep their screen's scale however narrow it is: terminals, set by the runtime. */
+    var keepsScale: (XdgToplevel) -> Boolean = { false }
+
     /** The scale of each window's screen, as its activity reports it; the window may draw lower, see [fitScale]. */
     private val screenScales = HashMap<XdgToplevel, Int>()
 
@@ -221,7 +224,10 @@ class WindowManager : WindowManagerHooks {
     /** Draws [window] at its screen's scale, or lower if its app doesn't fit there; call with the server locked. */
     private fun applyScale(window: XdgToplevel) {
         val screen = screenScales[window] ?: return
-        val (minW, minH) = window.minSize
+        // Desktop apps lay out for a desktop's width and cut off on a phone's 360 (Firefox's toolbar and menus), often
+        // without saying how wide they need: they get at least APP_MIN_WIDTH. Terminals keep the screen's scale.
+        val minW = if (keepsScale(window)) window.minSize.first else maxOf(window.minSize.first, APP_MIN_WIDTH)
+        val minH = window.minSize.second
         val scale = sizes[window]?.let { (w, h) -> fitScale(screen, w, h, minW, minH) } ?: screen
         if (window.scale == scale) return
         window.scale = scale
@@ -290,6 +296,9 @@ class WindowManager : WindowManagerHooks {
         return hit != null
     }
 }
+
+/** The narrowest a desktop app is laid out, in logical pixels: a phone in portrait gets 540 at scale 2 rather than 360. */
+internal const val APP_MIN_WIDTH = 480
 
 /**
  * The scale a window of [width] x [height] pixels draws at on a screen of [screen]: lower when its app can't lay
