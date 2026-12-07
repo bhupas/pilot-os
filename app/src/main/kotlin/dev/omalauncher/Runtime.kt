@@ -273,7 +273,8 @@ class Runtime(
         // Omarchy's Super bindings inside Linux windows; the home screen handles its own (see MainActivity).
         keyboard.onShortcut = { code ->
             when (code) {
-                KeyEvent.KEYCODE_ENTER -> true.also { terminal(null, "Terminal") }
+                // Super+T as on home, for where Android keeps Super+Enter.
+                KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_T -> true.also { terminal(null, "Terminal") }
                 KeyEvent.KEYCODE_W -> wm.focused?.let { wm.close(it) } != null
                 else -> false
             }

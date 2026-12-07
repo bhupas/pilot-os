@@ -198,6 +198,9 @@ class MainActivity : ComponentActivity() {
 
     private val keyScroll = KeyboardScroll { super.dispatchGenericMotionEvent(it) }
 
+    /** An Esc went down here and hasn't lifted yet. */
+    private var escapeDown = false
+
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         if (rightClick.onGeneric(event)) return true
         keyScroll.track(event)
@@ -217,9 +220,15 @@ class MainActivity : ComponentActivity() {
         if (movesFocus(event.keyCode) && event.action == KeyEvent.ACTION_DOWN) {
             if (keysStartAgain(window.decorView, state.keysFocused) || !state.keysFocused && state.focusHome()) return true
         }
-        // Esc closes what's open, as Back does, when a text field doesn't want it first.
+        // Esc closes what's open, as Back does, when a text field doesn't want it first. Only one that went down here: the
+        // lift of Super+Esc, or of an Esc a Linux window closed on, isn't Back.
         if (isEscape(event) && currentFocus?.onCheckIsTextEditor() != true) {
-            if (isEscapeUp(event)) onBackPressedDispatcher.onBackPressed()
+            if (!isEscapeUp(event)) {
+                escapeDown = true
+            } else if (escapeDown) {
+                escapeDown = false
+                onBackPressedDispatcher.onBackPressed()
+            }
             return true
         }
         // Page Up and Down, or an arrow with nothing further that way to move to, scroll instead.
@@ -257,8 +266,12 @@ class MainActivity : ComponentActivity() {
 
     private fun shortcut(keyCode: Int): Boolean {
         when (keyCode) {
-            KeyEvent.KEYCODE_ENTER -> runtime.terminal(null, "Terminal")
-            KeyEvent.KEYCODE_SPACE -> state.toggle()
+            // Lets go of the terminal tile that has the keys, as Back does, where Esc itself is the terminal's.
+            KeyEvent.KEYCODE_ESCAPE -> if (runtime.terminals.active != null) runtime.terminals.deactivate() else return false
+            // Super+T and Super+D too: Android keeps Omarchy's Super+Enter (Home) and Super+Space (the Assistant on a
+            // Pixel) for itself on some phones; those stay for the ones that pass them on.
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_T -> runtime.terminal(null, "Terminal")
+            KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_D -> state.toggle()
             KeyEvent.KEYCODE_A -> state.promptRequest = PromptRequest.Type
             in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> state.requestedPage = keyCode - KeyEvent.KEYCODE_1
             else -> return false
