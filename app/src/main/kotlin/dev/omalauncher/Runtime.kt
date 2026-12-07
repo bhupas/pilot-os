@@ -650,6 +650,8 @@ class Runtime(
      * Opens [command] (or a shell) in a terminal named [name]. Each gets its own
      * foot app_id, so Recents shows "Grok" or "btop" rather than one "foot" per window.
      * An [agent] session gets the agent's logo and Recents entry whatever it's named.
+     * What its shell detaches (nohup, setsid, `pg_ctl start`) keeps running after it closes, as on a desktop: background
+     * services, until they end or Linux is stopped.
      */
     fun terminal(
         command: String?,
@@ -666,7 +668,7 @@ class Runtime(
         // Claude Code may have rewritten its settings since Linux started.
         if (agent?.bin == "claude") thread(name = "trust") { agents.trustAgentDirs(*MAKING_DIRS) }
         val args = command?.let { " -e bash -c " + shellQuote(it) }.orEmpty()
-        launch("foot --app-id=$appId${terminalFont.optionFor(appId, command)}$args")
+        launchApp("foot --app-id=$appId${terminalFont.optionFor(appId, command)}$args")
     }
 
     /** The app_id of a terminal [terminal] opens; per agent, so a Claude and a Grok "New app" don't share one. */
