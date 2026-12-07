@@ -4,6 +4,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -540,7 +545,8 @@ private fun Details(log: List<String>) {
         Modifier.clip(CircleShape).clickable { open = !open }.padding(horizontal = 4.dp, vertical = 14.dp),
         style = Mono.copy(color = Palette.accent, fontSize = TextSize.Body, fontWeight = FontWeight.SemiBold),
     )
-    if (open) {
+    // Unfolds and folds away, as the chat's working line does, rather than cutting in.
+    AnimatedVisibility(open, enter = expandVertically(Motion.spatial()) + fadeIn(Motion.fade()), exit = shrinkVertically(Motion.exit()) + fadeOut(Motion.fade())) {
         Column(Modifier.fillMaxWidth().clip(LauncherStyle.shape(16.dp)).background(Palette.surface).padding(12.dp)) {
             // Terminal output, so it stays monospace.
             for (line in log.takeLast(40)) {
