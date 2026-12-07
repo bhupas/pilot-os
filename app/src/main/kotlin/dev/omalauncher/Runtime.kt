@@ -69,6 +69,7 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 import kotlin.math.ceil
+import kotlin.math.floor
 
 /**
  * Process-wide state: the launcher (themes, widgets, Android apps) and the
@@ -423,6 +424,8 @@ class Runtime(
             ),
         )
         terminalFont.update(metrics.density, context.resources.configuration.fontScale, scale, metrics.widthPixels)
+        // Windows open at the old scale would keep their old logical size; the server only resends wl_output.
+        wm.reconfigureAll()
     }
 
     /**
@@ -430,10 +433,13 @@ class Runtime(
      * Android's own UI, which touch needs, and a phone is about 360 px wide, the size libadwaita lays out for phones.
      * [TerminalFont] keeps the terminal's text at its size.
      */
-    private fun outputScale() =
-        ceil(context.resources.displayMetrics.density)
-            .toInt()
-            .coerceIn(1, 4)
+    private fun outputScale(): Int {
+        val density = context.resources.displayMetrics.density
+        // On a monitor with a mouse, touch-sized apps waste the screen: round to the nearest scale, halves down
+        // (DeX's usual 1.5 is 1, as on a desktop at that size), so Linux apps lay out like a PC's.
+        val scale = if (isDesktopMode(context.resources.configuration)) floor(density + 0.4f) else ceil(density)
+        return scale.toInt().coerceIn(1, 4)
+    }
 
     /** Re-runs update steps that failed, e.g. offline; see [Bootstrap.updates]. */
     fun retryUpdates() {
