@@ -1219,6 +1219,7 @@ internal fun SearchField(
         keyboardActions = KeyboardActions(onGo = { onGo() }),
         modifier =
             modifier
+                .leavesUpDown()
                 .fillMaxWidth()
                 .clip(LauncherStyle.shape(24.dp))
                 .background(Palette.surface)

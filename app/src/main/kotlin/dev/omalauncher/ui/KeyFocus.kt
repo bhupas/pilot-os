@@ -28,8 +28,10 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -206,6 +208,24 @@ fun keysStartAgain(
 ): Boolean {
     val holder = holders.lastOrNull { it.view.rootView === window.rootView } ?: return false
     return (!focused || holder.traps && !holder.focused) && holder.enter()
+}
+
+/**
+ * For a one-line text field, like settings' search: Up and Down move keys' focus on, where there's something that way,
+ * rather than the cursor to the start or the end, so keys don't get stuck in it on their way down a page.
+ */
+@Composable
+fun Modifier.leavesUpDown(): Modifier {
+    val focusManager = LocalFocusManager.current
+    return onPreviewKeyEvent { e ->
+        val direction =
+            when (e.key) {
+                Key.DirectionUp -> FocusDirection.Up
+                Key.DirectionDown -> FocusDirection.Down
+                else -> return@onPreviewKeyEvent false
+            }
+        e.type == KeyEventType.KeyDown && focusManager.moveFocus(direction)
+    }
 }
 
 /** Whether [keyCode] moves keys' focus: the arrows (a gamepad's D-pad), and Tab. */
