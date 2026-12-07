@@ -49,6 +49,7 @@ import dev.omalauncher.Runtime
 import dev.omalauncher.linux.LinuxState
 import dev.omalauncher.linux.TerminalFont
 import dev.omalauncher.linux.TerminalText
+import dev.omalauncher.terminal.TerminalLibrary
 import dev.omalauncher.theme.OmarchyTheme
 import dev.omalauncher.theme.Style
 import dev.omalauncher.theme.StyleStore
@@ -287,6 +288,21 @@ private fun TerminalSection(
     GroupTitle("terminal")
     // As settings' groups: the fonts on one card, a radio dot each, then the text size.
     Column(Modifier.fillMaxWidth().clip(LauncherStyle.shape(28.dp)).background(Palette.surface).padding(horizontal = 12.dp, vertical = 8.dp)) {
+        // Only where this build has it (TerminalLibrary): a style.toml asking for it elsewhere gets foot.
+        if (TerminalLibrary.available) {
+            val builtIn = style.style[Style.TERMINAL_BUILT_IN]
+            Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    BasicText("Opens in", style = Mono.copy(fontSize = TextSize.Item))
+                    BasicText(
+                        "Built-in: Pilot OS's own terminal, with the phone's keyboard as in any app. For terminals opened from now on.",
+                        style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
+                    )
+                }
+                ToggleGroup(listOf("foot", "built-in"), if (builtIn) 1 else 0) { i -> style.update { it.with(Style.TERMINAL_BUILT_IN, i == 1) } }
+            }
+            Box(Modifier.padding(vertical = 8.dp).fillMaxWidth().height(1.dp).background(Palette.border))
+        }
         BasicText("Font", Modifier.padding(start = 8.dp, top = 6.dp, bottom = 2.dp), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small, fontWeight = FontWeight.SemiBold))
         for (family in font.families) SheetOption(family, family == font.family) { style.update { it.with(Style.TERMINAL_FONT, family) } }
         Box(Modifier.padding(vertical = 8.dp).fillMaxWidth().height(1.dp).background(Palette.border))
@@ -322,6 +338,20 @@ private fun TerminalSection(
                 )
             }
             Switch(button)
+        }
+        val suggestions = style.style[Style.TERMINAL_SUGGESTIONS]
+        Row(
+            Modifier.fillMaxWidth().clickable { style.update { it.with(Style.TERMINAL_SUGGESTIONS, !suggestions) } }.padding(start = 8.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                BasicText("Keyboard suggestions", style = Mono.copy(fontSize = TextSize.Item))
+                BasicText(
+                    "Suggestions, glide typing and dictation; text reaches the terminal a word at a time. From the next time the keyboard opens.",
+                    style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
+                )
+            }
+            Switch(suggestions)
         }
     }
     TerminalPreview(font, tiles)

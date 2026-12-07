@@ -8,6 +8,8 @@ local.properties
 .kotlin/
 # fetched by scripts/fetch-proot.sh
 app/src/main/jniLibs/
+# built by scripts/fetch-ghostty-vt.sh
+app/src/main/cpp/ghostty-vt/
 # fastlane
 fastlane/play-store-key.json
 fastlane/report.xml

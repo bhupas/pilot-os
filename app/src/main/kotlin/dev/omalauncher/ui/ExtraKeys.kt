@@ -253,4 +253,8 @@ private suspend fun PointerInputScope.presses(press: suspend AwaitPointerEventSc
 private const val RepeatDelay = 400L
 private const val RepeatInterval = 50L
 
-private fun KeyboardBridge.press(key: Plain) = key.char?.let { type(it.toString()) } ?: tap(key.code, key.held)
+/** After the word the soft keyboard is still composing, so the key doesn't overtake it. */
+private fun KeyboardBridge.press(key: Plain) {
+    flush()
+    key.char?.let { type(it.toString()) } ?: tap(key.code, key.held)
+}

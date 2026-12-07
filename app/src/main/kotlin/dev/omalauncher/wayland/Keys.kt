@@ -73,6 +73,12 @@ object Keys {
     const val KEY_DOWN = 108
     const val KEY_PAGEDOWN = 109
     const val KEY_INSERT = 110
+    const val KEY_RIGHTSHIFT = 54
+    const val KEY_CAPSLOCK = 58
+    const val KEY_RIGHTCTRL = 97
+    const val KEY_RIGHTALT = 100
+    const val KEY_LEFTMETA = 125
+    const val KEY_RIGHTMETA = 126
 
     /** The extra key left of Z on ISO keyboards, like the Danish one's < and >. */
     const val KEY_102ND = 86

@@ -32,6 +32,7 @@ upstream merges stay possible and the JNI names in `app/src/main/cpp/wlbridge.c`
 
 ```sh
 ./scripts/fetch-proot.sh                     # once, and again when the build asks: patched proot -> app/src/main/jniLibs (gitignored)
+./scripts/fetch-ghostty-vt.sh                # the same for the built-in terminal's engine -> app/src/main/cpp/ghostty-vt; without it, foot only and its tests skip
 ./gradlew :owl:test :app:testDebugUnitTest   # unit tests; CI runs these and :owl:owlJar
 ./gradlew :app:assembleDebug                 # app/build/outputs/apk/debug/app-debug.apk
 ./gradlew :app:installDebug                  # build and install on the connected device
@@ -60,6 +61,10 @@ What the build needs:
   shims for them first on `PATH`.
   The build stops once `patches/proot` or the script changed after the
   libraries were built, or `libproot.so` isn't the pinned version.
+- **libghostty-vt**, optional. `scripts/fetch-ghostty-vt.sh` builds it from
+  ghostty's pinned release with the Zig it pins (downloaded into `build/zig`),
+  for arm64, x86_64 and the host (the JVM tests), with the same NDK and
+  `shasum`. Without it the app builds with foot as its only terminal.
 
 Build types: `debug` is `dev.pilot_os.debug`, `release` is `dev.pilot_os`
 (Play policy: `FULL_CONTROL` off, no phone control), and `agent` is

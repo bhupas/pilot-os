@@ -29,6 +29,7 @@ import dev.omalauncher.linux.AgentStore
 import dev.omalauncher.linux.AudioBridge
 import dev.omalauncher.linux.Bootstrap
 import dev.omalauncher.linux.FILES_COMMAND
+import dev.omalauncher.linux.TERMINAL_COMMAND
 import dev.omalauncher.linux.Gpu
 import dev.omalauncher.linux.KeymapFiles
 import dev.omalauncher.linux.LinuxApp
@@ -52,6 +53,8 @@ import dev.omalauncher.theme.StyleStore
 import dev.omalauncher.theme.ThemeStore
 import dev.omalauncher.ui.KeyboardBridge
 import dev.omalauncher.ui.TerminalTiles
+import dev.omalauncher.ui.terminal.TerminalWindows
+import dev.omalauncher.terminal.TerminalLibrary
 import dev.omalauncher.ui.WindowManager
 import dev.omalauncher.ui.chatAgent
 import dev.omalauncher.ui.adaptiveBitmap
@@ -125,7 +128,7 @@ class Runtime(
     private val sessionBus = dev.omalauncher.linux.SessionBus(proot)
 
     /** Linux apps' notifications, as Android ones; tapping one opens the app. */
-    private val linuxNotifications =
+    val linuxNotifications =
         dev.omalauncher.linux.LinuxNotifications(
             context,
             java.io.File(proot.runtimeDir, "bus"),
@@ -160,6 +163,9 @@ class Runtime(
     /** Its jobs write files and start the guest; one that fails (storage full) mustn't take the home screen down. */
     private val scope =
         CoroutineScope(SupervisorJob() + Dispatchers.Main + CoroutineExceptionHandler { _, e -> Log.e(TAG, "background job failed", e) })
+
+    /** The built-in terminal's windows, where style.toml's terminal.built-in has new terminals open in it. */
+    val terminalWindows = TerminalWindows(proot, scope)
     private var started = false
     private var prepared = false
 
@@ -286,23 +292,41 @@ class Runtime(
             // Recents uses the activity's manifest label, not the task description's; see the aliases in the manifest.
             val window = wm.windowByHandle(handle)
             val name = window?.let { displayName(it.appId, it.title) }
-            val activity =
-                when (name) {
-                    "Terminal" -> "TerminalWindow"
-                    "btop" -> "BtopWindow"
-                    else -> agentOf(window?.appId.orEmpty(), name)?.windowAlias ?: "LinuxWindowActivity"
-                }
-            context.startActivity(
-                Intent()
-                    .setClassName(context, "dev.omalauncher.$activity")
-                    .setData(Uri.parse("omarchy://window/$handle"))
-                    .addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT or
-                            Intent.FLAG_ACTIVITY_MULTIPLE_TASK,
-                    ),
-                window?.let(wm::dialogBounds)?.let { ActivityOptions.makeBasic().setLaunchBounds(it).toBundle() } ?: LaunchOrigin.options(),
+            openWindowTask(
+                name,
+                agentOf(window?.appId.orEmpty(), name),
+                "omarchy://window/$handle",
+                window?.let(wm::dialogBounds)?.let { ActivityOptions.makeBasic().setLaunchBounds(it).toBundle() },
             )
         }
+    }
+
+    /**
+     * Opens a window's own task: LinuxWindowActivity, or the alias whose manifest label is [name] (Recents shows that
+     * label, not the task description's), at [uri], which says the window.
+     */
+    private fun openWindowTask(
+        name: String?,
+        agent: Agent?,
+        uri: String,
+        options: android.os.Bundle? = null,
+    ) {
+        val activity =
+            when (name) {
+                "Terminal" -> "TerminalWindow"
+                "btop" -> "BtopWindow"
+                else -> agent?.windowAlias ?: "LinuxWindowActivity"
+            }
+        context.startActivity(
+            Intent()
+                .setClassName(context, "dev.omalauncher.$activity")
+                .setData(Uri.parse(uri))
+                .addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT or
+                        Intent.FLAG_ACTIVITY_MULTIPLE_TASK,
+                ),
+            options ?: LaunchOrigin.options(),
+        )
     }
 
     /** The launcher first (it never waits for Linux), then Linux if it's installed or an install was started. */
@@ -651,7 +675,8 @@ class Runtime(
      * foot app_id, so Recents shows "Grok" or "btop" rather than one "foot" per window.
      * An [agent] session gets the agent's logo and Recents entry whatever it's named.
      * What its shell detaches (nohup, setsid, `pg_ctl start`) keeps running after it closes, as on a desktop: background
-     * services, until they end or Linux is stopped.
+     * services, until they end or Linux is stopped. With style.toml's terminal.built-in it opens in the launcher's own
+     * terminal instead, where this build has it.
      */
     fun terminal(
         command: String?,
@@ -662,14 +687,24 @@ class Runtime(
             if (!withLinux { terminal(command, name, agent) }) linuxWanted = true
             return
         }
+        // Claude Code may have rewritten its settings since Linux started.
+        if (agent?.bin == "claude") thread(name = "trust") { agents.trustAgentDirs(*MAKING_DIRS) }
+        if (builtInTerminal) {
+            // An agent's own app-list entry comes without its agent: found by name, as agentOf does for foot windows.
+            val runs = agent ?: AGENTS.firstOrNull { it.name == name }
+            val window = terminalWindows.add(command, name, runs, terminalFont.sizeOf(command))
+            openWindowTask(name, runs, "omarchy://${TerminalWindows.HOST}/${window.id}")
+            return
+        }
         val appId = terminalAppId(name, agent)
         launchedNames[appId] = name
         if (agent != null) launchedAgents[appId] = agent
-        // Claude Code may have rewritten its settings since Linux started.
-        if (agent?.bin == "claude") thread(name = "trust") { agents.trustAgentDirs(*MAKING_DIRS) }
         val args = command?.let { " -e bash -c " + shellQuote(it) }.orEmpty()
         launchApp("foot --app-id=$appId${terminalFont.optionFor(appId, command)}$args")
     }
+
+    /** Whether new terminals open in the built-in terminal: picked in style.toml, and in this build. */
+    private val builtInTerminal get() = style.style[Style.TERMINAL_BUILT_IN] && TerminalLibrary.available
 
     /** The app_id of a terminal [terminal] opens; per agent, so a Claude and a Grok "New app" don't share one. */
     private fun terminalAppId(
@@ -712,7 +747,14 @@ class Runtime(
             // Its newest window comes back, as Android apps do: going back to an agent finds the conversation.
             val id = terminalAppId(app.name)
             wm.appWindows.lastOrNull { it.appId == id }?.let { if (bringToFront(it)) return }
+            terminalWindows.newest(app.name)?.let { if (bringToFront(it.id)) return }
             return terminal(app.exec, app.name)
+        }
+        // The Terminal entry runs foot itself (DefaultApps); with the built-in terminal picked it opens that, and brings
+        // its newest window back as it does foot's.
+        if (app.exec == TERMINAL_COMMAND && builtInTerminal) {
+            terminalWindows.newest(app.name)?.let { if (bringToFront(it.id)) return }
+            return terminal(null, app.name)
         }
         // Like an Android icon: an app that already has a window comes back to it. Single-instance
         // apps would otherwise just exit on a second launch, showing nothing. Quickshell apps (App Finder)
@@ -724,11 +766,13 @@ class Runtime(
     }
 
     /** Moves [window]'s Android task to the front; false if it has none (yet). */
-    private fun bringToFront(window: XdgToplevel): Boolean {
-        val handle = wm.handleOf(window) ?: return false
+    private fun bringToFront(window: XdgToplevel): Boolean = wm.handleOf(window)?.let(::bringToFront) == true
+
+    /** Moves the task of the window [id] (a Linux window's handle, a built-in terminal's id) to the front. */
+    private fun bringToFront(id: String): Boolean {
         val task =
             context.getSystemService(ActivityManager::class.java).appTasks.firstOrNull {
-                runCatching { it.taskInfo?.baseIntent?.data?.lastPathSegment }.getOrNull() == handle
+                runCatching { it.taskInfo?.baseIntent?.data?.lastPathSegment }.getOrNull() == id
             } ?: return false
         // The task may have gone since it was listed.
         return runCatching { task.moveToFront() }.isSuccess

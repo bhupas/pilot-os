@@ -10,6 +10,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -22,9 +23,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -55,6 +60,9 @@ import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.linuxWindowInput
 import dev.omalauncher.ui.applySystemBars
 import dev.omalauncher.ui.capturedMouse
+import dev.omalauncher.ui.terminal.NativeTerminalView
+import dev.omalauncher.ui.terminal.TerminalColors
+import dev.omalauncher.ui.terminal.TerminalWindows
 import dev.omalauncher.wayland.LockedPointer
 import dev.omalauncher.wayland.WindowRenderer
 import dev.omalauncher.wayland.XdgToplevel
@@ -66,7 +74,8 @@ import kotlinx.coroutines.flow.first
 
 /**
  * Shows a single Linux window as its own Android task, so it gets its own
- * Recents card and behaves like a separate app.
+ * Recents card and behaves like a separate app; or a built-in terminal's
+ * window ([TerminalWindows]), the same way.
  */
 class LinuxWindowActivity : ComponentActivity() {
     private companion object {
@@ -78,6 +87,14 @@ class LinuxWindowActivity : ComponentActivity() {
     private var window: XdgToplevel? = null
     private var surfaceView: WindowSurfaceView? = null
 
+    /** The built-in terminal's window this shows instead of a Linux one, and its view once made. */
+    private var terminal: TerminalWindows.Window? = null
+    private var terminalView: NativeTerminalView? = null
+
+    /** Whether the terminal's font has loaded: its program starts once the grid is measured in it. */
+    private var facesLoaded = false
+    private val closeWhenEnded = { finishAndRemoveTask() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // While a backup or device transfer runs, the process has a plain Application and no runtime, and Android
@@ -86,6 +103,7 @@ class LinuxWindowActivity : ComponentActivity() {
             finish()
             return
         }
+        if (intent.data?.host == TerminalWindows.HOST) return createTerminal()
         val window = runtime.wm.windowByHandle(intent.data?.lastPathSegment)
         if (window == null) {
             // The window is gone, e.g. the process restarted since Recents was built.
@@ -124,6 +142,98 @@ class LinuxWindowActivity : ComponentActivity() {
         }
     }
 
+    private fun createTerminal() {
+        val terminal = runtime.terminalWindows[intent.data?.lastPathSegment]
+        if (terminal == null) {
+            // The process restarted since Recents was built: its program is gone.
+            finishAndRemoveTask()
+            return
+        }
+        this.terminal = terminal
+        terminal.onEnd = closeWhenEnded
+        applySystemBars(this, Palette.isLight)
+        val font = runtime.terminalFont
+        describeTask(terminal.name, runtime.iconNamed(terminal.agent?.name ?: terminal.name)?.asAndroidBitmap())
+        setContent {
+            LaunchedEffect(Palette.isLight) { applySystemBars(this@LinuxWindowActivity, Palette.isLight) }
+            TerminalWindow(terminal)
+            BackHandler { moveTaskToBack(true) }
+            // The theme, text size and font follow the Style menu live, as foot's colors do.
+            val theme = runtime.themes.current
+            LaunchedEffect(theme) { terminalView?.colors = TerminalColors.from(theme?.colors.orEmpty()) }
+            LaunchedEffect(font.size) {
+                terminalView?.let {
+                    it.emPx = font.emPx(terminal.ownSize ?: font.size)
+                    it.padPx = font.padPx
+                }
+            }
+            LaunchedEffect(font.family) {
+                val faces = runtime.terminalWindows.faces(font.family)
+                terminalView?.let {
+                    it.faces = faces
+                    facesLoaded = true
+                    startTerminal(it)
+                }
+            }
+            val appIcon = runtime.iconNamed(terminal.agent?.name ?: terminal.name)
+            LaunchedEffect(appIcon, Palette.accent) { describeTask(terminal.name, appIcon?.asAndroidBitmap()) }
+        }
+    }
+
+    @OptIn(ExperimentalLayoutApi::class)
+    @Composable
+    private fun TerminalWindow(terminal: TerminalWindows.Window) {
+        var sink by remember { mutableStateOf<KeyboardSink?>(null) }
+        // The keyboard's final height, not each frame of its slide: the program is told its size once.
+        val density = LocalDensity.current
+        val keyboard = (WindowInsets.imeAnimationTarget.getBottom(density) - WindowInsets.navigationBars.getBottom(density)).coerceAtLeast(0)
+        Box(Modifier.fillMaxSize().background(Palette.background).systemBarsPadding()) {
+            AndroidView(factory = { KeyboardSink(it, runtime.keyboard).also { v -> sink = v } }, modifier = Modifier.size(1.dp))
+            Column(Modifier.fillMaxSize().padding(bottom = with(density) { keyboard.toDp() })) {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    AndroidView(
+                        factory = { context ->
+                            NativeTerminalView(context).also { v ->
+                                terminalView = v
+                                val font = runtime.terminalFont
+                                v.emPx = font.emPx(terminal.ownSize ?: font.size)
+                                v.padPx = font.padPx
+                                v.colors = TerminalColors.from(runtime.themes.current?.colors.orEmpty())
+                                v.onTap = { sink?.takeUnless { it.showing }?.show() }
+                                v.onGrid = { _, _, _, _ -> startTerminal(v) }
+                                v.onNotify = { title, body -> runtime.linuxNotifications.post(terminal.name, title, body) }
+                                terminal.session?.let { v.session = it }
+                                if (hasWindowFocus()) takeKeyboard()
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    KeyboardButton(Modifier.align(Alignment.BottomEnd)) { sink?.toggle() }
+                }
+                if (keyboard > 0) ExtraKeys(runtime.keyboard)
+            }
+        }
+    }
+
+    /** Starts its program once the font has loaded and the grid is measured: Claude Code doesn't redraw its first frame whole after a resize. */
+    private fun startTerminal(v: NativeTerminalView) {
+        val terminal = terminal ?: return
+        if (terminal.session != null || !facesLoaded || v.columns == 0) return
+        v.session =
+            runCatching { runtime.terminalWindows.start(terminal, v.columns, v.rows, v.cellWidth, v.cellHeight) }.getOrElse {
+                Log.w("terminal", "can't start the terminal", it)
+                runtime.terminalWindows.close(terminal)
+                finishAndRemoveTask()
+                return
+            }
+    }
+
+    private fun takeKeyboard() {
+        val v = terminalView ?: return
+        runtime.keyboard.target = v
+        v.keyboardFocus = true
+    }
+
     /** The task's name and icon in Recents and DeX's taskbar, and the caption's title: the Linux app's, not Pilot OS's. */
     private fun describeTask(
         label: String,
@@ -156,6 +266,7 @@ class LinuxWindowActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         window?.let(runtime.wm::focus)
+        if (terminal != null) takeKeyboard()
     }
 
     /**
@@ -169,6 +280,14 @@ class LinuxWindowActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        terminalView?.let { v ->
+            if (hasFocus) {
+                takeKeyboard()
+            } else {
+                if (runtime.keyboard.target === v) runtime.keyboard.target = null
+                v.keyboardFocus = false
+            }
+        }
         if (hasFocus) focusThis() else window?.let(runtime.wm::focusLost)
     }
 
@@ -185,6 +304,8 @@ class LinuxWindowActivity : ComponentActivity() {
 
     private fun focusThis() {
         val w = window ?: return
+        // Keys go to this window now, not to a built-in terminal that had them.
+        runtime.keyboard.target = null
         if (runtime.wm.focused !== w && w in runtime.wm.appWindows) runtime.wm.focus(w)
         // Android only shows the clipboard to the focused window: offer it again now that it's ours, with what it
         // holds (an image, files), not just text.
@@ -199,6 +320,12 @@ class LinuxWindowActivity : ComponentActivity() {
     /** Swiping the card away in Recents closes the Linux window, like closing an app. */
     override fun onDestroy() {
         super.onDestroy()
+        terminal?.let { t ->
+            if (runtime.keyboard.target === terminalView) runtime.keyboard.target = null
+            if (t.onEnd === closeWhenEnded) t.onEnd = null
+            // Hangs its program up, as closing foot's window does; Android remaking the activity keeps it.
+            if (isFinishing) runtime.terminalWindows.close(t)
+        }
         val w = window ?: return
         runtime.wm.screenBounds.remove(w)
         if (isFinishing && w in runtime.wm.appWindows) runtime.wm.close(w)
@@ -209,6 +336,15 @@ class LinuxWindowActivity : ComponentActivity() {
         if (event.keyCode == KeyEvent.KEYCODE_BACK && event.isFromSource(InputDevice.SOURCE_MOUSE)) return true
         // Esc lets go of the mouse a game took (Android has no key of its own for it); the game still gets the key.
         if (event.keyCode == KeyEvent.KEYCODE_ESCAPE) surfaceView?.run { if (hasPointerCapture()) releasePointerCapture() }
+        if (terminal != null) {
+            // Super+W closes it, as it does a Linux window (Runtime's shortcuts close the focused one).
+            if (event.keyCode == KeyEvent.KEYCODE_W && event.isMetaPressed && event.action == KeyEvent.ACTION_DOWN) {
+                if (event.repeatCount == 0) finishAndRemoveTask()
+                return true
+            }
+            if (runtime.keyboard.target === terminalView && runtime.keyboard.handle(event)) return true
+            return super.dispatchKeyEvent(event)
+        }
         // Keys Android gives this window go to its Linux window, whichever had them last.
         focusThis()
         if (runtime.keyboard.handle(event)) return true
@@ -298,24 +434,33 @@ private fun AppWindow(
                         .pointerHoverIcon(androidx.compose.ui.input.pointer.PointerIcon(window.cursor))
                         .linuxWindowInput(runtime.wm, window),
                 )
-                // A hardware keyboard (DeX, a keyboard cover) needs no button over the window's corner.
-                val config = LocalConfiguration.current
-                val hardKeyboard = config.keyboard != Configuration.KEYBOARD_NOKEYS && config.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
-                if (!hardKeyboard && LauncherStyle.style[Style.KEYBOARD_BUTTON]) Box(
-                    Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(12.dp)
-                        .size(48.dp)
-                        .background(Palette.overlay, CircleShape)
-                        .clickable { sink?.toggle() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    androidx.compose.foundation.Image(dev.omalauncher.ui.Icons.Keyboard, "show or hide the keyboard", Modifier.size(22.dp), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Palette.foreground))
-                }
+                KeyboardButton(Modifier.align(Alignment.BottomEnd)) { sink?.toggle() }
             }
             // Below the window rather than over it, so the window shrinks and nothing hides behind the keys.
             if (extraKeysWanted()) ExtraKeys(runtime.keyboard)
         }
+    }
+}
+
+/** The soft keyboard's button over a window's corner; a hardware keyboard (DeX, a keyboard cover) needs none. */
+@Composable
+private fun KeyboardButton(
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val config = LocalConfiguration.current
+    val hardKeyboard = config.keyboard != Configuration.KEYBOARD_NOKEYS && config.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
+    // A hardware keyboard (DeX, a keyboard cover) needs no button over the window's corner; Style can hide it too.
+    if (hardKeyboard || !LauncherStyle.style[Style.KEYBOARD_BUTTON]) return
+    Box(
+        modifier
+            .padding(12.dp)
+            .size(48.dp)
+            .background(Palette.overlay, CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.foundation.Image(dev.omalauncher.ui.Icons.Keyboard, "show or hide the keyboard", Modifier.size(22.dp), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Palette.foreground))
     }
 }
 
