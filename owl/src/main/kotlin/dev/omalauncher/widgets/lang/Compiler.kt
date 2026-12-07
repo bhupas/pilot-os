@@ -22,7 +22,7 @@ class Compiler private constructor(
          * instead of failing on what they don't know. Bump it with every
          * addition a widget could depend on: nodes, properties, builtins.
          */
-        const val LEVEL = 22
+        const val LEVEL = 29
         private const val MAX_ASSET_BYTES = 2 shl 20
 
         fun compile(src: String): Program =
@@ -135,7 +135,19 @@ class Compiler private constructor(
                 // owl 18: a web page in a tile, and the buttons that steer it.
                 listOf("Browser", "web").associateWith { 18 } +
                 // owl 22: 3D in a Canvas, the meshes it draws and the vector maths for moving them.
-                listOf("scene", "model", "cube", "plane", "sphere", "cylinder", "cone", "terrain", "mesh", "parseObj", "project", "turn", "dot", "cross", "norm", "dist").associateWith { 22 }
+                listOf("scene", "model", "cube", "plane", "sphere", "cylinder", "cone", "terrain", "mesh", "parseObj", "project", "turn", "dot", "cross", "norm", "dist").associateWith { 22 } +
+                // owl 29: the phone's calls, texts and contacts, and calling or texting from a tap.
+                listOf("android.calls", "calls", "android.sms", "sms").associateWith { 29 }
+
+        /** What the review lists for android.calls, android.sms and what they do. */
+        const val CALLS_COMMAND = "read the phone's calls and contacts, once you allow it"
+        const val CALL_COMMAND = "place phone calls when you tap"
+        const val SMS_COMMAND = "read your text messages, once you allow it"
+        const val SMS_SEND_COMMAND = "send text messages when you tap"
+
+        /** calls("...") and sms("...") commands, with how many values each takes and how it's written. */
+        val CALLS = mapOf("request" to (1 to "calls(\"request\")"), "call" to (2 to "calls(\"call\", number), or calls(\"call\", entry)"), "open" to (2 to "calls(\"open\", entry)"), "contact" to (2 to "calls(\"contact\", entry), or calls(\"contact\", number)"))
+        val SMS = mapOf("request" to (1 to "sms(\"request\")"), "send" to (3 to "sms(\"send\", number, text), or sms(\"send\", thread, text)"), "open" to (2 to "sms(\"open\", number), or sms(\"open\", thread)"))
 
         /** Web views a widget may hold: each is a renderer of its own. */
         private const val MAX_BROWSERS = 2
@@ -189,7 +201,7 @@ class Compiler private constructor(
         private val TRIGGER_PARAMS = mapOf("on" to listOf("value", "old"))
 
         /** Data only Android has; battery, media, notifications, volume, alarm, modes and calendar update as they change, device is fixed. */
-        val ANDROID = setOf("battery", "device", "media", "notifications", "volume", "system", "alarm", "modes", "calendar")
+        val ANDROID = setOf("battery", "device", "media", "notifications", "volume", "system", "alarm", "modes", "calendar", "calls", "sms")
 
         /** media("...") commands. */
         val MEDIA = setOf("toggle", "play", "pause", "next", "previous", "open")
@@ -701,6 +713,8 @@ class Compiler private constructor(
                 since("android.${e.name}", e.pos)
                 // Listed with the commands, so the store shows it before anyone installs the widget.
                 if (e.name == "notifications") commands += "read Android notifications (apps, titles and text)"
+                if (e.name == "calls") commands += CALLS_COMMAND
+                if (e.name == "sms") commands += SMS_COMMAND
                 Global.Source(d.name, "android.${e.name}", null, (every ?: 60.0).coerceAtLeast(1.0), false, 0)
             }
             else -> fail("a source is cmd(\"...\"), stream(\"...\"), http(\"...\"), ws(\"...\"), file(\"...\"), clock, or android.${ANDROID.joinToString("/")}", e.pos)
@@ -991,7 +1005,14 @@ class Compiler private constructor(
         params: List<String> = HANDLER_PARAMS[h.name].orEmpty(),
     ): Action {
         val inner = Scope(scope, params)
-        val stmts = statements(h.stmts, inner)
+        val outer = handlerName
+        handlerName = h.name
+        val stmts =
+            try {
+                statements(h.stmts, inner)
+            } finally {
+                handlerName = outer
+            }
         return Action(params) { env, values ->
             val e = if (params.isEmpty()) env else env.child(*Array(params.size) { values.getOrElse(it) { Null } })
             // Handlers run from touch events: a failure is reported, never thrown into the UI.
@@ -1056,6 +1077,7 @@ class Compiler private constructor(
                                 "web" -> if (c !in WEB) fail("web takes ${WEB.joinToString()}", call.pos)
                             }
                         }
+                        if (call.name == "calls" || call.name == "sms") phone(call, c)
                         since(call.name, call.pos)
                         if (call.name == "screen" || call.name == "close") screenAction = screenAction ?: call.pos
                         if (call.name == "web") webAt = webAt ?: call.pos
@@ -1147,6 +1169,48 @@ class Compiler private constructor(
         if (ex(e, s).const == Null) return
         if (server(e, s) == null) fail("a Browser's url is https:// at a host written in the file, \"https://host/${'$'}{path}\", not a value", e.pos)
         commands += "browser GET " + (whole ?: "$start…")
+    }
+
+    /** The handler whose statements are being compiled, or the trigger's word (`every`, `on`, ...). */
+    private var handlerName: String? = null
+
+    /**
+     * calls(...) and sms(...): a call or a text only from a tap (and a text from an Input's onSubmit), never from a
+     * trigger, and asking for leave only from a tap, with the source that reads what it allows declared. [word] is
+     * the command, null when it's a value, which could be any of them.
+     */
+    private fun phone(
+        call: Expr.Call,
+        word: String?,
+    ) {
+        val forms = if (call.name == "calls") CALLS else SMS
+        if (word != null) {
+            val (n, usage) =
+                forms[word] ?: fail(
+                    if (call.name == "calls") "calls takes request, call, open or contact; the contacts are in source x = android.calls" else "sms takes request, send or open; source x = android.sms says what this launcher may read",
+                    call.pos,
+                )
+            if (call.args.size != n) fail("it's $usage", call.pos)
+        }
+        val trigger = handlerName in Parser.TRIGGERS
+        val name = call.name
+        if (name == "calls" && (word == "call" || word == null)) {
+            if (trigger) fail("calls(\"call\", …) places a phone call, so it works in onTap, not in a trigger", call.pos)
+            if (handlerName != "onTap") fail("calls(\"call\", …) places a phone call, so it works only in onTap", call.pos)
+            commands += CALL_COMMAND
+        }
+        if (name == "sms" && (word == "send" || word == null)) {
+            if (trigger) fail("sms(\"send\", …) sends a text as you, so it works in onTap or an Input's onSubmit, not in a trigger", call.pos)
+            if (handlerName != "onTap" && handlerName != "onSubmit") fail("sms(\"send\", …) sends a text as you, so it works only in onTap or an Input's onSubmit", call.pos)
+            commands += SMS_SEND_COMMAND
+        }
+        if (word == "request") {
+            val declared = ast.body.decls.any { d -> d is Decl.Source && (d.expr as? Expr.Member)?.let { m -> m.name == name && (m.e as? Expr.Name)?.name == "android" } == true }
+            if (!declared) fail("$name(\"request\") asks for what source x = android.$name reads: declare it, then x.contactsGranted says whether it's allowed", call.pos)
+            if (trigger) fail("$name(\"request\") works in onTap, not in a trigger: Android asks only when you tap", call.pos)
+            if (handlerName != "onTap") fail("$name(\"request\") opens Android's question, so it works only in onTap", call.pos)
+        }
+        if ((word == "open" || word == "contact") && trigger) fail("$name(\"$word\", …) opens an app, so it works in a handler you touch, not in a trigger", call.pos)
     }
 
     /** `send(x, message)`: a message on the connection of the ws(...) source `x`. */

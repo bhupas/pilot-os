@@ -177,6 +177,10 @@ class Review(
                 Regex("""^websocket \(a URL built from widget values\)$""") to "connects to a URL put together while the widget runs, which can send its data anywhere",
                 Regex("""^($IF_LINUX)?read file \(a path built from widget values\)$""") to "reads a file whose path is put together while the widget runs",
                 Regex("""^read Android notifications""") to "sees every notification on the phone; check nothing sends them anywhere",
+                Regex("""^read the phone's calls and contacts""") to "sees who you called and were called by, and your contacts; check nothing sends them elsewhere",
+                Regex("""^place phone calls""") to "places phone calls as you; check which numbers it calls and when",
+                Regex("""^read your text messages""") to "sees your text messages, login codes too; check nothing sends them elsewhere",
+                Regex("""^send text messages""") to "sends text messages as you, which can cost money; check which numbers it texts and what it says",
             )
 
         fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }

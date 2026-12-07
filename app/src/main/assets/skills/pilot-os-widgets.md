@@ -20,7 +20,7 @@ anything: choose sensible defaults and say what you chose.
   puts a new one on home and in the app list and search. Tell the user it's a widget on home that
   opens as a mini app.
 - Start with `meta { owl: 9; icon: "💧"; description: "..." }`, or the level of the newest feature
-  it uses (12 for `post` and secrets, 17 for `ws(...)` and `pin:`, 18 for `Browser`, 22 for 3D). Give every mini app its own icon:
+  it uses (12 for `post` and secrets, 17 for `ws(...)` and `pin:`, 18 for `Browser`, 22 for 3D, 29 for calls and texts). Give every mini app its own icon:
   one emoji that says what it is (`"💧"` water, `"🧾"` expenses, `"🏋️"` workouts), shown on a tile
   as the launcher's own icons are. The launcher's glyph names work too (`notes`, `math`,
   `calendar`, `timer`, `counter`, `music`, `weather`, `web`, `battery`, `terminal`, `agent`,
@@ -178,6 +178,10 @@ if sheet {
 - **3D:** in a `Canvas`, `scene({eye: [0, 2, 5], look: [0, 0, 0]}, fog: background) { model(cube(), turn: [0, time * 40, 0], color: accent) }`;
   meshes `cube()`, `sphere(n)`, `plane(n)`, `terrain(...)`, `mesh(...)`, `parseObj(text)` go in a
   top-level `let`; `dist`, `dot`, `cross`, `norm`, `turn` and `project` for game maths (owl 22).
+- **Calls and texts:** `source c = android.calls` lists the contacts once `calls("request")` (in
+  `onTap`) is allowed; `calls("call", e)` opens the dialer with the number in and `sms("send", to,
+  text)` the messaging app with the text in, both for the user to finish, only from `onTap` (or an
+  Input's `onSubmit` for a text). Pilot OS reads no call log or texts: those lists stay empty (owl 29).
 - **Shell commands** (`cmd(...)`, `run(...)`): declare their packages in
   `requires { pacman: ["jq"] }` and install them with `pacman -S --needed --noconfirm jq`.
 

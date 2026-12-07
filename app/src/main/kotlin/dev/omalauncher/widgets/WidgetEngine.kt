@@ -119,6 +119,9 @@ class WidgetEngine(
     /** Opens launcher screens ("style" or "themes", "agents", "drawer"); set by the UI. */
     var launcherAction by services::launcherAction
 
+    /** Asks for leave to read the contacts, for a widget's calls("request") or sms("request"); set by the UI. */
+    var askContacts by services::askContacts
+
     /** The home screen's view, for haptic(); set by the UI. */
     var view by services::view
 

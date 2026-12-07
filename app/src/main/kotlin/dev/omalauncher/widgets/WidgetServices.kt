@@ -54,6 +54,8 @@ import dev.omalauncher.widgets.runtime.Alarm
 import dev.omalauncher.widgets.runtime.Media
 import dev.omalauncher.widgets.runtime.Modes
 import dev.omalauncher.widgets.runtime.Notifications
+import dev.omalauncher.widgets.runtime.PhoneCalls
+import dev.omalauncher.widgets.runtime.PhoneSms
 import dev.omalauncher.widgets.runtime.SecretBox
 import dev.omalauncher.widgets.runtime.Services
 import dev.omalauncher.widgets.runtime.Streams
@@ -98,7 +100,7 @@ private val REDIRECTS = setOf(301, 302, 303, 307, 308)
 private const val NOTIFY_CHANNEL = "widgets"
 
 /** Actions that leave the widget's sources as they were, so no refresh follows them. */
-private val UNCHANGING = setOf("haptic", "copy", "notify", "share")
+private val UNCHANGING = setOf("haptic", "copy", "notify", "share", "calls", "sms")
 
 /** The phone's calendars an event can be added to. */
 private val WRITABLE = "${CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL} >= ${CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR} AND ${CalendarContract.Calendars.VISIBLE} = 1"
@@ -126,6 +128,11 @@ class WidgetServices(
     private val volume = Volume(context)
     private val alarm = Alarm(context)
     private val modes = Modes(context)
+    private val calls = PhoneCalls(context)
+    private val sms = PhoneSms(context)
+
+    /** Asks Android for leave to read the contacts, for calls("request") and sms("request"); set by the UI. */
+    var askContacts: (() -> Unit)? = null
 
     /** Opens launcher screens ("style" or "themes", "agents", "drawer"); set by the UI. */
     var launcherAction: ((String) -> Unit)? = null
@@ -167,6 +174,8 @@ class WidgetServices(
             "alarm" -> alarm.value()
             "modes" -> modes.value()
             "calendar" -> calendar()
+            "calls" -> calls.value()
+            "sms" -> sms.value()
             else -> throw WidgetError("unknown android source $name")
         }
 
@@ -202,6 +211,27 @@ class WidgetServices(
                     }
                 }
                     // Two months of events is too slow a query for the main thread: the page would stutter as it comes on screen.
+                    .flowOn(Dispatchers.IO)
+                    .distinctUntilChanged()
+            // Again when a contact changes and when leave to read them is given.
+            "calls", "sms" ->
+                callbackFlow {
+                    val read = { trySend(if (name == "calls") calls.value() else sms.value()) }
+                    val observer =
+                        object : ContentObserver(null) {
+                            override fun onChange(selfChange: Boolean) {
+                                read()
+                            }
+                        }
+                    // Android on some phones refuses to observe the contacts without the permission.
+                    runCatching { context.contentResolver.registerContentObserver(android.provider.ContactsContract.Contacts.CONTENT_URI, true, observer) }
+                    val asked = launch { contactsAccess.collect { read() } }
+                    awaitClose {
+                        asked.cancel()
+                        context.contentResolver.unregisterContentObserver(observer)
+                    }
+                }
+                    // Thousands of contacts are too slow a query for the main thread.
                     .flowOn(Dispatchers.IO)
                     .distinctUntilChanged()
             "battery" ->
@@ -512,6 +542,19 @@ class WidgetServices(
             "addEvent" -> addEvent(arg, args.getOrNull(1), args.getOrNull(2), args.getOrNull(3), args.getOrNull(4))
             "editEvent" -> editEvent(args)
             "deleteEvent" -> deleteEvent(args[0])
+            // Only what the user finishes: the dialer with the number in, the messaging app with the text in.
+            "calls" ->
+                when (arg) {
+                    "request" -> askContacts()
+                    "call", "open" -> calls.call(args.getOrNull(1))
+                    "contact" -> calls.contact(args.getOrNull(1))
+                }
+            "sms" ->
+                when (arg) {
+                    "request" -> askContacts()
+                    "send" -> sms.compose(args.getOrNull(1), args.getOrNull(2))
+                    "open" -> sms.compose(args.getOrNull(1), null)
+                }
             // A widget's own taps are small steps (settings › gestures › haptics).
             "haptic" -> if (dev.omalauncher.ui.Haptics.allowed(small = true)) view?.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         }
@@ -645,6 +688,11 @@ class WidgetServices(
 
     private val webSockets = AtomicInteger()
 
+    /** Android's question, unless the contacts may be read already. */
+    private fun askContacts() {
+        if (dev.omalauncher.Contacts.granted(context)) contactsAccess.value++ else askContacts?.invoke()
+    }
+
     override fun seal(plain: ByteArray) = SecretBox.seal(plain)
 
     override fun unseal(sealed: ByteArray) = SecretBox.unseal(sealed)
@@ -690,6 +738,9 @@ class WidgetServices(
     companion object {
         /** Bumped when calendar access is granted, so calendar widgets read the events right away. */
         val calendarAccess = MutableStateFlow(0)
+
+        /** Bumped when leave to read the contacts is given, so android.calls and android.sms read them right away. */
+        val contactsAccess = MutableStateFlow(0)
 
         /** The launcher action that asks to write to the calendar, then adds the event waiting for it. */
         const val CALENDAR_WRITE = "calendar:write"
