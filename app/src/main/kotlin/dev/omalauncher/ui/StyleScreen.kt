@@ -305,6 +305,21 @@ private fun TerminalSection(
                 style.update { it.with(Style.TERMINAL_TEXT, TerminalText.entries[i].em.toDouble()) }
             }
         }
+        Box(Modifier.padding(vertical = 8.dp).fillMaxWidth().height(1.dp).background(Palette.border))
+        val suggestions = style.style[Style.TERMINAL_SUGGESTIONS]
+        Row(
+            Modifier.fillMaxWidth().clickable { style.update { it.with(Style.TERMINAL_SUGGESTIONS, !suggestions) } }.padding(start = 8.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                BasicText("Keyboard suggestions", style = Mono.copy(fontSize = TextSize.Item))
+                BasicText(
+                    "Suggestions, glide typing and dictation; text reaches the terminal a word at a time. From the next time the keyboard opens.",
+                    style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
+                )
+            }
+            Switch(suggestions)
+        }
     }
     TerminalPreview(font, tiles)
     BasicText(
