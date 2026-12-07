@@ -11,8 +11,12 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.runtime.getValue
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.LayoutDirection
+import kotlin.math.abs
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -211,17 +215,21 @@ fun HomeScreen(
     ) {
         // A pill per page, the one showing wider, along the top of the pages: the bottom is the card's and the bar's.
         if (pager.pageCount > 1) {
-            Row(
-                Modifier.fillMaxWidth().height(PageDotsHeight).graphicsLayer { alpha = if (terminals.active == null) 1f else 0f },
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                repeat(pager.pageCount) { i ->
-                    val shown = i == pager.currentPage
-                    // Stretching from one page's pill to the next, as the glance card's dots do.
-                    val width by animateDpAsState(if (shown) 22.dp else 6.dp, Motion.fastSpatial(), label = "page dot")
-                    val ink by animateFloatAsState(if (shown) 0.9f else 0.45f, Motion.fade(), label = "page dot ink")
-                    Box(Modifier.height(6.dp).width(width).clip(CircleShape).background(Palette.wallpaperText.copy(alpha = ink)))
+            val ink = Palette.wallpaperText
+            // The wide pill stretches from one page's to the next with the pages, under the finger, brightening as it
+            // goes, as the glance card's dots do; drawn, so a swipe redraws only them.
+            Canvas(Modifier.fillMaxWidth().height(PageDotsHeight).graphicsLayer { alpha = if (terminals.active == null) 1f else 0f }) {
+                val at = pager.currentPage + pager.currentPageOffsetFraction
+                val dot = 6.dp.toPx()
+                val wide = 22.dp.toPx()
+                val gap = 6.dp.toPx()
+                val near = FloatArray(pager.pageCount) { i -> (1f - abs(i - at)).coerceIn(0f, 1f) }
+                var x = (size.width - (near.sumOf { (dot + (wide - dot) * it).toDouble() }.toFloat() + gap * (near.size - 1))) / 2
+                for (n in near) {
+                    val w = dot + (wide - dot) * n
+                    val left = if (layoutDirection == LayoutDirection.Rtl) size.width - x - w else x
+                    drawRoundRect(ink.copy(alpha = 0.45f + 0.45f * n), Offset(left, (size.height - dot) / 2), Size(w, dot), CornerRadius(dot / 2))
+                    x += w + gap
                 }
             }
         }
