@@ -1,0 +1,51 @@
+name: turnip
+
+# Builds Mesa's Turnip Vulkan driver for Adreno GPUs on Android's kgsl interface (/dev/kgsl-3d0),
+# for glibc aarch64 Linux under proot: the Adreno counterpart of the PanVK driver Gpu.kt uses on Mali.
+# Run it from the Actions tab; the driver and its SHA-256 come out as an artifact.
+on:
+  workflow_dispatch:
+    inputs:
+      mesa:
+        description: Mesa release tag
+        default: mesa-26.3.1
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq ninja-build pkg-config glslang-tools bison flex \
+            libexpat1-dev zlib1g-dev libzstd-dev libwayland-dev wayland-protocols libdrm-dev
+          pip install --user --break-system-packages 'meson>=1.4' mako pyyaml packaging
+
+      - name: Source
+        run: git clone --depth 1 -b "${{ inputs.mesa }}" https://gitlab.freedesktop.org/mesa/mesa.git
+
+      - name: Build
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          meson setup build mesa \
+            -Dbuildtype=release -Db_ndebug=true \
+            -Dplatforms=wayland \
+            -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl \
+            -Dgallium-drivers= -Dllvm=disabled \
+            -Dopengl=false -Dgles1=disabled -Dgles2=disabled -Degl=disabled -Dglx=disabled -Dgbm=disabled \
+            -Dvideo-codecs= -Dzstd=enabled
+          ninja -C build src/freedreno/vulkan/libvulkan_freedreno.so
+          mkdir out
+          cp build/src/freedreno/vulkan/libvulkan_freedreno.so out/libvulkan_freedreno_kgsl.so
+          strip out/libvulkan_freedreno_kgsl.so
+          (cd out && sha256sum libvulkan_freedreno_kgsl.so > SHA256SUMS && cat SHA256SUMS)
+          ldd out/libvulkan_freedreno_kgsl.so
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: turnip-kgsl
+          path: out/
+          retention-days: 30
