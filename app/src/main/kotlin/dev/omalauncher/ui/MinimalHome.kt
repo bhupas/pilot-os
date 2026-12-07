@@ -31,6 +31,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -91,15 +93,24 @@ internal fun MinimalHome(
         val low = LauncherStyle.heroLow
         if (!low) HomeHero(runtime, state, 76.sp, 200.dp, Modifier.padding(top = 16.dp))
         Spacer(Modifier.weight(1f))
-        for (app in apps) {
-            // A long press moves it, takes it off, or shows its info, as a home's app icon would.
-            BasicText(
-                app.label,
-                Modifier.fillMaxWidth().clip(LauncherStyle.shape(16.dp)).combinedClickable(onLongClick = { editing = app }) { onLaunch(app) }.padding(horizontal = 20.dp, vertical = 10.dp),
-                style = Mono.copy(color = Palette.wallpaperText, fontSize = 28.sp, fontWeight = FontWeight.Medium),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        // Laid out from the bottom, so the names there slide up as one joins at the end, and to their new places as one
+        // moves or goes, rather than jumping; a new one fades in.
+        LazyColumn(Modifier.fillMaxWidth(), reverseLayout = true, userScrollEnabled = false) {
+            items(apps.asReversed(), key = { it.key }) { app ->
+                // A long press moves it, takes it off, or shows its info, as a home's app icon would.
+                BasicText(
+                    app.label,
+                    Modifier
+                        .animateItem(placementSpec = Motion.spatial())
+                        .fillMaxWidth()
+                        .clip(LauncherStyle.shape(16.dp))
+                        .combinedClickable(onLongClick = { editing = app }) { onLaunch(app) }
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                    style = Mono.copy(color = Palette.wallpaperText, fontSize = 28.sp, fontWeight = FontWeight.Medium),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         if (apps.isEmpty()) {
             BasicText(
