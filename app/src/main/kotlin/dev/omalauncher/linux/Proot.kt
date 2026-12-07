@@ -3,7 +3,12 @@ package dev.omalauncher.linux
 import dev.omalauncher.ui.Palette
 import android.content.Context
 import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import dev.omalauncher.LauncherData
+import dev.omalauncher.upgrade.Managed
+import dev.omalauncher.upgrade.Policy
 import dev.omalauncher.upgrade.writeAtomically
 import java.io.File
 import kotlin.concurrent.thread
@@ -47,6 +52,38 @@ class Proot(
 
     /** Replaces /usr/bin/bwrap in the guest, see assets/bwrap-shim.sh. */
     private val bwrapShim = File(filesDir, "bwrap-shim")
+
+    private val prefs = context.getSharedPreferences("launcher", Context.MODE_PRIVATE)
+
+    /**
+     * What makes Linux's system calls fast: proot keeping itself and programs making many syscalls on one fast
+     * CPU (patches/proot/0002), and the fast lane, [fastLane]. On unless the user turned it off; applies to what
+     * starts after a change.
+     */
+    var cpuPinning by mutableStateOf(prefs.getBoolean(CPU_PINNING, true))
+        private set
+
+    fun changeCpuPinning(on: Boolean) {
+        cpuPinning = on
+        prefs.edit().putBoolean(CPU_PINNING, on).apply()
+    }
+
+    /**
+     * The fast lane library (patches/proot/fastpath): preloaded into guest programs, it answers stat, access,
+     * readlink and read-only open for plain rootfs paths itself, without a stop in proot (patches/proot/0003).
+     * Built by scripts/fetch-proot.sh next to proot (arm64 only) and copied into the guest by [managed], so the
+     * two always come from the same APK; a build without it runs as before.
+     */
+    private val fastLaneSource = File(nativeDir, "libfastpath.so")
+    private val fastLane = File(rootfs, FAST_LANE.removePrefix("/"))
+
+    /**
+     * Where proot keeps the files behind hard links, which Android denies apps: each link is a symlink into here
+     * (--link2symlink, PROOT_L2S_DIR). Without it they sit next to the link, and a program that links a directory
+     * entry by entry (uv out of its cache) trips over them; links made before stay where they are and keep working
+     * (patches/proot/0004). Inside the rootfs, so they are on its filesystem and go when it does.
+     */
+    private val linkStore = File(rootfs, "var/lib/proot/l2s")
 
     /** Launcher data the guest sees in its home, kept outside the rootfs; see [LauncherData]. */
     private val dataBinds =
@@ -173,6 +210,10 @@ class Proot(
         return listOf("-b", "${phoneStorage.path}:$GUEST_SDCARD")
     }
 
+    /** The fast lane library in the guest, when this APK has one; see [fastLaneSource]. */
+    fun managed(): List<Managed> =
+        if (fastLaneSource.isFile) listOf(Managed(fastLane, Policy.Owned) { fastLaneSource.readBytes() }) else emptyList()
+
     private fun command(
         script: String,
         keepChildren: Boolean,
@@ -230,7 +271,10 @@ class Proot(
                 // libadwaita takes light or dark from the desktop's settings portal, which proot has none of: the
                 // launcher's theme says it here (gtk.css carries its colors). Apps opened after a change follow it.
                 "ADW_DEBUG_COLOR_SCHEME=${if (Palette.isLight) "prefer-light" else "prefer-dark"}",
-            ) + graphicsEnv + listOf("/bin/sh", "-c", script)
+            ) + graphicsEnv +
+            // Only once the library is there: the dynamic linker complains on every start about one it can't find.
+            (if (cpuPinning && fastLane.isFile) listOf("LD_PRELOAD=$FAST_LANE") else emptyList()) +
+            listOf("/bin/sh", "-c", script)
 
     /** Stops Linux without deleting anything: no guest command starts from now on, and every running one is killed. */
     fun stop() {
@@ -282,12 +326,20 @@ class Proot(
                 put("PROOT_LOADER", File(nativeDir, "libproot-loader.so").path)
                 put("PROOT_TMP_DIR", tmpDir.path)
                 put("LD_LIBRARY_PATH", nativeDir.path)
+                // The real path: proot compares it with the ones it resolved, and /data/user/0 is a symlink.
+                if (rootfs.isDirectory && (linkStore.isDirectory || linkStore.mkdirs())) put("PROOT_L2S_DIR", linkStore.canonicalPath)
+                if (!cpuPinning) {
+                    put("PROOT_HOME_CPU", "off")
+                    put("PROOT_FASTPATH", "off")
+                }
             }
             redirectErrorStream(true)
         }
     }
 
     companion object {
+        private const val CPU_PINNING = "proot_cpu_pinning"
+
         const val GUEST_HOME = "/root"
 
         /** Where the phone's storage shows up in the guest, as on Android itself. */
@@ -300,5 +352,7 @@ class Proot(
         const val GUEST_RUNTIME_DIR = "/run/user/0"
 
         private const val GUEST_CJK_FONT = "/usr/share/fonts/android/NotoSansCJK-Regular.ttc"
+
+        private const val FAST_LANE = "/usr/local/lib/libfastpath.so"
     }
 }

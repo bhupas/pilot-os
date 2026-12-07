@@ -2,7 +2,8 @@
 # Builds proot from Termux's source with our patches (patches/proot) and downloads Termux's prebuilt
 # runtime deps, for aarch64 and x86_64 (emulators), placing them in app/src/main/jniLibs/<abi> as
 # lib*.so so Android extracts them into nativeLibraryDir, the only place an app targeting API 29+
-# may exec from. Needs the Android NDK (NDK_VERSION below, in the SDK at ANDROID_HOME or
+# may exec from. Also builds the fast lane library (patches/proot/fastpath, arm64 only), which the app
+# copies into the guest. Needs the Android NDK (NDK_VERSION below, in the SDK at ANDROID_HOME or
 # local.properties) and bsdtar.
 set -euo pipefail
 
@@ -16,7 +17,7 @@ trap 'rm -rf "$WORK"' EXIT
 # the version and SHA256 here (from $REPO/dists/stable/main/binary-<arch>/Packages) and the source
 # links in LicensesScreen.kt together. PROOT's SHA256 is the one termux-packages pins in
 # packages/proot/build.sh.
-PROOT=5.1.107.96
+PROOT=5.1.107.102
 TALLOC=2.5.0
 SHMEM=0.7
 # The NDK Termux builds proot with (its clang version string), and one GitHub's Ubuntu runners have.
@@ -37,7 +38,7 @@ fetch() {
 
 echo "fetching proot $PROOT source"
 curl -fsSL "https://github.com/termux/proot/archive/v$PROOT.zip" -o "$WORK/proot.zip"
-echo "75f654fe60dea92dabff2bf083ae8bfe4f91baa6a1a374786a6bf391015eebaa  $WORK/proot.zip" |
+echo "30d12a6e2cc4147123756ff58edea262d3083bbc238c12d0ab9b39e3d1c40852  $WORK/proot.zip" |
   shasum -a 256 -c --status || { echo "proot $PROOT source: SHA256 mismatch" >&2; exit 1; }
 SRC="$WORK/proot-$PROOT"
 DEPS="$WORK/deps"
@@ -100,6 +101,15 @@ install() {
   build "$arch" proot
 
   mkdir -p "$OUT"
+  # The fast lane library is a guest library: built for glibc Linux, not Android, and without any
+  # libc of its own. It travels in jniLibs like the rest and linux/Proot.kt copies it into the rootfs.
+  # It must come from the same checkout as patch 0003 (FASTPATH_VERSION in both). Only arm64 has one.
+  if [ "$arch" = aarch64 ]; then
+    echo "building the fast lane library"
+    "$TC/clang" --target=aarch64-linux-gnu -O2 -fPIC -shared -nostdlib -ffreestanding -fvisibility=hidden \
+      -mno-outline-atomics -fno-stack-protector -Wall -Wextra -Werror -fuse-ld=lld -Wl,-z,now -Wl,--build-id=none \
+      -o "$OUT/libfastpath.so" "$ROOT/patches/proot/fastpath/fastpath.c"
+  fi
   cp "$SRC/src/proot" "$OUT/libproot.so"
   cp "$SRC/src/loader/loader" "$OUT/libproot-loader.so"
   "$TC/llvm-strip" "$OUT/libproot.so"
@@ -110,6 +120,10 @@ install() {
   # on a runtime symlink.
   perl -pi -e 's/libtalloc\.so\.2\0/libtalloc.so\0\0\0/g' "$OUT/libproot.so" "$OUT/libtalloc.so"
   chmod 755 "$OUT"/*.so
+  # What these libraries were built from: app/build.gradle.kts hashes the same files the same way and
+  # stops the build when they have changed since.
+  (cd "$ROOT" && { echo scripts/fetch-proot.sh; find patches/proot -type f -not -name '.*' | LC_ALL=C sort; } |
+    xargs cat | shasum -a 256 | cut -d' ' -f1) >"$OUT/.source"
   ls -la "$OUT"
 }
 

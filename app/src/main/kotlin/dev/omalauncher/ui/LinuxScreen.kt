@@ -152,7 +152,11 @@ private fun Installed(runtime: Runtime) {
         }
     }
     GroupTitle("system")
-    if (runtime.gpu.supported) GroupCard({ UpdatesRow(runtime) }, { GpuRow(runtime) }) else GroupCard({ UpdatesRow(runtime) })
+    if (runtime.gpu.supported) {
+        GroupCard({ UpdatesRow(runtime) }, { GpuRow(runtime) }, { FastSyscallsRow(runtime) })
+    } else {
+        GroupCard({ UpdatesRow(runtime) }, { FastSyscallsRow(runtime) })
+    }
     GroupTitle("like a computer")
     GroupCard({ PhoneStorageRow() }, { BackgroundRow() })
     Spacer(Modifier.height(12.dp))
@@ -256,6 +260,27 @@ private fun GpuRow(runtime: Runtime) {
             Row(Modifier.padding(start = 50.dp, top = 8.dp)) { ActionButton("retry", Palette.accent) { runtime.setGpu(true) } }
         }
         JobLog(state)
+    }
+}
+
+/** proot's CPU pinning and fast lane, as a switch row; see [dev.omalauncher.linux.Proot.cpuPinning]. */
+@Composable
+private fun FastSyscallsRow(runtime: Runtime) {
+    val proot = runtime.proot
+    val on = proot.cpuPinning
+    Row(
+        Modifier.fillMaxWidth().clickable { proot.changeCpuPinning(!on) }.padding(start = 14.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RowIcon(Icons.Timer)
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            BasicText("Fast system calls", style = Mono.copy(fontSize = TextSize.Item))
+            BasicText(
+                if (on) "On · keeps Linux on one fast CPU core · for programs started from now on" else "Off · for programs started from now on",
+                style = Mono.copy(color = if (on) Palette.green else Palette.muted, fontSize = TextSize.Small),
+            )
+        }
+        Switch(on)
     }
 }
 
