@@ -71,8 +71,9 @@ class Gpu(
      * software meanwhile) and stays off if the check fails.
      */
     suspend fun recheck() {
-        // Picked on the setup screen, before there was a Linux to install it in.
-        if (supported && prefs.getBoolean(PENDING, false)) {
+        // Picked on the setup screen, before there was a Linux to install it in; or never chosen either way: on by
+        // default where there's a driver. A failed check turns it off for good, and so does the user, so neither repeats.
+        if (supported && (prefs.getBoolean(PENDING, false) || !prefs.contains(WANTED))) {
             prefs.edit().remove(PENDING).apply()
             return turnOn()
         }
