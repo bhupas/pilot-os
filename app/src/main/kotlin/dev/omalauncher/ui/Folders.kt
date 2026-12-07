@@ -233,6 +233,8 @@ internal fun FolderPanel(
         Modifier
             .fillMaxSize()
             .zIndex(4f)
+            // Keys go between its apps while it's open, not to the tiles behind it.
+            .holdsKeys()
             .drawBehind {
                 val t = progress().coerceAtLeast(0f)
                 drawRect(Palette.overlay.copy(alpha = 0.6f * t.coerceAtMost(1f)))

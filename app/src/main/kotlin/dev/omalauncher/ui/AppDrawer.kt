@@ -110,6 +110,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
@@ -1852,6 +1853,8 @@ private fun ActionMenu(
                 .onGloballyPositioned { origin = it.positionOnScreen() }
                 .graphicsLayer { alpha = shown.value.coerceIn(0f, 1f) }
                 .background(Color.Black.copy(alpha = 0.4f))
+                // Keys move between the menu's actions, not to the dim.
+                .focusProperties { canFocus = false }
                 .clickable(interactionSource = null, indication = null, onClick = dismiss),
         ) {
             Column(
@@ -1869,7 +1872,9 @@ private fun ActionMenu(
                         scaleX = 0.9f + 0.1f * t
                         scaleY = 0.9f + 0.1f * t
                         transformOrigin = TransformOrigin(0.5f, 1f)
-                    }.clickable(interactionSource = null, indication = null) {},
+                    }.focusProperties { canFocus = false }
+                    .clickable(interactionSource = null, indication = null) {}
+                    .holdsKeys(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (row.isNotEmpty()) {

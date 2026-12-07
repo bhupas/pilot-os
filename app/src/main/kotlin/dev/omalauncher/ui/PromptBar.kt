@@ -66,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -79,6 +80,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onInterceptKeyBeforeSoftKeyboard
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
@@ -463,12 +465,24 @@ internal fun PromptBar(
                                 // Tapped (or Super+A): the panel opens, which answers with a haptic. Mid-swipe it's already showing.
                                 if (it.isFocused) if (!panelShown) state.open() else tapHaptics.tick()
                             }
-                            // A hardware Enter submits; Shift+Enter starts a new line. Tab and the arrows move the highlight.
+                            // Esc closes the app list, as Back does, before the soft keyboard can keep it to itself.
+                            .onInterceptKeyBeforeSoftKeyboard { e ->
+                                if (e.key != Key.Escape || !panelShown) return@onInterceptKeyBeforeSoftKeyboard false
+                                if (e.type == KeyEventType.KeyUp) {
+                                    focusManager.clearFocus()
+                                    state.close()
+                                }
+                                true
+                            }
+                            // A hardware Enter submits; Shift+Enter starts a new line. Tab and the arrows move the highlight;
+                            // with nothing typed there's none, and Up or Tab goes on into the list, to its apps.
                             .onPreviewKeyEvent { e ->
                                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                                 val oneLine = '\n' !in text
                                 when {
                                     e.key == Key.Enter && !e.isShiftPressed -> submit()
+                                    text.isBlank() && panelShown && (e.key == Key.Tab || e.key == Key.DirectionUp) ->
+                                        focusManager.moveFocus(if (e.key == Key.Tab) FocusDirection.Previous else FocusDirection.Up)
                                     e.key == Key.Tab -> pick(if (e.isShiftPressed) -1 else 1)
                                     e.key == Key.DirectionUp && oneLine -> pick(1)
                                     e.key == Key.DirectionDown && oneLine -> pick(-1)

@@ -83,6 +83,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.FilterQuality
@@ -124,7 +126,8 @@ fun LauncherRoot(
     Box(
         Modifier
             .fillMaxSize()
-            .then(if (showOwnBackground) Modifier.background(Palette.background) else Modifier),
+            .then(if (showOwnBackground) Modifier.background(Palette.background) else Modifier)
+            .onFocusChanged { state.keysFocused = it.hasFocus },
     ) {
         // Glass anywhere on home (cards, the bar, tools' screens) blurs the wallpaper we draw; Android's own
         // (a live one, the device's) it can't.
@@ -464,7 +467,8 @@ private fun DesktopScreen(
                 .fillMaxSize()
                 .graphicsLayer { alpha = state.drawer.value.coerceAtMost(1f) }
                 .background(Palette.background.copy(alpha = LauncherStyle.drawerTransparency.alpha))
-                // No press layer: the whole screen would flash as the list goes.
+                // No press layer: the whole screen would flash as the list goes. Keys move between the apps, not to it.
+                .focusProperties { canFocus = false }
                 .clickable(interactionSource = null, indication = null) { state.close() }
                 .draggable(
                     orientation = Orientation.Vertical,
@@ -500,7 +504,8 @@ private fun DesktopScreen(
                     // It rises out of the bar's card, under the finger: slid down by what's left to open, and cut off
                     // at the bar's top edge so it comes from behind it, its rounded top whole all the way.
                     // Solid all the way, and as wide as the bar it comes out of, so the two stay one card.
-                    modifier = Modifier.onSizeChanged { state.panelHeight = it.height }.riseFromBar(foot = BarCorner) { state.drawer.value },
+                    // An arrow with nothing focused, as after a tap in it, starts in the list.
+                    modifier = Modifier.onSizeChanged { state.panelHeight = it.height }.riseFromBar(foot = BarCorner) { state.drawer.value }.holdsKeys(enters = false, traps = false),
                 )
             }
         }

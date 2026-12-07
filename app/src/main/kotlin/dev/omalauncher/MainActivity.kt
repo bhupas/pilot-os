@@ -26,6 +26,8 @@ import dev.omalauncher.ui.KeyboardScroll
 import dev.omalauncher.ui.RightClickAsLongPress
 import dev.omalauncher.ui.isEscape
 import dev.omalauncher.ui.isEscapeUp
+import dev.omalauncher.ui.keysStartAgain
+import dev.omalauncher.ui.movesFocus
 import dev.omalauncher.widgets.market.Share
 
 /** The home screen: widgets, pinned apps and the drawer; Linux windows open as their own tasks. */
@@ -202,17 +204,26 @@ class MainActivity : ComponentActivity() {
         return super.dispatchGenericMotionEvent(event)
     }
 
-    /** Launcher shortcuts (Super+key), then typing into a terminal tile that has the keyboard. Back stays the launcher's. */
+    /**
+     * Launcher shortcuts (Super+key), then typing into a terminal tile that has the keyboard; Back stays the launcher's.
+     * Then a keyboard or a gamepad getting around (KeyFocus.kt): the arrows and Tab move keys' focus, and keys that
+     * nothing took scroll what's under the mouse.
+     */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.isMetaPressed && event.action == KeyEvent.ACTION_DOWN && shortcut(event.keyCode)) return true
         if (event.keyCode != KeyEvent.KEYCODE_BACK && runtime.terminals.active != null && runtime.keyboard.handle(event)) return true
-        if (keyScroll.onKey(event, window.decorView)) return true
+        // Nothing in the window has the keys (yet, or since a tap), so an arrow has nowhere to move from: it starts in the
+        // open page, folder or app list, or at home's first tile. One a tap opened takes them from behind it too.
+        if (movesFocus(event.keyCode) && event.action == KeyEvent.ACTION_DOWN) {
+            if (keysStartAgain(window.decorView, state.keysFocused) || !state.keysFocused && state.focusHome()) return true
+        }
         // Esc closes what's open, as Back does, when a text field doesn't want it first.
         if (isEscape(event) && currentFocus?.onCheckIsTextEditor() != true) {
             if (isEscapeUp(event)) onBackPressedDispatcher.onBackPressed()
             return true
         }
-        return super.dispatchKeyEvent(event)
+        // Page Up and Down, or an arrow with nothing further that way to move to, scroll instead.
+        return super.dispatchKeyEvent(event) || keyScroll.onKey(event, window.decorView)
     }
 
     /** Widgets only refresh while the home screen is visible. */
