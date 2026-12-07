@@ -41,6 +41,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // While a backup or device transfer runs, the process has a plain Application and no runtime, and Android
+        // can still start this screen in it: close until the process restarts as itself.
+        if (application !is App) {
+            finish()
+            return
+        }
         applySystemBars(this, Palette.isLight)
         runtime.start()
         runtime.openChat = openChat
@@ -223,7 +229,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         // Runtime outlives this activity: it mustn't keep it. Only if still ours; a replacing home may have set its own.
-        if (runtime.openChat === openChat) runtime.openChat = {}
+        if (application is App && runtime.openChat === openChat) runtime.openChat = {}
         super.onDestroy()
     }
 

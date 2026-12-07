@@ -74,6 +74,12 @@ class LinuxWindowActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // While a backup or device transfer runs, the process has a plain Application and no runtime, and Android
+        // can still start this screen in it: close until the process restarts as itself.
+        if (application !is App) {
+            finish()
+            return
+        }
         val window = runtime.wm.windowByHandle(intent.data?.lastPathSegment)
         if (window == null) {
             // The window is gone, e.g. the process restarted since Recents was built.

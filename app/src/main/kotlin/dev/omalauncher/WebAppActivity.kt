@@ -58,6 +58,12 @@ class WebAppActivity : ComponentActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // While a backup or device transfer runs, the process has a plain Application and no runtime, and Android
+        // can still start this screen in it: close until the process restarts as itself.
+        if (application !is App) {
+            finish()
+            return
+        }
         guestDir = intent.data?.path?.trimEnd('/') ?: return finish()
         dir = runtime.proot.hostFile(guestDir).canonicalFile.let { d -> File(d, "dist").takeIf { File(it, "index.html").isFile } ?: d }
         host = guestDir.substringAfterLast('/').lowercase().replace(Regex("[^a-z0-9-]"), "-").trim('-').ifEmpty { "app" } + ".pilot.invalid"

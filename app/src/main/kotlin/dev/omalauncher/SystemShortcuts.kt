@@ -107,6 +107,12 @@ object SystemShortcuts {
 class LinuxAppShortcutActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // While a backup or device transfer runs, the process has a plain Application and no runtime, and Android
+        // can still start this screen in it: close until the process restarts as itself.
+        if (application !is App) {
+            finish()
+            return
+        }
         val app = SystemShortcuts.appOf(this, intent)
         if (app != null) (application as App).runtime.openFromShortcut(app)
         finish()

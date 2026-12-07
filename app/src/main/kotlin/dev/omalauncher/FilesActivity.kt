@@ -41,6 +41,12 @@ class FilesActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // While a backup or device transfer runs, the process has a plain Application and no runtime, and Android
+        // can still start this screen in it: close until the process restarts as itself.
+        if (application !is App) {
+            finish()
+            return
+        }
         // Files shows the Linux file system; without Linux (e.g. a Recents card from before it was removed) there's nothing to show.
         if (!runtime.bootstrap.wanted) {
             finishAndRemoveTask()
