@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.vector.PathParser
 import dev.omalauncher.ui.adaptiveBitmap
 import dev.omalauncher.ui.iconMask
 import dev.omalauncher.upgrade.Versioned
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -353,27 +354,36 @@ class AndroidAppCatalog(
                 var paused = emptySet<Long>()
                 var clones = emptySet<Long>()
                 var works = emptySet<Long>()
+                // The system can fail a call partway (a label's lookup threw BadParcelableException on a Galaxy A15
+                // when its process died or binder ran out of buffer): the drawer keeps what it shows until the next reload.
                 val all =
-                    withContext(Dispatchers.IO) {
-                        val me = Process.myUserHandle()
-                        // Ours first; the system lists the profiles it lets a launcher see, ours included.
-                        val profiles = listOf(me) + runCatching { launcherApps.profiles }.getOrDefault(emptyList()).filter { it != me }
-                        profiles
-                            .flatMap { user ->
-                                val profile = if (user == me) null else userManager.getSerialNumberForUser(user)
-                                val clone = profile != null && isClone(user)
-                                if (profile != null && userManager.isQuietModeEnabled(user)) paused += profile
-                                if (profile != null && clone) clones += profile
-                                if (profile != null && !clone) works += profile
-                                runCatching { launcherApps.getActivityList(null, user) }
-                                    .onFailure { Log.w(TAG, "cannot list apps in $user", it) }
-                                    .getOrDefault(emptyList())
-                                    .filter { it.componentName.packageName != context.packageName }
-                                    .map {
-                                        val info = it.applicationInfo
-                                        it to AndroidApp(it.label.toString(), it.componentName, user, profile, info.flags and ApplicationInfo.FLAG_SYSTEM != 0, clone, describe(info), info.category)
-                                    }
-                            }
+                    try {
+                        withContext(Dispatchers.IO) {
+                            val me = Process.myUserHandle()
+                            // Ours first; the system lists the profiles it lets a launcher see, ours included.
+                            val profiles = listOf(me) + runCatching { launcherApps.profiles }.getOrDefault(emptyList()).filter { it != me }
+                            profiles
+                                .flatMap { user ->
+                                    val profile = if (user == me) null else userManager.getSerialNumberForUser(user)
+                                    val clone = profile != null && isClone(user)
+                                    if (profile != null && userManager.isQuietModeEnabled(user)) paused += profile
+                                    if (profile != null && clone) clones += profile
+                                    if (profile != null && !clone) works += profile
+                                    runCatching { launcherApps.getActivityList(null, user) }
+                                        .onFailure { Log.w(TAG, "cannot list apps in $user", it) }
+                                        .getOrDefault(emptyList())
+                                        .filter { it.componentName.packageName != context.packageName }
+                                        .map {
+                                            val info = it.applicationInfo
+                                            it to AndroidApp(it.label.toString(), it.componentName, user, profile, info.flags and ApplicationInfo.FLAG_SYSTEM != 0, clone, describe(info), info.category)
+                                        }
+                                }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "cannot list apps", e)
+                        return@launch
                     }
                 pausedProfiles = paused
                 cloneProfiles = clones
