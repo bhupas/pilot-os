@@ -13,18 +13,25 @@ private const val CODE_TUNNEL = "/usr/share/code/bin/code-tunnel"
 /**
  * VS Code drawn by Android's web view, which draws on the GPU. VS Code's Electron window in Linux can only draw on the
  * CPU here: Chromium needs GPU buffers Android doesn't hand to apps. Its own server runs in Linux with the extensions,
- * terminals and files, and the launcher only shows it. The script always; the app list's entry only where VS Code is
- * installed, as of the last sync.
+ * terminals and files, and the launcher only shows it. The script always; where VS Code is installed (as of the last
+ * sync), the app list's one "VS Code", this one, with the package's own entry hidden: `code` in a terminal still opens
+ * that window.
  */
 fun vsCodeWeb(proot: Proot): List<Managed> {
     val script = Managed.text(File(proot.rootfs, "usr/local/bin/$CODE_WEB_COMMAND"), Policy.Owned, executable = true) { SCRIPT }
     if (!File(proot.rootfs, CODE_TUNNEL.removePrefix("/")).exists()) return listOf(script)
-    return listOf(script, Managed.text(File(proot.applications, "$CODE_WEB_COMMAND.desktop"), Policy.Seeded) { ENTRY })
+    return listOf(
+        script,
+        Managed.text(File(proot.applications, "$CODE_WEB_COMMAND.desktop"), Policy.Seeded) { ENTRY },
+        Managed.text(File(proot.applications, "com.microsoft.VSCode.desktop"), Policy.Seeded) { HIDE_DESKTOP_ENTRY },
+    )
 }
 
 private const val ENTRY =
-    "[Desktop Entry]\nType=Application\nName=VS Code Web\nComment=VS Code drawn on the GPU, smoother than its own window\n" +
-        "Exec=$CODE_WEB_COMMAND\nTerminal=false\nIcon=vscode\n"
+    "[Desktop Entry]\nType=Application\nName=VS Code\nComment=Code editor\nExec=$CODE_WEB_COMMAND\nTerminal=false\nIcon=vscode\n" +
+        "Keywords=vscode;visual studio code;editor;\n"
+
+private const val HIDE_DESKTOP_ENTRY = "[Desktop Entry]\nType=Application\nName=Visual Studio Code\nNoDisplay=true\n"
 
 /**
  * Starts the server once, on the phone's loopback behind a token in Linux's private runtime directory (any app on the
