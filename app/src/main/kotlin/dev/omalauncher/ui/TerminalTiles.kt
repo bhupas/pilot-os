@@ -27,8 +27,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.runtime.DisposableEffect
@@ -265,10 +263,10 @@ internal fun HomeTerminal(
     actions: @Composable (done: () -> Unit) -> Unit,
 ) {
     val linux by runtime.bootstrap.state.collectAsState()
-    val haptics = LocalHapticFeedback.current
+    val haptics = rememberHaptics()
     var selected by remember { mutableStateOf(false) }
     val hold = {
-        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        haptics.longPress()
         selected = true
     }
     BackHandler(enabled = selected) { selected = false }

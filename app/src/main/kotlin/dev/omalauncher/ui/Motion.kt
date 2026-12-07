@@ -503,8 +503,14 @@ internal class Haptics(
     /** Something dragged was let go where it now stays. */
     fun drop() = perform(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.GESTURE_END else HapticFeedbackConstants.CONTEXT_CLICK)
 
-    /** Something held starts to move with the finger: a tile lifted off home. */
+    /** Something held starts to move with the finger: a tile lifted off home, a row picked up to reorder. */
     fun lift() = perform(if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.GESTURE_START else HapticFeedbackConstants.CLOCK_TICK, small = true)
+
+    /** A long press took: a menu or sheet opens, a tile is picked up. */
+    fun longPress() = perform(HapticFeedbackConstants.LONG_PRESS)
+
+    /** A key of the launcher's own pressed (the extra keys over the keyboard): every press, however quick. */
+    fun key() = perform(HapticFeedbackConstants.KEYBOARD_TAP, small = true, alone = false)
 
     /** The vibrator's [effect] (a VibrationEffect.EFFECT_*), as touch feedback, if settings › gestures › haptics allow it. */
     private fun click(effect: Int) {
@@ -532,10 +538,12 @@ internal class Haptics(
     private fun perform(
         effect: Int,
         small: Boolean = false,
+        /** Whether it stands for one moment, so it's dropped right after another: keys are each felt. */
+        alone: Boolean = true,
     ) {
         // Two moments at once (the bar focused as the app list opens) answer once.
         val now = SystemClock.uptimeMillis()
-        if (!allowed(small) || now - lastAt < TOGETHER_MS) return
+        if (!allowed(small) || (alone && now - lastAt < TOGETHER_MS)) return
         lastAt = now
         view.performHapticFeedback(effect)
     }

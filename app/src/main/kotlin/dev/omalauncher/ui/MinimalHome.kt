@@ -47,8 +47,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.font.Font
@@ -238,7 +236,7 @@ private fun HeroWidget(
 ) {
     val engine = runtime.widgets
     val linux by runtime.bootstrap.state.collectAsState()
-    val haptics = LocalHapticFeedback.current
+    val haptics = rememberHaptics()
     var selected by remember { mutableStateOf(false) }
     BackHandler(enabled = selected) { selected = false }
     Box(modifier.fillMaxWidth()) {
@@ -257,7 +255,7 @@ private fun HeroWidget(
             onInstallLinux = { if (runtime.linuxStopped) runtime.startLinux() else state.linuxOpen = true },
             onFix = { log -> editWidget(runtime, state, spec, dev.omalauncher.widgets.dependencyProblem(spec, log)) },
             onLongPress = {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                haptics.longPress()
                 selected = true
             },
         )
@@ -310,10 +308,10 @@ internal fun SelectableClock(
     actions: @Composable (done: () -> Unit) -> Unit,
     content: @Composable ColumnScope.(hold: () -> Unit) -> Unit,
 ) {
-    val haptics = LocalHapticFeedback.current
+    val haptics = rememberHaptics()
     var selected by remember { mutableStateOf(false) }
     val hold = {
-        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        haptics.longPress()
         selected = true
     }
     BackHandler(enabled = selected) { selected = false }

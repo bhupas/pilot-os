@@ -640,7 +640,7 @@ internal fun DragGroupCard(
                                     onDragStart = {
                                         dragging = i
                                         offset = 0f
-                                        haptics.toggle(true)
+                                        haptics.lift()
                                     },
                                     onDragEnd = {
                                         val t = target

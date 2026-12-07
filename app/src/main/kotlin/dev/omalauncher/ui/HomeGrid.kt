@@ -23,9 +23,7 @@ import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.zIndex
 import dev.omalauncher.widgets.Cell
@@ -360,7 +358,6 @@ internal fun HomeGrid(
     turned: Boolean = false,
     per: Int = 1,
 ) {
-    val haptics = LocalHapticFeedback.current
     val feel = rememberHaptics()
     val scope = rememberCoroutineScope()
 
@@ -498,7 +495,7 @@ internal fun HomeGrid(
                                 now - atEdgeSince > PAGE_TURN_MS && !pager.isScrollInProgress -> {
                                     val next = pager.currentPage + edgeSide
                                     if (next in 0 until pager.pageCount) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        feel.tick()
                                         scope.launch { pager.animateScrollToPage(next) }
                                     }
                                     // Turning again takes a longer rest, so the page just reached can be looked at.
@@ -619,7 +616,7 @@ internal fun HomeGrid(
                                 return@awaitEachGesture
                             }
                             if (!awaitLongPress(down.id, start)) return@awaitEachGesture
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            feel.longPress()
                             arrange.holding = true
                             try {
                                 moveDrag(down.id, start, open.apps[hit], Cell(0, 0, 1, 1), folderPage, fg.app(hit), fg)
@@ -689,7 +686,7 @@ internal fun HomeGrid(
                             }
                             return@awaitEachGesture
                         }
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        feel.longPress()
                         if (hit == null) {
                             onLongPressEmpty()
                             return@awaitEachGesture

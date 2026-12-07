@@ -1,6 +1,5 @@
 package dev.omalauncher.ui
 
-import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,7 +33,6 @@ import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import dev.omalauncher.wayland.Keys
 import kotlinx.coroutines.CoroutineScope
@@ -148,13 +146,13 @@ private fun PlainKey(
     bridge: KeyboardBridge,
     modifier: Modifier,
 ) {
-    val view = LocalView.current
+    val feel = rememberHaptics()
     var pressed by remember { mutableStateOf(false) }
     KeyCap(
         modifier.pointerInput(key) {
             presses { scope ->
                 pressed = true
-                if (Haptics.allowed(small = true)) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                feel.key()
                 val press =
                     scope.launch {
                         bridge.press(key)
@@ -187,19 +185,19 @@ private fun StickyKey(
     sticky: StickyModifier,
     modifier: Modifier,
 ) {
-    val view = LocalView.current
+    val feel = rememberHaptics()
     val latch = sticky.latch
     KeyCap(
         modifier.pointerInput(sticky) {
             presses { scope ->
-                if (Haptics.allowed(small = true)) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                feel.key()
                 var locked = false
                 val hold =
                     scope.launch {
                         delay(RepeatDelay)
                         sticky.latch = Latch.Locked
                         locked = true
-                        if (Haptics.allowed(small = false)) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        feel.longPress()
                     }
                 val up = waitForUpOrCancellation() != null
                 hold.cancel()

@@ -334,12 +334,17 @@ internal fun SheetOption(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    // A new choice is felt, as a step; picking the one already chosen isn't.
+    val haptics = rememberHaptics()
     Row(
         Modifier
             .fillMaxWidth()
             .clip(LauncherStyle.shape(16.dp))
             .then(if (selected) Modifier.background(Palette.tonal) else Modifier)
-            .clickable(onClick = onClick)
+            .clickable {
+                if (!selected) haptics.tick()
+                onClick()
+            }
             .padding(vertical = 12.dp, horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

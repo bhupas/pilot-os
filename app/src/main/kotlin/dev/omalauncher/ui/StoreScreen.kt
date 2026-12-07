@@ -471,11 +471,16 @@ private fun Chip(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val haptics = rememberHaptics()
     BasicText(
         sentenceCase(label),
         Modifier
             .frame(1.dp, if (selected) Palette.tonal else Palette.border, if (selected) Palette.tonal else Color.Transparent, radius = 12.dp)
-            .clickable(onClick = onClick)
+            .clickable {
+                // A new filter is a step, felt as one.
+                if (!selected) haptics.tick()
+                onClick()
+            }
             .padding(horizontal = 14.dp, vertical = 10.dp),
         style = Mono.copy(fontSize = TextSize.Body, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
     )

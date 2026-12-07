@@ -74,7 +74,6 @@ import kotlinx.coroutines.delay
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
@@ -88,7 +87,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -150,7 +148,7 @@ internal fun PromptBar(
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val haptics = LocalHapticFeedback.current
+    val haptics = rememberHaptics()
     val text = state.query
     var focused by remember { mutableStateOf(false) }
     val tapHaptics = rememberHaptics()
@@ -257,7 +255,7 @@ internal fun PromptBar(
         sendWhenDone = hold
         voice = !hold
         val typed = text
-        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        haptics.longPress()
         speech.start(hold) { heard ->
             voice = false
             val full = listOf(typed, heard).filter { it.isNotBlank() }.joinToString(" ") { it.trim() }
@@ -501,7 +499,7 @@ internal fun PromptBar(
                     onRelease = { if (speech.listening) speech.stop() },
                     onCancel = {
                         speech.cancel()
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        haptics.longPress()
                     },
                     level = { level.value },
                 )

@@ -13,9 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.sp
 import dev.omalauncher.Runtime
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 
 /**
@@ -46,7 +44,7 @@ internal fun BarHome(
  */
 @Composable
 internal fun Modifier.homeGestures(state: LauncherState): Modifier {
-    val haptics = LocalHapticFeedback.current
+    val haptics = rememberHaptics()
     val context = androidx.compose.ui.platform.LocalContext.current
     // Without a double tap set, a tap types at once rather than after the wait for a second one.
     val doubleTap = LauncherStyle.doubleTap != Gesture.None
@@ -55,7 +53,7 @@ internal fun Modifier.homeGestures(state: LauncherState): Modifier {
             onTap = { state.promptRequest = PromptRequest.Type },
             onDoubleTap = if (doubleTap) ({ state.perform(LauncherStyle.doubleTap, context) }) else null,
             onLongPress = {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                haptics.longPress()
                 state.perform(LauncherStyle.longPress, context)
             },
         )
