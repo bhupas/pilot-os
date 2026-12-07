@@ -59,6 +59,9 @@ class Proot(
      */
     private val cjkFont = File("/system/fonts/NotoSansCJK-Regular.ttc")
 
+    /** The phone's own storage (Downloads, Documents, DCIM…), at /sdcard and ~/Phone once [PhoneStorage] allows it. */
+    private val phoneStorage = PhoneStorage.ROOT
+
     /** Host directories bound over guest paths by [command]. */
     private val binds = listOf("/tmp" to tmpDir, "/dev/shm" to tmpDir, GUEST_RUNTIME_DIR to runtimeDir) + dataBinds
 
@@ -67,7 +70,7 @@ class Proot(
      * directory binds in [command]: /tmp in the guest isn't rootfs/tmp.
      */
     fun hostFile(guestPath: String): File {
-        for ((guest, host) in binds) {
+        for ((guest, host) in binds + (GUEST_SDCARD to phoneStorage)) {
             if (guestPath == guest || guestPath.startsWith("$guest/")) return File(host, guestPath.removePrefix(guest).removePrefix("/"))
         }
         return File(rootfs, guestPath.removePrefix("/"))
@@ -75,7 +78,7 @@ class Proot(
 
     /** The guest path of a host file, the reverse of [hostFile]; null if the guest can't see it. */
     fun guestPath(host: File): String? {
-        for ((guest, dir) in binds) {
+        for ((guest, dir) in binds + (GUEST_SDCARD to phoneStorage)) {
             if (host.startsWith(dir)) return (guest + "/" + host.relativeTo(dir).path).trimEnd('/')
         }
         return if (host.startsWith(rootfs)) "/" + host.relativeTo(rootfs).path else null
@@ -118,6 +121,20 @@ class Proot(
         }
     }
 
+    /**
+     * /sdcard, and ~/Phone pointing at it, when Android lets the launcher read the phone's storage: checked for
+     * every guest command, so apps opened after "allow" see it without a restart.
+     */
+    private fun phoneStorageBinds(): List<String> {
+        if (!PhoneStorage.granted() || !rootfs.isDirectory) return emptyList()
+        File(rootfs, GUEST_SDCARD.removePrefix("/")).mkdirs()
+        val link = File(home, PHONE_LINK).toPath()
+        if (!java.nio.file.Files.exists(link, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            runCatching { java.nio.file.Files.createSymbolicLink(link, java.nio.file.Paths.get(GUEST_SDCARD)) }
+        }
+        return listOf("-b", "${phoneStorage.path}:$GUEST_SDCARD")
+    }
+
     private fun command(script: String): List<String> =
         listOf(
             File(nativeDir, "libproot.so").path,
@@ -134,6 +151,7 @@ class Proot(
                 "-b", "/sys/devices/system/cpu",
             ) + (if (cjkFont.isFile) listOf("-b", "${cjkFont.path}:$GUEST_CJK_FONT") else emptyList()) +
             binds.flatMap { (guest, host) -> listOf("-b", "${host.path}:$guest") } +
+            phoneStorageBinds() +
             listOf(
                 "-b", "${bwrapShim.path}:/usr/bin/bwrap",
                 "-w", GUEST_HOME,
@@ -205,6 +223,12 @@ class Proot(
 
     companion object {
         const val GUEST_HOME = "/root"
+
+        /** Where the phone's storage shows up in the guest, as on Android itself. */
+        const val GUEST_SDCARD = "/sdcard"
+
+        /** In the guest's home: the phone's storage, beside Downloads and the rest. */
+        const val PHONE_LINK = "Phone"
 
         /** XDG_RUNTIME_DIR in the guest, bound to [runtimeDir]. */
         const val GUEST_RUNTIME_DIR = "/run/user/0"

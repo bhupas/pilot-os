@@ -75,7 +75,15 @@ class PointerResource(
         opcode: Int,
         args: Args,
     ) {
-        if (opcode == 1) destroy() // set_cursor is ignored: Android draws its own
+        when (opcode) {
+            // set_cursor: Android draws its own pointer, the arrow for an app's cursor image, none for none.
+            0 -> {
+                args.uint()
+                val surface = args.obj()
+                client.server.input.setCursor(client, if (surface == 0) android.view.PointerIcon.TYPE_NULL else android.view.PointerIcon.TYPE_ARROW)
+            }
+            1 -> destroy()
+        }
     }
 
     fun frame() {

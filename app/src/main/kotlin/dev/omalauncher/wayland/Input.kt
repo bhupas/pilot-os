@@ -159,6 +159,19 @@ class Input(
         }
 
     /** Moves the pointer to surface-local ([x], [y]) on [surface], or off all surfaces. */
+    /**
+     * The pointer [client] wants over its window, as an Android [android.view.PointerIcon] type; only the client
+     * under the pointer may set it, as wl_pointer's serials enforce on a desktop.
+     */
+    fun setCursor(
+        client: Client,
+        icon: Int,
+    ) {
+        val focus = pointerFocus ?: return
+        if (focus.client !== client) return
+        server.toplevelOf(focus)?.cursor = icon
+    }
+
     fun pointerMotion(
         surface: Surface?,
         x: Float,

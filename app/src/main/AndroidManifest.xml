@@ -28,6 +28,13 @@
     <!-- Agents set brightness and rotation (`android brightness`, `android rotation`) once the user allows it. -->
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
 
+    <!-- Linux apps see the phone's storage at /sdcard and ~/Phone (PhoneStorage); asked for from Linux settings. -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <!-- Linux keeps running in the background, as on a computer: asked for from Linux settings (Background). -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
     <!-- Uninstall from the app drawer's long-press menu (ACTION_DELETE). -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
 

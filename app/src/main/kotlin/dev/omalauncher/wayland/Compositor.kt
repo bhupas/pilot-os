@@ -115,6 +115,19 @@ class Surface(
 
     private var enteredOutput = false
 
+    /** The last preferred_buffer_scale sent; 0 before any. */
+    private var preferredScale = 0
+
+    /**
+     * Tells the app to draw this surface at [scale] (wl_surface v6), its window's screen's: a window on the phone and
+     * one on a DeX monitor draw at their own scales, where wl_output has just one. 0 is no preference yet.
+     */
+    fun preferScale(scale: Int) {
+        if (scale <= 0 || scale == preferredScale || version < 6 || destroyed) return
+        preferredScale = scale
+        send(event(2).int(scale))
+    }
+
     override fun request(
         opcode: Int,
         args: Args,
@@ -132,6 +145,7 @@ class Surface(
             7 -> Unit // buffer transform
             8 -> pendingScale = args.int().coerceIn(1, 4)
             9 -> pendingBufferDamage += intArrayOf(args.int(), args.int(), args.int(), args.int())
+            10 -> Unit // offset: only drag icons and cursors move by it, and we draw neither
         }
     }
 
@@ -163,6 +177,8 @@ class Surface(
             enteredOutput = true
             client.server.outputsOf(client).forEach { send(event(0).obj(it.id)) }
         }
+        // Every surface gets one: an app that knows the event waits for it rather than read wl_output's.
+        preferScale(client.server.toplevelOf(this)?.scale?.takeIf { it > 0 } ?: client.server.output.scale)
         role?.onCommit()
         client.server.surfaceCommitted(this)
     }

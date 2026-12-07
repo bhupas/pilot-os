@@ -38,9 +38,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.omalauncher.ui.ExtraKeys
@@ -62,6 +64,11 @@ import kotlinx.coroutines.flow.first
  * Recents card and behaves like a separate app.
  */
 class LinuxWindowActivity : ComponentActivity() {
+    private companion object {
+        /** After focus, before Android lets this window read the clipboard. */
+        const val CLIPBOARD_SETTLE_MS = 250L
+    }
+
     private val runtime get() = (application as App).runtime
     private var window: XdgToplevel? = null
 
@@ -74,6 +81,8 @@ class LinuxWindowActivity : ComponentActivity() {
             return
         }
         this.window = window
+        // Where this window is on screen, for its dialogs to open over it (DeX, freeform windows).
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) runtime.wm.screenBounds[window] = { windowManager.currentWindowMetrics.bounds }
         applySystemBars(this, Palette.isLight)
         // Before the first frame: DeX's taskbar takes the window's icon and name as it opens, else it shows Pilot OS's.
         val firstLabel = runtime.displayName(window.appId, window.title)
@@ -88,6 +97,10 @@ class LinuxWindowActivity : ComponentActivity() {
                 runtime.wm.reconfigure(window)
             }
             LaunchedEffect(window) { snapshotFlow { window.minimizeRequests }.drop(1).collect { moveTaskToBack(true) } }
+            // This window's screen's scale: in DeX the monitor's, while the phone's own windows keep theirs.
+            val config = LocalConfiguration.current
+            val density = LocalDensity.current.density
+            LaunchedEffect(window, config, density) { runtime.wm.setScale(window, linuxScale(density, isDesktopMode(config))) }
             LaunchedEffect(window) {
                 snapshotFlow { window in runtime.wm.appWindows }.first { !it }
                 finishAndRemoveTask()
@@ -161,6 +174,9 @@ class LinuxWindowActivity : ComponentActivity() {
     private fun focusThis() {
         val w = window ?: return
         if (runtime.wm.focused !== w && w in runtime.wm.appWindows) runtime.wm.focus(w)
+        // Android only shows the clipboard to the focused window: offer it again now that it's ours, with what it
+        // holds (an image, files), not just text.
+        getWindow().decorView.postDelayed({ runtime.server.clipboardChanged() }, CLIPBOARD_SETTLE_MS)
     }
 
     override fun onStop() {
@@ -172,6 +188,7 @@ class LinuxWindowActivity : ComponentActivity() {
     override fun onDestroy() {
         super.onDestroy()
         val w = window ?: return
+        runtime.wm.screenBounds.remove(w)
         if (isFinishing && w in runtime.wm.appWindows) runtime.wm.close(w)
     }
 
@@ -249,7 +266,12 @@ private fun AppWindow(
                     modifier = Modifier.fillMaxSize(),
                 )
                 // Over the SurfaceView, which Compose's pointer input doesn't reach.
-                Box(Modifier.fillMaxSize().linuxWindowInput(runtime.wm, window))
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .pointerHoverIcon(androidx.compose.ui.input.pointer.PointerIcon(window.cursor))
+                        .linuxWindowInput(runtime.wm, window),
+                )
                 // A hardware keyboard (DeX, a keyboard cover) needs no button over the window's corner.
                 val config = LocalConfiguration.current
                 val hardKeyboard = config.keyboard != Configuration.KEYBOARD_NOKEYS && config.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO

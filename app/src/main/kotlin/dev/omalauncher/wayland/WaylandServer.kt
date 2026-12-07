@@ -47,7 +47,8 @@ class WaylandServer(
 ) {
     val globals =
         listOf(
-            Global("wl_compositor", 4, ::CompositorResource),
+            // Version 6 for preferred_buffer_scale: each window's scale is its screen's (see Surface.preferScale).
+            Global("wl_compositor", 6, ::CompositorResource),
             Global("wl_subcompositor", 1, ::SubcompositorResource),
             Global("wl_shm", 1, ::ShmResource),
             Global("wl_output", 3, ::OutputResource),
@@ -57,6 +58,7 @@ class WaylandServer(
             Global("zxdg_decoration_manager_v1", 1, ::DecorationManager),
             // Version 2 has show_input_panel, which GTK sends when a text field is tapped.
             Global("zwp_text_input_manager_v3", 2, ::TextInputManager),
+            Global("wp_cursor_shape_manager_v1", 1, ::CursorShapeManager),
         )
 
     val clients = mutableListOf<Client>()

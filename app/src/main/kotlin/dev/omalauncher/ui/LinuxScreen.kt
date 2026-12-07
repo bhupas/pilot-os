@@ -38,7 +38,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.omalauncher.Runtime
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.omalauncher.linux.AGENTS
+import dev.omalauncher.linux.Background
+import dev.omalauncher.linux.PhoneStorage
 import dev.omalauncher.linux.JobState
 import dev.omalauncher.linux.LinuxState
 import kotlinx.coroutines.Dispatchers
@@ -149,6 +153,8 @@ private fun Installed(runtime: Runtime) {
     }
     GroupTitle("system")
     if (runtime.gpu.supported) GroupCard({ UpdatesRow(runtime) }, { GpuRow(runtime) }) else GroupCard({ UpdatesRow(runtime) })
+    GroupTitle("like a computer")
+    GroupCard({ PhoneStorageRow() }, { BackgroundRow() })
     Spacer(Modifier.height(12.dp))
     GroupCard({
         Row(
@@ -250,6 +256,67 @@ private fun GpuRow(runtime: Runtime) {
             Row(Modifier.padding(start = 50.dp, top = 8.dp)) { ActionButton("retry", Palette.accent) { runtime.setGpu(true) } }
         }
         JobLog(state)
+    }
+}
+
+/** Whether a system permission holds, read again whenever the screen comes back from the system's page for it. */
+@Composable
+private fun rememberGranted(check: () -> Boolean): Boolean {
+    var granted by remember { mutableStateOf(check()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { granted = check() }
+    return granted
+}
+
+/** The phone's storage in Linux, at /sdcard and ~/Phone; see [PhoneStorage]. */
+@Composable
+private fun PhoneStorageRow() {
+    val context = LocalContext.current
+    val granted = rememberGranted { PhoneStorage.granted() }
+    PermissionRow(
+        Icons.Folder,
+        "Phone storage",
+        if (granted) "On · Downloads, Documents and photos at ~/Phone and /sdcard, for apps opened from now on" else "Let Linux apps open and save files in the phone's Downloads, Documents and photos",
+        granted,
+    ) {
+        runCatching { context.startActivity(PhoneStorage.allowIntent(context)) }
+    }
+}
+
+/** Linux keeps running when the launcher's in the background or the screen's off; see [Background]. */
+@Composable
+private fun BackgroundRow() {
+    val context = LocalContext.current
+    val granted = rememberGranted { Background.unrestricted(context) }
+    PermissionRow(
+        Icons.Bolt,
+        "Keep running in the background",
+        if (granted) "On · Android won't stop Linux to save battery" else "Android may stop Linux apps and downloads to save battery when Pilot OS isn't on screen",
+        granted,
+    ) {
+        runCatching { context.startActivity(if (granted) Background.settingsIntent() else Background.allowIntent(context)) }
+            .recoverCatching { context.startActivity(Background.settingsIntent()) }
+    }
+}
+
+/** A row that turns on in a system page: green "on" once it is, an "allow" button until then. */
+@Composable
+private fun PermissionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    status: String,
+    granted: Boolean,
+    open: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = open).padding(start = 14.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RowIcon(icon)
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            BasicText(title, style = Mono.copy(fontSize = TextSize.Item))
+            BasicText(status, style = Mono.copy(color = if (granted) Palette.green else Palette.muted, fontSize = TextSize.Small))
+        }
+        if (!granted) ActionButton("allow", Palette.accent, open)
     }
 }
 

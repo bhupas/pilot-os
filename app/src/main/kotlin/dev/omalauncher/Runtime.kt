@@ -1,5 +1,6 @@
 package dev.omalauncher
 
+import android.app.ActivityOptions
 import dev.omalauncher.ui.chatSession
 
 import android.app.ActivityManager
@@ -69,8 +70,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
-import kotlin.math.ceil
-import kotlin.math.floor
 
 /**
  * Process-wide state: the launcher (themes, widgets, Android apps) and the
@@ -243,7 +242,7 @@ class Runtime(
                         Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT or
                             Intent.FLAG_ACTIVITY_MULTIPLE_TASK,
                     ),
-                LaunchOrigin.options(),
+                window?.let(wm::dialogBounds)?.let { ActivityOptions.makeBasic().setLaunchBounds(it).toBundle() } ?: LaunchOrigin.options(),
             )
         }
     }
@@ -342,7 +341,15 @@ class Runtime(
         if (!servicesStarted) {
             servicesStarted = true
             updateOutput()
-            synchronized(server) { server.selection.system = AndroidClipboard(context, server::clipboardChanged) }
+            val guestFiles =
+                object : dev.omalauncher.wayland.GuestFiles {
+                    override val staging = java.io.File(proot.tmpDir, "clipboard")
+
+                    override fun guestPath(host: java.io.File) = proot.guestPath(host)
+
+                    override fun hostFile(guestPath: String) = proot.hostFile(guestPath)
+                }
+            synchronized(server) { server.selection.system = AndroidClipboard(context, server::clipboardChanged, guestFiles) }
             context.registerComponentCallbacks(
                 object : ComponentCallbacks {
                     override fun onConfigurationChanged(newConfig: Configuration) = updateOutput()
@@ -435,11 +442,7 @@ class Runtime(
      * [TerminalFont] keeps the terminal's text at its size.
      */
     private fun outputScale(): Int {
-        val density = context.resources.displayMetrics.density
-        // On a monitor with a mouse, touch-sized apps waste the screen: round to the nearest scale, halves down
-        // (DeX's usual 1.5 is 1, as on a desktop at that size), so Linux apps lay out like a PC's.
-        val scale = if (isDesktopMode(context.resources.configuration)) floor(density + 0.4f) else ceil(density)
-        return scale.toInt().coerceIn(1, 4)
+        return linuxScale(context.resources.displayMetrics.density, isDesktopMode(context.resources.configuration))
     }
 
     /** Re-runs update steps that failed, e.g. offline; see [Bootstrap.updates]. */

@@ -7,6 +7,8 @@
     <files-path name="xdg" path="xdg/" />
     <files-path name="omarchy" path="omarchy/" />
     <files-path name="widgets" path="widgets/" />
-    <!-- QR codes of widgets, for sharing as an image. -->
+    <!-- The phone's storage, as Linux sees it at /sdcard (PhoneStorage): files copied there paste in Android's apps. -->
+    <root-path name="phone" path="storage/emulated/0/" />
+    <!-- QR codes of widgets, for sharing as an image; images copied in Linux, for pasting in Android's apps. -->
     <cache-path name="share" path="share/" />
 </paths>

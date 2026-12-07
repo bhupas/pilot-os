@@ -52,6 +52,26 @@ class WindowManager : WindowManagerHooks {
     /** Shows or hides a window's soft keyboard; set by its activity while it's open (see [keyboardWanted]). */
     val keyboards = HashMap<XdgToplevel, (Boolean) -> Unit>()
 
+    /** Where each app window is on screen, as its activity reads it; set while the activity exists. */
+    val screenBounds = HashMap<XdgToplevel, () -> android.graphics.Rect>()
+
+    /**
+     * Where a dialog (a toplevel with a parent: Open File, Preferences, Save changes?) opens: centered over its
+     * parent at the size it asked for at least, as a desktop opens it, rather than a full window of its own.
+     * Null when the parent's place isn't known (no DeX or freeform windows): Android places it then.
+     */
+    fun dialogBounds(window: XdgToplevel): android.graphics.Rect? {
+        val parent = window.parent ?: return null
+        val over = screenBounds[parent]?.invoke() ?: return null
+        val (minW, minH) = window.minSize
+        val s = scaleOf(parent)
+        val w = (maxOf(minW, DIALOG_WIDTH) * s).coerceAtMost(over.width())
+        val h = (maxOf(minH, DIALOG_HEIGHT) * s).coerceAtMost(over.height())
+        val left = over.centerX() - w / 2
+        val top = over.centerY() - h / 2
+        return android.graphics.Rect(left, top, left + w, top + h)
+    }
+
     /** Toplevels shown inside tiles. */
     private val embedded = HashSet<XdgToplevel>()
 
@@ -63,6 +83,12 @@ class WindowManager : WindowManagerHooks {
     private val handles = HashMap<String, XdgToplevel>()
     private val session = System.currentTimeMillis().toString(36)
     private var nextHandle = 1
+
+    private companion object {
+        /** A dialog's size when it asks for less, logical pixels: room for a file chooser. */
+        const val DIALOG_WIDTH = 720
+        const val DIALOG_HEIGHT = 520
+    }
 
     fun windowByHandle(handle: String?) = handle?.let(handles::get)
 
@@ -158,7 +184,26 @@ class WindowManager : WindowManagerHooks {
 
     private fun configure(window: XdgToplevel) {
         val (w, h) = sizes[window] ?: return
-        window.configure(w / scale, h / scale, window === focused)
+        val s = scaleOf(window)
+        window.configure(w / s, h / s, window === focused)
+    }
+
+    /** Pixels per logical pixel in [window]: its screen's scale, which can differ from the phone's in DeX. */
+    fun scaleOf(window: XdgToplevel) = window.scale.takeIf { it > 0 } ?: scale
+
+    /**
+     * [window] is on a screen of [scale] (opened there, or dragged to another display): the app draws at it from its
+     * next frame, and gets the logical size that keeps its pixels.
+     */
+    fun setScale(
+        window: XdgToplevel,
+        scale: Int,
+    ) = synchronized(server) {
+        if (window.scale == scale) return@synchronized
+        window.scale = scale
+        window.surface.preferScale(scale)
+        configure(window)
+        window.renderer?.requestFrame()
     }
 
     fun pointerMove(hit: SurfaceHit?) = server.postInput { pointerMotion(hit?.surface, hit?.x ?: 0f, hit?.y ?: 0f) }
