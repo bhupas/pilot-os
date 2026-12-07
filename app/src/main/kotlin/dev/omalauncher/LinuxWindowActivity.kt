@@ -21,18 +21,21 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imeAnimationTarget
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -44,12 +47,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.omalauncher.theme.Style
 import dev.omalauncher.ui.ExtraKeys
@@ -60,6 +67,7 @@ import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.linuxWindowInput
 import dev.omalauncher.ui.applySystemBars
 import dev.omalauncher.ui.capturedMouse
+import dev.omalauncher.ui.rememberHaptics
 import dev.omalauncher.ui.terminal.NativeTerminalView
 import dev.omalauncher.ui.terminal.TerminalColors
 import dev.omalauncher.ui.terminal.TerminalWindows
@@ -71,6 +79,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlin.math.roundToInt
 
 /**
  * Shows a single Linux window as its own Android task, so it gets its own
@@ -208,7 +217,7 @@ class LinuxWindowActivity : ComponentActivity() {
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
-                    KeyboardButton(Modifier.align(Alignment.BottomEnd)) { sink?.toggle() }
+                    KeyboardButton { sink?.toggle() }
                 }
                 if (keyboard > 0) ExtraKeys(runtime.keyboard)
             }
@@ -390,6 +399,7 @@ private fun taskIcon(
     return bmp
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AppWindow(
     runtime: Runtime,
@@ -409,7 +419,9 @@ private fun AppWindow(
             .fillMaxSize()
             .background(Palette.background)
             .systemBarsPadding()
-            .imePadding(),
+            // Sized once for where the keyboard will be, not frame by frame as it slides: each size is the Linux
+            // window resized and redrawn, which flickered the whole window.
+            .windowInsetsPadding(WindowInsets.imeAnimationTarget),
     ) {
         AndroidView(
             factory = { KeyboardSink(it, runtime.keyboard).also { v -> sink = v } },
@@ -434,7 +446,7 @@ private fun AppWindow(
                         .pointerHoverIcon(androidx.compose.ui.input.pointer.PointerIcon(window.cursor))
                         .linuxWindowInput(runtime.wm, window),
                 )
-                KeyboardButton(Modifier.align(Alignment.BottomEnd)) { sink?.toggle() }
+                KeyboardButton { sink?.toggle() }
             }
             // Below the window rather than over it, so the window shrinks and nothing hides behind the keys.
             if (extraKeysWanted()) ExtraKeys(runtime.keyboard)
@@ -442,27 +454,51 @@ private fun AppWindow(
     }
 }
 
-/** The soft keyboard's button over a window's corner; a hardware keyboard (DeX, a keyboard cover) needs none. */
+/**
+ * The soft keyboard's button over a window; a hardware keyboard (DeX, a keyboard cover) needs none. It drags anywhere
+ * over the window, off an app's own button below it (GNOME Calculator's "="), and stays there in every window: kept
+ * as a fraction of the room it has, so it keeps its corner after rotating and on another screen.
+ */
 @Composable
-private fun KeyboardButton(
-    modifier: Modifier,
-    onClick: () -> Unit,
-) {
+private fun KeyboardButton(onClick: () -> Unit) {
     val config = LocalConfiguration.current
     val hardKeyboard = config.keyboard != Configuration.KEYBOARD_NOKEYS && config.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
-    // A hardware keyboard (DeX, a keyboard cover) needs no button over the window's corner; Style can hide it too.
+    // A hardware keyboard (DeX, a keyboard cover) needs no button over the window; Style can hide it too.
     if (hardKeyboard || !LauncherStyle.style[Style.KEYBOARD_BUTTON]) return
-    Box(
-        modifier
-            .padding(12.dp)
-            .size(48.dp)
-            .background(Palette.overlay, CircleShape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        androidx.compose.foundation.Image(dev.omalauncher.ui.Icons.Keyboard, "show or hide the keyboard", Modifier.size(22.dp), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Palette.foreground))
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("launcher", Context.MODE_PRIVATE) }
+    // 0 to 1 across the room the button has; it starts in the bottom-right corner.
+    var place by remember { mutableStateOf(Offset(prefs.getFloat(KEYBOARD_BUTTON_X, 1f), prefs.getFloat(KEYBOARD_BUTTON_Y, 1f))) }
+    val haptics = rememberHaptics()
+    BoxWithConstraints(Modifier.fillMaxSize().padding(12.dp)) {
+        val room = with(LocalDensity.current) { Offset((maxWidth - 48.dp).toPx().coerceAtLeast(1f), (maxHeight - 48.dp).toPx().coerceAtLeast(1f)) }
+        Box(
+            Modifier
+                .offset { IntOffset((place.x * room.x).roundToInt(), (place.y * room.y).roundToInt()) }
+                .size(48.dp)
+                .background(Palette.overlay, CircleShape)
+                .pointerInput(room) {
+                    detectDragGestures(
+                        onDragStart = { haptics.lift() },
+                        onDragEnd = {
+                            haptics.drop()
+                            prefs.edit().putFloat(KEYBOARD_BUTTON_X, place.x).putFloat(KEYBOARD_BUTTON_Y, place.y).apply()
+                        },
+                    ) { change, drag ->
+                        change.consume()
+                        place = Offset((place.x + drag.x / room.x).coerceIn(0f, 1f), (place.y + drag.y / room.y).coerceIn(0f, 1f))
+                    }
+                }.clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            androidx.compose.foundation.Image(dev.omalauncher.ui.Icons.Keyboard, "show or hide the keyboard", Modifier.size(22.dp), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Palette.foreground))
+        }
     }
 }
+
+/** Where the keyboard button was dragged to (see [KeyboardButton]). */
+private const val KEYBOARD_BUTTON_X = "keyboard_button_x"
+private const val KEYBOARD_BUTTON_Y = "keyboard_button_y"
 
 /**
  * The window's pixels: a [WindowRenderer] draws the Linux surfaces straight
