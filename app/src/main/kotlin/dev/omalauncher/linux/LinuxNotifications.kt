@@ -90,7 +90,8 @@ class LinuxNotifications(
             "GetServerInformation" -> reply("ssss", "Pilot OS", "Pilot OS", "1", "1.2")
             "Notify" -> reply("u", runCatching { post(call.args) }.onFailure { Log.w(TAG, "can't show it", it) }.getOrDefault(0L))
             "CloseNotification" -> {
-                (call.args.firstOrNull() as? Long)?.let { manager().cancel(NOTIFICATION_TAG, it.toInt()) }
+                // A uint32 by the spec; any number, as a client that guesses the type sends.
+                (call.args.firstOrNull() as? Number)?.let { manager().cancel(NOTIFICATION_TAG, it.toInt()) }
                 reply("")
             }
             else ->
