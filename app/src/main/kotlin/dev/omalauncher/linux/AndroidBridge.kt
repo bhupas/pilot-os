@@ -161,7 +161,7 @@ class AndroidBridge(
             "open" -> open(rest.joinToString(" "))
             "webapp" -> webApp(cwd, rest.firstOrNull())
             // The service writes the picture where the guest asked, through the host path.
-            "screenshot" -> screen("screenshot", listOf(guestFile(cwd, rest.firstOrNull() ?: "/tmp/screen.png").path))
+            "screenshot" -> screen("screenshot", listOf(guestFile(cwd, rest.firstOrNull() ?: "/tmp/screen.png")?.path ?: return 1 to "android: that path is out of Linux"))
             // Straight to the phone, without reading or tapping the screen: quicker, and nothing to miss.
             "alarm" -> alarm(rest)
             "timer" -> timer(rest)
@@ -199,10 +199,11 @@ class AndroidBridge(
         return control.run(command, args) ?: (2 to "android: no command \"$command\"\n\n$USAGE")
     }
 
+    /** Where a path the guest named is, as the guest sees it; null for one out of Linux, such as the launcher's own files. */
     private fun guestFile(
         cwd: String,
         path: String,
-    ) = proot.hostFile(if (path.startsWith("/")) path else "${cwd.trimEnd('/')}/$path").also { it.parentFile?.mkdirs() }
+    ) = proot.guestFile(if (path.startsWith("/")) path else "${cwd.trimEnd('/')}/$path")?.also { it.parentFile?.mkdirs() }
 
     private fun open(name: String): Pair<Int, String> {
         if (name.isBlank()) return 2 to "usage: android open <app name or package>"
@@ -224,7 +225,7 @@ class AndroidBridge(
     ): Pair<Int, String> {
         if (path.isNullOrBlank()) return 2 to "usage: android webapp <directory with index.html>"
         val dir = if (path.startsWith("/")) path else "${cwd.trimEnd('/')}/$path"
-        if (!proot.hostFile("$dir/index.html").isFile) return 1 to "android: no index.html in $dir"
+        if (proot.guestFile("$dir/index.html")?.isFile != true) return 1 to "android: no index.html in $dir"
         dev.omalauncher.WebAppActivity.open(context, dir.trimEnd('/'))
         return withScreen("opened $dir")
     }

@@ -65,7 +65,8 @@ class WebAppActivity : ComponentActivity() {
             return
         }
         guestDir = intent.data?.path?.trimEnd('/') ?: return finish()
-        dir = runtime.proot.hostFile(guestDir).canonicalFile.let { d -> File(d, "dist").takeIf { File(it, "index.html").isFile } ?: d }
+        // As the guest sees it, so a guest-named folder can't serve the launcher's own files.
+        dir = (runtime.proot.guestFile(guestDir) ?: return finish()).canonicalFile.let { d -> File(d, "dist").takeIf { File(it, "index.html").isFile } ?: d }
         host = guestDir.substringAfterLast('/').lowercase().replace(Regex("[^a-z0-9-]"), "-").trim('-').ifEmpty { "app" } + ".pilot.invalid"
         val background = Palette.background.toArgb()
         applySystemBars(this, Palette.isLight)
