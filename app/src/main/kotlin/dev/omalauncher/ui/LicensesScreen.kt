@@ -58,7 +58,7 @@ private val COMPONENTS =
             "PRoot",
             "runs the optional Linux system",
             "gpl-2.0",
-            "Copyright (C) 2015 STMicroelectronics. Built from Termux's 5.1.107.96 with Omalauncher's patches; the binary's libtalloc.so.2 dependency is renamed to libtalloc.so.",
+            "Copyright (C) 2015 STMicroelectronics. Built from Termux's 5.1.107.102 with Omalauncher's patches; the binary's libtalloc.so.2 dependency is renamed to libtalloc.so.",
             "https://proot-me.github.io",
             source = "https://github.com/SimonSchubert/omalauncher/tree/main/patches/proot",
         ),

@@ -127,6 +127,7 @@ class Runtime(
             listOf(
                 { defaultApps(proot.applications) },
                 { bundledIcons(context, proot.home) },
+                proot::managed,
                 openBridge::managed,
                 androidBridge::managed,
                 sessionBus::managed,
