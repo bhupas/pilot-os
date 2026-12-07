@@ -21,7 +21,9 @@ import java.io.FilterInputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
+import kotlin.concurrent.thread
 
 private const val TAG = "bootstrap"
 private const val ROOTFS_URL = "http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz"
@@ -37,6 +39,9 @@ private val X86_MIRRORS = listOf("geo.mirror.pkgbuild.com", "mirrors.kernel.org/
 
 /** Attempts per network step before setup (or an update) reports a failure. */
 private const val NETWORK_TRIES = 3
+
+/** How long `echo | cat` may take in the guest before setup calls the phone's kernel broken; it takes well under a second. */
+private const val FORK_CHECK_SECONDS = 30L
 
 /**
  * Omarchy's classic terminal apps. The Nerd Font glyphs come from the
@@ -66,15 +71,6 @@ private val KEYRING_PACKAGES = listOf("gnome-keyring")
 /** Omarchy's Winamp-style player; not in Arch's ARM repos, but upstream ships an arm64 build. */
 private const val CLIAMP_VERSION = "v2.3.0"
 private const val CLIAMP_URL = "https://github.com/bjarneo/cliamp/releases/download/$CLIAMP_VERSION/cliamp-linux-"
-
-private val MIRRORS =
-    listOf(
-        "de.mirror.archlinuxarm.org",
-        "fl.us.mirror.archlinuxarm.org",
-        "eu.mirror.archlinuxarm.org",
-        "dk.mirror.archlinuxarm.org",
-        "mirror.archlinuxarm.org",
-    )
 
 /**
  * Firmware and kernel modules are useless under proot; pacman never unpacks them. Nor bwrap: the launcher binds
@@ -201,6 +197,10 @@ class Bootstrap(
         listOf(
             Step("rootfs", Stage.Download, "Downloading Linux", network = true) { installRootfs() },
             Step("etc-2", Stage.Configure, "Writing its settings", network = false) { configure() },
+            // Only before the first setup: a phone where Linux already runs can fork.
+            Step("forks-1", Stage.Configure, "Checking that programs can start", network = false, isDone = { journal.setupComplete }) {
+                checkForks()
+            },
             Step("keyring-1", Stage.Configure, "Setting up package signing keys", network = false) {
                 guest("pacman-key --init && pacman-key --populate ${if (x86) "archlinux" else "archlinuxarm"}")
             },
@@ -213,8 +213,17 @@ class Bootstrap(
             Step("noextract-bwrap-1", Stage.Configure, "Configuring packages", network = false) { noExtractBwrap() },
             Step("machine-id-1", Stage.Configure, "Configuring packages", network = false) { writeMachineId() },
             Step("packages-1", Stage.Packages, "Installing the terminal and its apps", network = true) {
-                // The x86_64 bootstrap is from 2024: today's packages are signed by keys it doesn't have yet.
-                guest((if (x86) "pacman -Sy --noconfirm archlinux-keyring && " else "") + pacmanInstall(PACKAGES, refresh = true))
+                try {
+                    // The x86_64 bootstrap is from 2024: today's packages are signed by keys it doesn't have yet.
+                    guest((if (x86) "pacman -Sy --noconfirm archlinux-keyring && " else "") + pacmanInstall(PACKAGES, refresh = true))
+                } catch (e: IllegalStateException) {
+                    // The next try starts on another mirror, with freshly downloaded databases.
+                    if (Mirrors.downloadFailed(log.toList())) {
+                        Mirrors.rotate(proot.rootfs, log.toList())
+                        Mirrors.clearSyncDatabases(proot.rootfs)
+                    }
+                    throw e
+                }
             },
             Step("keymap-1", Stage.Packages, "Setting up the keyboard", network = false, isDone = { proot.keymap.exists() }) { compileKeymap() },
             Step("cliamp-$CLIAMP_VERSION", Stage.Packages, "Installing the music player", network = true) { installCliamp() },
@@ -564,15 +573,16 @@ class Bootstrap(
 
     private fun configure() {
         val root = proot.rootfs
+        // Public servers until LinuxDns writes the phone's (Runtime starts it once Linux is up).
         File(root, "etc/resolv.conf").apply {
             delete()
-            writeText("nameserver 8.8.8.8\nnameserver 1.1.1.1\n")
+            writeText(LinuxDns.resolvConf(emptyList(), null))
         }
         File(root, "etc/hosts").writeText("127.0.0.1 localhost\n::1 localhost\n")
         File(root, "etc/locale.conf").writeText("LANG=C.UTF-8\n")
-        // The geo-balanced default mirror often lags behind; pacman falls through this list on 404s.
-        File(root, "etc/pacman.d/mirrorlist").writeText(
-            if (x86) X86_MIRRORS.joinToString("") { "Server = https://$it/\$repo/os/\$arch\n" } else MIRRORS.joinToString("") { "Server = http://$it/\$arch/\$repo\n" },
+        // pacman falls through this list on 404s; Arch Linux ARM's starts near the phone (Mirrors).
+        File(root, Mirrors.PATH).writeText(
+            if (x86) X86_MIRRORS.joinToString("") { "Server = https://$it/\$repo/os/\$arch\n" } else Mirrors.mirrorlist(Mirrors.ordered(Mirrors.country(context))),
         )
         // pacman drops privileges and uses Landlock for downloads; neither works under proot.
         // Its low-speed timeout aborts big packages on slow phone connections, every retry.
@@ -599,6 +609,31 @@ class Bootstrap(
         // With timeouts: a stalled download would otherwise hang setup, or as an update step, pacman's lock.
         val bytes = httpGet(CLIAMP_URL + if (x86) "amd64" else "arm64", readTimeout = 30_000)
         writeAtomically(File(proot.rootfs, "usr/local/bin/cliamp"), bytes, executable = true)
+    }
+
+    /**
+     * Runs a pipeline, the smallest guest command that forks. Some custom ROM kernels (4.14, with Android's cgroup v2
+     * freezer backported but not its follow-up, upstream 05b289263772) make every fork of a traced process restart
+     * forever (#105), and the next step, pacman-key, would hang without a word. Such a phone gets an error naming the cause.
+     */
+    private fun checkForks() {
+        val process = proot.process("echo forks | cat").start()
+        val output = StringBuffer()
+        val reader = thread(isDaemon = true) { runCatching { process.inputStream.bufferedReader().forEachLine { output.appendLine(it) } } }
+        if (process.waitFor(FORK_CHECK_SECONDS, TimeUnit.SECONDS)) {
+            reader.join(1_000)
+            output.lines().forEach(log::add)
+            check(process.exitValue() == 0 && "forks" in output) { "Linux can't run commands here (exit ${process.exitValue()})" }
+            return
+        }
+        process.destroyForcibly()
+        // The guest shell is proot's tracee and outlives a killed proot.
+        proot.killAll()
+        log.add("a guest command that starts another one didn't finish in $FORK_CHECK_SECONDS s (kernel ${System.getProperty("os.version")})")
+        error(
+            "this phone's kernel stops Linux programs from starting other programs, so setup can't go on. " +
+                "custom ROMs with a 4.14 kernel need kernel commit 05b289263772 from their maintainer; see github.com/SimonSchubert/omalauncher/issues/105",
+        )
     }
 
     private fun guest(script: String) {

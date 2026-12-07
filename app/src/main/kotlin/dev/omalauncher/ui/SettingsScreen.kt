@@ -122,7 +122,9 @@ fun SettingsScreen(
             is LinuxState.Installing -> "installing" + (l.progress?.let { " ${(it * 100).toInt()}%" } ?: "") + " · ${l.stage.label}"
             is LinuxState.Failed -> "setup stopped · retry"
             LinuxState.Removing -> "removing…"
-            else -> "not installed · install Linux for terminal apps and agents"
+            // Linux starting up: saying "not installed" here made users think it was gone.
+            LinuxState.Checking -> "checking…"
+            LinuxState.NotInstalled -> "not installed · install Linux for terminal apps and agents"
         }
     val store = runtime.themes
     val apps = runtime.androidApps

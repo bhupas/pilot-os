@@ -106,8 +106,8 @@ interface Services {
         done: () -> Unit,
     )
 
-    /** A file inside the guest, for Image { src: "~/pics/x.png" }. */
-    fun guestFile(path: String): java.io.File
+    /** A file inside the guest, for Image { src: "~/pics/x.png" }; null for one out of it. */
+    fun guestFile(path: String): java.io.File?
 
     /** A guest file's text now and after every change, for `file(...)`; a missing file reads as "". */
     fun fileUpdates(path: String): Flow<String>

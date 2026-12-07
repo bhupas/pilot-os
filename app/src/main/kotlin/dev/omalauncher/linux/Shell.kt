@@ -68,17 +68,21 @@ fun Proot.run(
     return process.waitFor()
 }
 
-/** Like [run], reporting the tail of the output to [report] as it comes. Returns success and the tail. */
+/**
+ * Like [run], reporting the tail of the output to [report] as it comes. Returns success and the tail. When pacman
+ * gave up downloading, it runs once more, starting on another mirror ([Mirrors.rotate]).
+ */
 fun Proot.runJob(
     script: String,
     tail: OutputTail = OutputTail(),
     report: (List<String>) -> Unit = {},
 ): Pair<Boolean, OutputTail> {
-    val ok =
+    fun attempt() =
         runCatching { run(script) { if (tail.add(it)) report(tail.toList()) } == 0 }
             .getOrElse {
                 tail.add(it.message ?: it.toString())
                 false
             }
+    val ok = attempt() || (Mirrors.downloadFailed(tail.toList()) && Mirrors.rotate(rootfs, tail.toList()) && attempt())
     return ok to tail
 }

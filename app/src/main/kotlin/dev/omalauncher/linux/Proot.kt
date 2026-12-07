@@ -2,9 +2,11 @@ package dev.omalauncher.linux
 
 import dev.omalauncher.ui.Palette
 import android.content.Context
+import android.util.Log
 import dev.omalauncher.LauncherData
 import dev.omalauncher.upgrade.writeAtomically
 import java.io.File
+import kotlin.concurrent.thread
 
 /** Paths and process launching for the proot'd Arch rootfs. */
 class Proot(
@@ -79,6 +81,22 @@ class Proot(
         return File(rootfs, guestPath.removePrefix("/"))
     }
 
+    /** Where the guest can see: the rootfs and the binds, as real paths. */
+    private val visible by lazy { (listOf(rootfs, phoneStorage) + binds.map { it.second }).map { it.canonicalFile } }
+
+    /** Whether [real], a canonical host file, is one the guest can see, rather than the launcher's own. */
+    fun guestVisible(real: File) = visible.any { real.startsWith(it) }
+
+    /** The guest's files as it sees them; see [GuestFs]. */
+    val guestFs by lazy { GuestFs(::hostFile, ::guestVisible) }
+
+    /**
+     * Where a guest path that Linux or a widget names is on the Android side, as the guest sees it:
+     * `..` stops at /, links are followed inside the guest. Null for a link in a loop or out of the
+     * guest, so no path reaches the launcher's own files ([hostFile] is for paths of our own).
+     */
+    fun guestFile(guestPath: String): File? = runCatching { guestFs.host(guestPath) }.getOrNull()
+
     /** The guest path of a host file, the reverse of [hostFile]; null if the guest can't see it. */
     fun guestPath(host: File): String? {
         for ((guest, dir) in binds + (GUEST_SDCARD to phoneStorage)) {
@@ -89,21 +107,38 @@ class Proot(
 
     /**
      * Resets what only lives as long as our process (guest processes die with
-     * it): /tmp, the runtime dir, a stale pacman lock. Writes the host-side
-     * stand-ins every guest command needs. Call once, before any guest runs.
+     * it): /tmp, the runtime dir, a stale pacman lock and the database entries
+     * of a pacman killed mid-install. Writes the host-side stand-ins every
+     * guest command needs. Call once, before any guest runs.
      */
     fun prepare() {
-        for (dir in listOf(tmpDir, runtimeDir)) {
-            LauncherData.deleteTree(dir)
-            dir.mkdirs()
-        }
+        discardTmp()
+        LauncherData.deleteTree(runtimeDir)
+        runtimeDir.mkdirs()
         // proot skips a bind whose host directory is missing, and the guest would then write into the rootfs.
         for ((_, host) in dataBinds) host.mkdirs()
-        File(rootfs, "var/lib/pacman/db.lck").delete()
+        releasePacman()
         prepareRootfs()
         for (sub in listOf("devices/system/cpu", "class", "block", "bus", "dev", "fs", "kernel")) File(sysDir, sub).mkdirs()
         val shim = context.assets.open("bwrap-shim.sh").use { it.readBytes() }
         if (!bwrapShim.isFile || !bwrapShim.readBytes().contentEquals(shim)) writeAtomically(bwrapShim, shim, executable = true)
+    }
+
+    /** Old /tmp contents waiting to be deleted; see [discardTmp]. */
+    private val discardedTmp = File(filesDir, "tmp-discarded")
+
+    /**
+     * Starts the guest with an empty /tmp. A day of agent work can leave hundreds of thousands of files there (a
+     * cloned repo with node_modules), and deleting them takes long enough on a phone that Linux looked uninstalled
+     * meanwhile. So the old one moves aside and is deleted in the background, along with any a killed process left.
+     */
+    private fun discardTmp() {
+        discardedTmp.mkdirs()
+        if (tmpDir.exists() && !tmpDir.renameTo(File(discardedTmp, System.nanoTime().toString()))) LauncherData.deleteTree(tmpDir)
+        tmpDir.mkdirs()
+        thread(name = "tmp-discard", isDaemon = true) {
+            runCatching { LauncherData.deleteTree(discardedTmp) }.onFailure { Log.w("proot", "old /tmp", it) }
+        }
     }
 
     /**
@@ -201,8 +236,13 @@ class Proot(
     fun stop() {
         stopped = true
         killAll()
-        // A pacman killed mid-install leaves its lock, which would refuse the next one.
+        releasePacman()
+    }
+
+    /** What a pacman killed mid-install leaves: its lock, which would refuse the next one, and unfinished entries. */
+    private fun releasePacman() {
         File(rootfs, "var/lib/pacman/db.lck").delete()
+        Pacman.dropUnfinished(File(rootfs, "var/lib/pacman/local")).takeIf { it.isNotEmpty() }?.let { Log.w("proot", "unfinished pacman entries dropped: $it") }
     }
 
     /**

@@ -47,12 +47,12 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import dev.omalauncher.Runtime
 import dev.omalauncher.linux.GuestEntry
-import dev.omalauncher.linux.GuestFs
 import dev.omalauncher.linux.shellQuote
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 
 /** A touch-first file manager for the guest filesystem, in the Omarchy theme. */
 @Composable
@@ -62,7 +62,7 @@ fun FilesScreen(
     onExit: () -> Unit,
 ) {
     val context = LocalContext.current
-    val fs = remember { GuestFs(runtime.proot::hostFile) }
+    val fs = runtime.proot.guestFs
     val scope = rememberCoroutineScope()
 
     var path by remember(startPath) { mutableStateOf(fs.normalize(startPath)) }
@@ -125,9 +125,18 @@ fun FilesScreen(
 
     fun edit(entry: GuestEntry) = runtime.terminal("micro ${shellQuote(entry.path)}", entry.name)
 
+    /** The Android file for [entry]; null, with a toast, for a link that leads out of Linux or round in a loop. */
+    fun hostFile(entry: GuestEntry): File? =
+        try {
+            fs.host(entry.path)
+        } catch (e: IOException) {
+            toast("can't open ${entry.name}: ${e.message}")
+            null
+        }
+
     fun open(entry: GuestEntry) {
         if (entry.isDir) return navigate(fs.resolve(entry.path))
-        val file = fs.host(entry.path)
+        val file = hostFile(entry) ?: return
         if (isImage(entry.name)) {
             viewing = file
             return
@@ -161,7 +170,7 @@ fun FilesScreen(
             val single = entries?.firstOrNull { it.path == selected.singleOrNull() }
             // Sniffing a file for text reads it: off the main thread, once per selection.
             val singleIsText by produceState(false, single?.path) {
-                value = single?.takeIf { !it.isDir }?.let { s -> withContext(Dispatchers.IO) { isText(s.name, fs.host(s.path)) } } == true
+                value = single?.takeIf { !it.isDir }?.let { s -> withContext(Dispatchers.IO) { runCatching { isText(s.name, fs.host(s.path)) }.getOrDefault(false) } } == true
             }
             SelectionBar(
                 count = selected.size,
@@ -174,8 +183,8 @@ fun FilesScreen(
                 onCut = { toClipboard(cut = true) },
                 onDelete = { dialog = FileDialog.Delete(selected.toList()) },
                 onRename = single?.let { { dialog = FileDialog.Rename(it) } },
-                onShare = single?.takeIf { !it.isDir }?.let { { openWithAndroid(fs.host(it.path), share = true) } },
-                onOpenWith = single?.takeIf { !it.isDir }?.let { { openWithAndroid(fs.host(it.path)) } },
+                onShare = single?.takeIf { !it.isDir }?.let { { hostFile(it)?.let { f -> openWithAndroid(f, share = true) } } },
+                onOpenWith = single?.takeIf { !it.isDir }?.let { { hostFile(it)?.let(::openWithAndroid) } },
                 onEdit = single?.takeIf { singleIsText }?.let { { edit(it) } },
             )
         } else {
