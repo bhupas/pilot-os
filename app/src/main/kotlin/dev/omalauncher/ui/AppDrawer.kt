@@ -1320,7 +1320,7 @@ private fun AppList(
             label = "folder",
         ) { folder ->
         if (folder != null) {
-            FolderView(runtime, folder, handlers, icons, columns, reach, onBack = { openFolder = null }, onRename = { renaming = folder.name }, onAdd = { adding = folder.name }, onIcon = { picking = folder.name })
+            FolderView(runtime, folder, handlers, icons, columns, reach, pullToClose, onBack = { openFolder = null }, onRename = { renaming = folder.name }, onAdd = { adding = folder.name }, onIcon = { picking = folder.name })
             return@AnimatedContent
         }
         Column(Modifier.fillMaxSize()) {
@@ -1997,12 +1997,14 @@ private fun FolderView(
     columns: Int,
     /** The list title's height, so the name sits where "Apps" was. */
     reach: Dp,
+    /** The list's own: pulled down from its top, a folder closes the app list as the list does. */
+    pullToClose: NestedScrollConnection,
     onBack: () -> Unit,
     onRename: () -> Unit,
     onAdd: () -> Unit,
     onIcon: () -> Unit,
 ) {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 8.dp)) {
+    LazyColumn(Modifier.fillMaxSize().nestedScroll(pullToClose), contentPadding = PaddingValues(bottom = 8.dp)) {
         item(key = "head") {
             Row(Modifier.fillMaxWidth().height(reach.coerceAtLeast(48.dp)).padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.Bottom) {
                 IconButton(Icons.Back, "Back", onClick = onBack)
