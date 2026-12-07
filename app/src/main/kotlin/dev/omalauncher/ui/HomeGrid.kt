@@ -5,6 +5,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.snapshotFlow
+import dev.omalauncher.widgets.render.LocalHomeCovered
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.round
 import androidx.compose.runtime.Stable
@@ -270,6 +273,9 @@ internal class Arrange {
 
     /** A finger is holding a tile (lifted, dragging or resizing); the action bar waits for release. */
     var holding by mutableStateOf(false)
+
+    /** Tiles shrinking away before they're taken off home. */
+    var leaving by mutableStateOf(emptySet<String>())
 
     /** The tile just let go of, where it was then (in its page's pixels, or the grid's for an open folder's app) and when. */
     private var landing: Triple<String, IntOffset, Long>? = null
@@ -836,17 +842,20 @@ private suspend fun AwaitPointerEventScope.consumeUntilUp(id: PointerId) {
 }
 
 /**
- * Where the tile [key] at [rect] is drawn, and how it moves. One let go of settles from where the finger left it
- * ([Arrange.landed]); one moved slides to its new place (resized, it's just there, as its size can't slide); and one
- * taking an app in ([Arrange.pop]) pops.
+ * Where the tile [key] at [rect] is drawn, and how it comes and goes. One that wasn't on its page when the page first
+ * showed ([known]) grows in once home shows; one let go of settles from where the finger left it ([Arrange.landed]);
+ * one moved slides to its new place (resized, it's just there, as its size can't slide); one being taken off home
+ * ([Arrange.leaving]) shrinks away; and one taking an app in ([Arrange.pop]) pops.
  */
 @Composable
 private fun Modifier.tileMotion(
     key: String,
     rect: IntRect,
+    known: MutableSet<String>,
     arrange: Arrange,
 ): Modifier {
     val landed = remember { arrange.landed(key) }
+    val fresh = remember { known.add(key) && landed == null }
     val at = remember { Animatable(landed ?: rect.topLeft, IntOffset.VectorConverter, IntOffset.VisibilityThreshold) }
     val size = remember { arrayOf(rect.size) }
     val resized = size[0] != rect.size
@@ -856,6 +865,18 @@ private fun Modifier.tileMotion(
             at.snapTo(rect.topLeft)
         } else {
             at.animateTo(rect.topLeft, Motion.spatial())
+        }
+    }
+    val shown = remember { Animatable(if (fresh) 0f else 1f) }
+    val leaving = key in arrange.leaving
+    val covered = LocalHomeCovered.current
+    LaunchedEffect(leaving) {
+        if (leaving) {
+            shown.animateTo(0f, Motion.exit())
+        } else if (shown.value < 1f) {
+            // Added from the app list or a page over home: it grows in as home comes back, where it's seen.
+            snapshotFlow { covered() }.first { !it }
+            shown.animateTo(1f, Motion.spatial())
         }
     }
     val pops = arrange.pops[key] ?: 0
@@ -868,10 +889,15 @@ private fun Modifier.tileMotion(
         }
     }
     return offset { if (resized) rect.topLeft else at.value }.graphicsLayer {
-        scaleX = 1f + POP * bump.value
+        val s = shown.value
+        alpha = s.coerceIn(0f, 1f)
+        scaleX = (TILE_FROM + (1f - TILE_FROM) * s) * (1f + POP * bump.value)
         scaleY = scaleX
     }
 }
+
+/** How small a tile starts out as it grows in, and shrinks to as it goes. */
+private const val TILE_FROM = 0.8f
 
 /** How long a carried tile rests against a side edge before the page turns. */
 private const val PAGE_TURN_MS = 600L
@@ -900,6 +926,9 @@ private fun TiledPage(
 ) {
     val density = LocalDensity.current
     val carried = arrange.carry?.item?.key
+    // Tiles there when the page first showed just are; one that comes later grows in (tileMotion).
+    val known = remember { items.mapTo(HashSet()) { it.key } }
+    SideEffect { known.retainAll(items.mapTo(HashSet()) { it.key }) }
     LaunchedEffect(items.map { it.key }, grid.cols, grid.rows) {
         layout.place(items, grid.cols, grid.rows).forEach(onNoRoom)
     }
@@ -941,7 +970,7 @@ private fun TiledPage(
                 render(
                     item,
                     Modifier
-                        .tileMotion(item.key, rect, arrange)
+                        .tileMotion(item.key, rect, known, arrange)
                         .size(with(density) { rect.width.toDp() }, with(density) { rect.height.toDp() }),
                     selected == item.key || arrange.swapWith == item.key,
                 )
