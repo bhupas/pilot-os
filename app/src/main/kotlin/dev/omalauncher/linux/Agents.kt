@@ -7,7 +7,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.omalauncher.upgrade.Managed
 import dev.omalauncher.upgrade.Policy
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
@@ -141,8 +144,16 @@ class AgentStore(
         }.onFailure { Log.w("agents", "cannot save the default agent", it) }
     }
 
-    suspend fun install(agent: Agent) =
-        run(agent, "installing") { installScript(agent) }.also { ok -> if (ok) onInstalled(agent) }
+    /**
+     * The install runs on after its screen closes, which cancels this (the blocking job ignores that), so what
+     * mise left is read in finally: a finished install shows up without a restart.
+     */
+    suspend fun install(agent: Agent): Boolean =
+        try {
+            run(agent, "installing") { installScript(agent) }
+        } finally {
+            if (isInstalled(agent)) onInstalled(agent)
+        }
 
     /** Installs [agent] with mise, bootstrapping mise itself if needed. */
     fun installScript(agent: Agent) =
@@ -160,12 +171,20 @@ class AgentStore(
         onChanged()
     }
 
-    suspend fun remove(agent: Agent) =
-        run(agent, "removing") { "mise unuse -g ${shellQuote(agent.pkg)} && mise prune -y" }
-            .also {
-                refresh()
-                onChanged()
-            }
+    suspend fun remove(agent: Agent): Boolean =
+        try {
+            run(agent, "removing") { "mise unuse -g ${shellQuote(agent.pkg)} && mise prune -y" }
+        } finally {
+            // Also when its screen closed while mise worked, as with install.
+            refresh()
+            onChanged()
+        }
+
+    /**
+     * mise locks its config and its installs while it works, and a second `mise use` at the same time fails on
+     * the lock: installs, removals and system updates take this first, one at a time, the others waiting.
+     */
+    val lock = Mutex()
 
     /** Drawer entries for the installed agents, with their logos (see [bundledIcons]); each opens in a terminal in [AGENT_HOME]. */
     fun managed(): List<Managed> =
@@ -219,12 +238,24 @@ class AgentStore(
         agent: Agent,
         action: String,
         script: () -> String,
-    ): Boolean =
-        withContext(Dispatchers.IO) {
-            states[agent.bin] = JobState.Working(action, emptyList())
-            val (ok, tail) = proot.runJob(script()) { states[agent.bin] = JobState.Working(action, it) }
-            Log.i("agents", "$action ${agent.bin}: ${if (ok) "ok" else "failed"}")
-            states[agent.bin] = if (ok) JobState.Idle else JobState.Failed(tail.toList())
-            ok
+    ): Boolean {
+        val waiting = JobState.Working("waiting", emptyList())
+        states[agent.bin] = waiting
+        return try {
+            lock.withLock {
+                withContext(Dispatchers.IO) {
+                    states[agent.bin] = JobState.Working(action, emptyList())
+                    // The script is made once it's this job's turn: the one before may have installed mise.
+                    val (ok, tail) = proot.runJob(script()) { states[agent.bin] = JobState.Working(action, it) }
+                    Log.i("agents", "$action ${agent.bin}: ${if (ok) "ok" else "failed"}")
+                    states[agent.bin] = if (ok) JobState.Idle else JobState.Failed(tail.toList())
+                    ok
+                }
+            }
+        } catch (e: CancellationException) {
+            // Its screen closed before its turn: the row isn't left "waiting…", which also blocks installing it again.
+            if (states[agent.bin] === waiting) states.remove(agent.bin)
+            throw e
         }
+    }
 }

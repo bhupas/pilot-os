@@ -145,13 +145,16 @@ class SystemUpdates(
     suspend fun updateAll(): Boolean {
         if (job is JobState.Working) return false
         job = JobState.Working("waiting", emptyList())
+        // mise's too, as agents install and remove with it: mise's first, as agent jobs never take pacman's.
         val ok =
-            pacman.lock.withLock {
-                withContext(Dispatchers.IO) {
-                    job = JobState.Working("updating", emptyList())
-                    val (ok, tail) = proot.runJob(UPDATE_SCRIPT) { job = JobState.Working("updating", it) }
-                    job = if (ok) JobState.Idle else JobState.Failed(tail.toList())
-                    ok
+            agents.lock.withLock {
+                pacman.lock.withLock {
+                    withContext(Dispatchers.IO) {
+                        job = JobState.Working("updating", emptyList())
+                        val (ok, tail) = proot.runJob(UPDATE_SCRIPT) { job = JobState.Working("updating", it) }
+                        job = if (ok) JobState.Idle else JobState.Failed(tail.toList())
+                        ok
+                    }
                 }
             }
         // Agents may have changed, and what's left to update is worth knowing either way.
