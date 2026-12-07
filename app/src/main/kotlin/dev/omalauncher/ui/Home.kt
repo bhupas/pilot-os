@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.runtime.getValue
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -219,7 +220,8 @@ fun HomeScreen(
                     val shown = i == pager.currentPage
                     // Stretching from one page's pill to the next, as the glance card's dots do.
                     val width by animateDpAsState(if (shown) 22.dp else 6.dp, Motion.fastSpatial(), label = "page dot")
-                    Box(Modifier.height(6.dp).width(width).clip(CircleShape).background(Palette.wallpaperText.copy(alpha = if (shown) 0.9f else 0.45f)))
+                    val ink by animateFloatAsState(if (shown) 0.9f else 0.45f, Motion.fade(), label = "page dot ink")
+                    Box(Modifier.height(6.dp).width(width).clip(CircleShape).background(Palette.wallpaperText.copy(alpha = ink)))
                 }
             }
         }
