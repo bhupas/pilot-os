@@ -72,7 +72,7 @@ fun LinuxScreen(
     OverlayPanel(if (progress) "" else "linux", onDismiss, contentWidth = ReadingWidth, largeTitle = !progress) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
             when (val s = state) {
-                LinuxState.Checking -> {}
+                LinuxState.Checking -> BasicText("checking…", style = Mono.copy(color = Palette.muted))
                 LinuxState.NotInstalled -> InstallOffer(runtime)
                 is LinuxState.Installing, is LinuxState.Failed -> LinuxProgress(s, runtime.bootstrap.chosenAgents, runtime::retryLinux)
                 LinuxState.Installed -> Installed(runtime)
