@@ -6,6 +6,29 @@ desktop use). Written for the next coding agent: read this after
 
 Last updated 2026-12-07, at commit `957e19d` on `main`.
 
+## Linux apps fit the phone (tried on the S23, late 2026-12-07)
+
+- **`wp_viewporter`** (`wayland/Viewporter.kt`): Firefox and Chromium
+  size their content subsurface with it. Without it Firefox showed at 3×,
+  cut off. `windowBlit` takes a source rectangle for the crop.
+- **`wp_fractional_scale_v1`** (`wayland/FractionalScale.kt`): sends
+  each surface its window's whole-number scale, for apps that ignore
+  `preferred_buffer_scale` (Firefox, Chromium, Electron's VS Code). They
+  now draw at 2 on a phone in portrait rather than 3 and shrunk.
+- **Desktop apps get at least 480 logical pixels of width**
+  (`APP_MIN_WIDTH`); terminals keep the screen's scale.
+- **Firefox** (`linux/FirefoxDefaults.kt`, `MOZ_SHM_NO_SEALS` in
+  `Proot.kt`):
+  - prefs go in `browser/defaults/preferences/` (it ignores
+    `defaults/pref/` except channel-prefs.js);
+  - the content sandbox is off (level 0), and Firefox shows a warning bar
+    for it. At any level above 0 the page processes crash on start under
+    proot ("no fonts", SIGSEGV), also without the fast lane and with
+    `MOZ_ASSUME_USER_NS=0`. The cause isn't found.
+  - With pages drawing, pinch-to-zoom works.
+- Testing tip: adb can't write to `/dev/input` (SELinux), so a two-finger
+  test needs a person. `MOZ_LOG=Widget:5` shows Firefox's `OnTouchEvent`.
+
 ## Merged late on 2026-12-07, not yet tried on a phone
 
 Everything builds and passes `./gradlew :owl:test :app:testDebugUnitTest`. Already
