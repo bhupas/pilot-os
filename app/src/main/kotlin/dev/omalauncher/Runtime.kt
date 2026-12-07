@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import dev.omalauncher.linux.AGENTS
@@ -561,7 +562,22 @@ class Runtime(
         shortcut.component?.let { androidApps.open(it, shortcut.profile) }
     }
 
+    /** Puts [app] on the phone's own home screen (One UI's, DeX's desktop); false if that home can't take one. */
+    fun pinToSystemHome(app: LinuxApp) = SystemShortcuts.pin(context, app, linuxIcons[app.id]?.asAndroidBitmap())
+
+    /**
+     * Opens [app] from its icon on the phone's launcher ([SystemShortcuts]): its current desktop entry once Linux has
+     * read them, the shortcut's copy before. With Linux off, the launcher opens on it, to offer it.
+     */
+    fun openFromShortcut(app: LinuxApp) {
+        start()
+        val opened = withLinux { launch(linuxApps.firstOrNull { it.id == app.id } ?: app) }
+        if (!opened) context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
     fun launch(app: LinuxApp) {
+        // Recently opened Linux apps are listed on Pilot OS's icon in the phone's launcher, for DeX's taskbar and drawer.
+        SystemShortcuts.used(context, app, linuxIcons[app.id]?.asAndroidBitmap())
         // Our own Files app: open it directly rather than round-tripping through the guest.
         if (app.exec == FILES_COMMAND) return openFiles()
         // The chat's agent opens as the launcher's chat, as asking it from search does.

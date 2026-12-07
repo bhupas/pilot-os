@@ -1,7 +1,6 @@
 package dev.omalauncher
 
 import android.app.ActivityManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -72,6 +71,9 @@ class LinuxWindowActivity : ComponentActivity() {
         }
         this.window = window
         applySystemBars(this, Palette.isLight)
+        // Before the first frame: DeX's taskbar takes the window's icon and name as it opens, else it shows Pilot OS's.
+        val firstLabel = runtime.displayName(window.appId, window.title)
+        describeTask(firstLabel, runtime.iconNamed(runtime.agentOf(window.appId, firstLabel)?.name ?: firstLabel)?.asAndroidBitmap())
         setContent {
             LaunchedEffect(Palette.isLight) { applySystemBars(this@LinuxWindowActivity, Palette.isLight) }
             AppWindow(runtime, window)
@@ -83,26 +85,32 @@ class LinuxWindowActivity : ComponentActivity() {
             // Terminals retitle constantly; only a new label changes the Recents card.
             val label = runtime.displayName(window.appId, window.title)
             val appIcon = runtime.iconNamed(runtime.agentOf(window.appId, label)?.name ?: label)
-            LaunchedEffect(label, appIcon, Palette.accent) {
-                val icon = appIcon?.asAndroidBitmap() ?: taskIcon(label, Palette.background.toArgb(), Palette.accent.toArgb())
-                val description =
-                    if (Build.VERSION.SDK_INT >= 37) {
-                        ActivityManager.TaskDescription
-                            .Builder()
-                            .setLabel(label)
-                            .setIcon(Icon.createWithBitmap(icon))
-                            .setPrimaryColor(Palette.background.toArgb())
-                            .build()
-                    } else {
-                        // Builder.setIcon(Icon) is API 37+; the bitmap constructor still works before that.
-                        @Suppress("DEPRECATION")
-                        ActivityManager.TaskDescription(label, icon, Palette.background.toArgb())
-                    }
-                setTaskDescription(description)
-                // DeX's caption bar and taskbar show the activity's title, not the task's label.
-                title = label
-            }
+            LaunchedEffect(label, appIcon, Palette.accent) { describeTask(label, appIcon?.asAndroidBitmap()) }
         }
+    }
+
+    /** The task's name and icon in Recents and DeX's taskbar, and the caption's title: the Linux app's, not Pilot OS's. */
+    private fun describeTask(
+        label: String,
+        appIcon: Bitmap?,
+    ) {
+        val icon = appIcon ?: taskIcon(label, Palette.background.toArgb(), Palette.accent.toArgb())
+        val description =
+            if (Build.VERSION.SDK_INT >= 37) {
+                ActivityManager.TaskDescription
+                    .Builder()
+                    .setLabel(label)
+                    .setIcon(Icon.createWithBitmap(icon))
+                    .setPrimaryColor(Palette.background.toArgb())
+                    .build()
+            } else {
+                // Builder.setIcon(Icon) is API 37+; the bitmap constructor still works before that.
+                @Suppress("DEPRECATION")
+                ActivityManager.TaskDescription(label, icon, Palette.background.toArgb())
+            }
+        setTaskDescription(description)
+        // DeX's caption bar and taskbar show the activity's title, not the task's label.
+        title = label
     }
 
     override fun onStart() {
@@ -113,22 +121,6 @@ class LinuxWindowActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         window?.let(runtime.wm::focus)
-        // In DeX, Super goes to the DeX menu unless the window asks for it: Linux apps and Omarchy's bindings want it.
-        if (isDesktopMode(resources.configuration)) requestMetaKeys(true)
-    }
-
-    override fun onPause() {
-        super.onPause()
-        if (isDesktopMode(resources.configuration)) requestMetaKeys(false)
-    }
-
-    /** Samsung's DeX call for the Meta key, by reflection: it's not in the SDK. Elsewhere it does nothing. */
-    private fun requestMetaKeys(capture: Boolean) {
-        runCatching {
-            val c = Class.forName("com.samsung.android.view.SemWindowManager")
-            val manager = c.getMethod("getInstance").invoke(null)
-            c.getMethod("requestMetaKeyEvent", ComponentName::class.java, Boolean::class.javaPrimitiveType).invoke(manager, componentName, capture)
-        }
     }
 
     /**

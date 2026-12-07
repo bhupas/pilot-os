@@ -424,6 +424,12 @@ private fun DesktopScreen(
                 },
                 hideOther = { hit -> runtime.hiddenApps.hide(hit.key, hit.label) },
                 uninstallLinux = { app -> uninstalling.value = app },
+                pinToSystem =
+                    if (dev.omalauncher.SystemShortcuts.canPin(context)) {
+                        { app -> if (!runtime.pinToSystemHome(app)) android.widget.Toast.makeText(context, "The phone's home screen didn't take ${app.name}", android.widget.Toast.LENGTH_SHORT).show() }
+                    } else {
+                        null
+                    },
                 // A web app goes with its folder; a Linux app with its package.
                 packaged = { app -> app.isWebApp || linuxPackageFiles(runtime, app).any { java.io.File(runtime.proot.rootfs, it.removePrefix("/")).exists() } },
                 widget = { hit ->
