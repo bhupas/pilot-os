@@ -134,6 +134,16 @@ class LinuxNotifications(
         return id
     }
 
+    /** A built-in terminal's notification (OSC 9 or 777), as Notify from the app called [name] would show it. */
+    fun post(
+        name: String,
+        title: String,
+        body: String?,
+    ) {
+        runCatching { post(listOf(name, 0L, "", title, body.orEmpty(), emptyList<Any>(), emptyMap<String, Any>(), -1)) }
+            .onFailure { Log.w(TAG, "can't show it", it) }
+    }
+
     private fun manager() = context.getSystemService(NotificationManager::class.java)
 
     private companion object {

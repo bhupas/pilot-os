@@ -19,6 +19,8 @@ import android.view.inputmethod.TextAttribute
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import dev.omalauncher.theme.Style
 import dev.omalauncher.wayland.KeyLayout
 import dev.omalauncher.wayland.Keys
@@ -34,7 +36,27 @@ class StickyModifier(
     var latch by mutableStateOf(Latch.Off)
 }
 
-/** Translates Android key events and IME text into Wayland keyboard input for the focused window. */
+/**
+ * Where keys go instead of the focused Linux window: a built-in terminal that has the keyboard. It gets the same evdev
+ * codes, presses and releases a window would, latched modifiers included, on a US layout.
+ */
+interface KeyTarget {
+    fun key(
+        code: Int,
+        pressed: Boolean,
+    )
+
+    /** A character no US key types, like æ, 你 or an emoji. */
+    fun typeCodePoint(cp: Int)
+
+    /** Text pasted whole, like an image's path. */
+    fun paste(text: String)
+
+    /** What the soft keyboard is still composing, empty once it's done; shown where the text will go. */
+    fun composing(text: CharSequence) = Unit
+}
+
+/** Translates Android key events and IME text into Wayland keyboard input for the focused window, or for [target]. */
 class KeyboardBridge(
     private val wm: WindowManager,
 ) {
@@ -46,6 +68,18 @@ class KeyboardBridge(
 
     /** The layout the windows' keymap is in, so typed text goes out on the keys that give it there. */
     @Volatile var layout = KeyLayout.US
+
+    /** A built-in terminal with the keyboard, which takes the keys instead of the focused window; main thread. */
+    var target: KeyTarget? = null
+        set(value) {
+            if (value === field) return
+            // Lifts what the old one was told is down, so no key stays held for it.
+            releaseHeld()
+            field = value
+        }
+
+    /** Keys pressed and not yet released, for [releaseHeld]. */
+    private val down = mutableSetOf<Int>()
 
     val ctrl = StickyModifier(Keys.KEY_LEFTCTRL)
     val alt = StickyModifier(Keys.KEY_LEFTALT)
@@ -59,7 +93,7 @@ class KeyboardBridge(
         // Volume buttons stay Android's; their scancodes would otherwise reach the window as KEY_VOLUMEUP/DOWN.
         if (event.keyCode in volumeKeys) return false
         val code = Keys.evdev(event) ?: event.scanCode.takeIf { it > 0 } ?: return false
-        if (wm.focused == null) return false
+        if (wm.focused == null && target == null) return false
         if (event.action == KeyEvent.ACTION_UP && code == swallowUp) {
             swallowUp = null
             return true
@@ -85,11 +119,12 @@ class KeyboardBridge(
     }
 
     fun type(text: CharSequence) {
+        val target = target
         for (cp in text.codePoints().toArray()) {
-            val mapped = if (cp <= 0xffff) Keys.forChar(cp.toChar(), layout) else null
+            val mapped = if (cp <= 0xffff) Keys.forChar(cp.toChar(), if (target != null) KeyLayout.US else layout) else null
             if (mapped == null) {
                 // Not on the layout's keys without AltGr, like € in Danish, 你 or an emoji: the keymap grows a key for it.
-                if (!Character.isISOControl(cp)) wm.server.postInput { typeCodePoint(cp) }
+                if (!Character.isISOControl(cp)) target?.typeCodePoint(cp) ?: wm.server.postInput { typeCodePoint(cp) }
                 continue
             }
             val (code, shift) = mapped
@@ -121,8 +156,12 @@ class KeyboardBridge(
             val path = runCatching { saveImage(uri, mime) }.getOrNull()
             done()
             if (path == null) return@thread
-            wm.server.insertText(path)
-            main.post { tap(Keys.KEY_INSERT, Keys.KEY_LEFTSHIFT) }
+            main.post {
+                target?.paste(path) ?: run {
+                    wm.server.insertText(path)
+                    tap(Keys.KEY_INSERT, Keys.KEY_LEFTSHIFT)
+                }
+            }
         }
     }
 
@@ -151,10 +190,21 @@ class KeyboardBridge(
         held.filter { it.latch == Latch.Once }.forEach { it.latch = Latch.Off }
     }
 
+    /** Releases every key still down. */
+    fun releaseHeld() = down.toList().forEach { key(it, false) }
+
     private fun key(
         code: Int,
         pressed: Boolean,
-    ) = wm.server.postInput { key(code, pressed) }
+    ) {
+        if (pressed) down += code else down -= code
+        target?.key(code, pressed) ?: wm.server.postInput { key(code, pressed) }
+    }
+
+    /** The soft keyboard's composing text changed: see [KeyTarget.composing]. */
+    fun composing(text: CharSequence) {
+        target?.composing(text)
+    }
 }
 
 /** An invisible view that owns the soft keyboard and feeds it into [KeyboardBridge]. */
@@ -171,6 +221,9 @@ class KeyboardSink(
 
     /** Whether the soft keyboard is wanted: shown by us and not hidden by us since. */
     val wanted get() = softKeyboard
+
+    /** Whether the soft keyboard is on screen: Back closes it without [hide]. */
+    val showing get() = ViewCompat.getRootWindowInsets(this)?.isVisible(WindowInsetsCompat.Type.ime()) == true
 
     init {
         isFocusable = true
@@ -193,6 +246,10 @@ class KeyboardSink(
      * can't show it, and the IME's candidate bar does, so it's only typed once finished.
      */
     private var composing: CharSequence = ""
+        set(value) {
+            field = value
+            bridge.composing(value)
+        }
 
     /** Types the pending composing text ahead of a key sent from elsewhere, and restarts the IME so it drops its copy. */
     private val flushComposing: () -> Unit = {

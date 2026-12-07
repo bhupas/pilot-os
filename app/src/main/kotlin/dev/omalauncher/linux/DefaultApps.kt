@@ -7,6 +7,9 @@ import java.io.File
 /** Exec of the Files entry; the launcher opens its own Files app for it (see OpenBridge's shim). */
 const val FILES_COMMAND = "pilot-files"
 
+/** Exec of the Terminal entry: foot, or the built-in terminal where style.toml picks it (see Runtime.launch). */
+const val TERMINAL_COMMAND = "foot"
+
 private fun entry(
     name: String,
     exec: String,
@@ -24,7 +27,7 @@ private fun entry(
  */
 private val CURATED =
     mapOf(
-        "foot" to entry("Terminal", "foot", terminal = false, icon = "foot"),
+        "foot" to entry("Terminal", TERMINAL_COMMAND, terminal = false, icon = "foot"),
         "btop" to entry("btop", "btop", icon = "btop"),
         "pilot-files" to entry("Files", FILES_COMMAND, terminal = false),
         "micro" to entry("Editor", "micro", icon = "micro"),
