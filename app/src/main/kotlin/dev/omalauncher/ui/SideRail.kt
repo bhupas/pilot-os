@@ -10,8 +10,6 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,6 +28,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -125,8 +127,8 @@ internal fun SideRail(
 }
 
 /**
- * The bar folded up: the search icon, the bar's placeholder stacked down the rail one upright letter at a
- * time, and the mic below. A tap unfolds the bar; the mic unfolds it dictating.
+ * The bar turned on its side: the search icon, the bar's placeholder written down the rail as on a book's
+ * spine, and the mic below. A tap unfolds the bar; the mic unfolds it dictating.
  */
 @Composable
 private fun PromptRail(
@@ -135,10 +137,7 @@ private fun PromptRail(
 ) {
     val linuxState by runtime.bootstrap.state.collectAsState()
     val agent = runtime.agents.default
-    // The bar's placeholder if it fits the rail (a letter takes a whole line), else shorter.
     val ask = agent?.takeIf { linuxState == LinuxState.Installed && LauncherStyle.searchEngine == null }?.let { "Ask ${it.name}" }
-    val hints = listOfNotNull(ask, "Search", "Apps")
-    val style = Mono.copy(fontSize = Mono.fontSize * 1.1f, color = Palette.muted)
     Column(
         Modifier
             .width(PromptBarHeight)
@@ -148,22 +147,17 @@ private fun PromptRail(
             .clickable { state.open() },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(top = 10.dp), contentAlignment = Alignment.TopCenter) {
-            val line = with(LocalDensity.current) { style.fontSize.toDp() } * 1.3f
-            // Less the search icon.
-            val room = (maxHeight / line).toInt() - 1
-            val hint = hints.firstOrNull { it.length <= room }.orEmpty()
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.height(line), contentAlignment = Alignment.Center) {
-                    Image(Icons.Search, null, Modifier.size(20.dp), colorFilter = ColorFilter.tint(Palette.muted))
-                }
-                for (c in hint) {
-                    // A space is half a line: enough to part the words.
-                    Box(Modifier.height(if (c == ' ') line / 2 else line), contentAlignment = Alignment.Center) {
-                        if (c != ' ') BasicText(c.toString(), style = style)
-                    }
-                }
-            }
+        Box(Modifier.size(PromptBarHeight), contentAlignment = Alignment.Center) {
+            Image(Icons.Search, null, Modifier.size(22.dp), colorFilter = ColorFilter.tint(Palette.muted))
+        }
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            BasicText(
+                ask ?: "Search",
+                Modifier.sideways(),
+                style = Mono.copy(color = Palette.muted, fontSize = Mono.fontSize * 1.3f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         Box(
             Modifier
@@ -176,3 +170,10 @@ private fun PromptRail(
         ) { MicIcon(Palette.foreground) }
     }
 }
+
+/** Turns text a quarter clockwise, reading down, and lays it out that way: as tall as it was wide. */
+private fun Modifier.sideways() =
+    layout { measurable, constraints ->
+        val p = measurable.measure(Constraints(maxWidth = constraints.maxHeight))
+        layout(p.height, p.width) { p.place((p.height - p.width) / 2, (p.width - p.height) / 2) }
+    }.rotate(90f)
