@@ -60,6 +60,9 @@ private val DEV_PACKAGES = listOf("python", "python-pip", "nodejs", "unzip", "wh
 /** A desktop web browser, as a computer has: Firefox draws on the GPU where Gpu turns it on. */
 private val BROWSER_PACKAGES = listOf("firefox")
 
+/** The keyring apps keep sign-ins in (VS Code, git's libsecret helper), on the session bus ([SessionBus]). */
+private val KEYRING_PACKAGES = listOf("gnome-keyring")
+
 /** Omarchy's Winamp-style player; not in Arch's ARM repos, but upstream ships an arm64 build. */
 private const val CLIAMP_VERSION = "v2.3.0"
 private const val CLIAMP_URL = "https://github.com/bjarneo/cliamp/releases/download/$CLIAMP_VERSION/cliamp-linux-"
@@ -225,6 +228,7 @@ class Bootstrap(
             },
             // Last, being the biggest: setup's other steps don't wait on it, and installed systems get it in the background.
             Step("browser-1", Stage.Packages, "Installing the Firefox web browser", network = true, optional = true) { guest(pacmanInstall(BROWSER_PACKAGES)) },
+            Step("keyring-1", Stage.Packages, "Installing the keyring for sign-ins", network = true, optional = true) { guest(pacmanInstall(KEYRING_PACKAGES)) },
             // Omarchy's themes were a step here ("omarchy-<ref>") until Linux became optional; ThemeStore fetches them now.
         )
 

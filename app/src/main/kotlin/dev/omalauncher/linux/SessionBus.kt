@@ -16,6 +16,16 @@ private const val MAX_BACKOFF_MS = 60_000L
 private const val CONFIG_PATH = "/usr/local/share/pilot-os/session-bus.conf"
 
 /**
+ * The bus, and with it the keyring where it's installed (setup's keyring-1), unlocked as a desktop's login would. Linux
+ * has no login, so the password is a fixed one, no secret: the keyring's file is in the app's private storage, which is
+ * what keeps it. (An empty one makes it ask in a window instead.) Both end with the bus.
+ */
+private const val BUS_SCRIPT =
+    "dbus-daemon --config-file=$CONFIG_PATH --nofork --nopidfile & bus=\$!; " +
+        "command -v gnome-keyring-daemon >/dev/null && { sleep 1; printf pilot-os | gnome-keyring-daemon --unlock --components=secrets >/dev/null; }; " +
+        "wait \$bus"
+
+/**
  * The guest's D-Bus session bus, which a desktop's login starts and the guest has no login for. Without one,
  * notifications, the keyring (VS Code's and git's saved sign-ins) and the portals had nothing to talk to. One
  * dbus-daemon runs for as long as Linux does, at the address [Proot] puts into every guest command's environment;
@@ -51,7 +61,7 @@ class SessionBus(
             val started = SystemClock.elapsedRealtime()
             val code =
                 runCatching {
-                    proot.run("exec dbus-daemon --config-file=$CONFIG_PATH --nofork --nopidfile") { Log.i(TAG, "[dbus-daemon] $it") }
+                    proot.run(BUS_SCRIPT) { Log.i(TAG, "[dbus-daemon] $it") }
                 }.getOrElse { -1 }
             if (SystemClock.elapsedRealtime() - started > MAX_BACKOFF_MS) backoff = 1000L
             Log.w(TAG, "dbus-daemon exited $code; restarting in ${backoff / 1000} s")
