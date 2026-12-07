@@ -169,6 +169,11 @@ class GuestThemeConfig(
             clipboard-copy=Control+Insert Control+Shift+c XF86Copy
             primary-paste=none
             clipboard-paste=Shift+Insert Control+Shift+v XF86Paste
+
+            [mouse-bindings]
+            # A mouse's right-click (DeX) pastes, as in most terminals on a desktop, instead of extending the selection.
+            select-extend=none
+            clipboard-paste=BTN_RIGHT
             """.trimIndent() + "\n"
 
         /**
