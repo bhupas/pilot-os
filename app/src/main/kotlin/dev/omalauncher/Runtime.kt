@@ -681,23 +681,24 @@ class Runtime(
         }
     }
 
-    /**
-     * Gives the windows the keymap in style.toml's keyboard.layout, compiling it first if the one there
-     * is in another layout. One that doesn't compile leaves the last keymap in use. Blocks: IO.
-     */
     /** keyboard.layout "auto": a connected keyboard's own layout (Android 14+), else the phone's language. */
     private fun autoKeyLayout(): KeyLayout {
         val keyboards =
             if (Build.VERSION.SDK_INT >= 34) {
                 InputDevice.getDeviceIds().toList().mapNotNull { InputDevice.getDevice(it) }
                     .filter { !it.isVirtual && it.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC }
-                    .mapNotNull { it.keyboardLanguageTag }
+                    // Hidden API (not in the SDK): where Android blocks it, the phone's language decides.
+                    .mapNotNull { runCatching { InputDevice::class.java.getMethod("getKeyboardLanguageTag").invoke(it) as String? }.getOrNull() }
             } else {
                 emptyList()
             }
         return KeyLayout.auto(keyboards, java.util.Locale.getDefault().language)
     }
 
+    /**
+     * Gives the windows the keymap in style.toml's keyboard.layout, compiling it first if the one there
+     * is in another layout. One that doesn't compile leaves the last keymap in use. Blocks: IO.
+     */
     private fun applyKeymap() {
         synchronized(keymaps) {
             // Read now, not when asked: the newest layout wins when a change and Linux's start overlap.

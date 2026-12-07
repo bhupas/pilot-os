@@ -156,6 +156,6 @@ class StyleTest {
         val bad = StyleFile.decode(mapOf("keyboard.layout" to "klingon"))
         assertEquals("auto", bad.style[Style.KEYBOARD_LAYOUT])
         assertTrue(bad.problems.single(), bad.problems.single().startsWith("keyboard.layout: takes \"auto\", \"us\", \"dk\""))
-        assertTrue("layout = \"us\"" in StyleFile.defaultsText())
+        assertTrue("layout = \"auto\"" in StyleFile.defaultsText())
     }
 }

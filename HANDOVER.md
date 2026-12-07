@@ -6,24 +6,13 @@ desktop use). Written for the next coding agent: read this after
 
 Last updated 2026-12-07, at commit `957e19d` on `main`.
 
-## Status: nothing since 0ca2774 has been compiled
+## Status: compiles and passes tests
 
-The last commit known to compile and pass CI is `0ca2774` ("GPU
-acceleration on by default"). The maintainer asked to push to `main`
-without waiting for CI. These two commits were never built or tested:
-
-- `d2917e9` Make Linux on the phone work more like a computer
-- `957e19d` Give every install pip, Firefox and a keyboard layout that fits
-
-**Do this first:** check them. Run
-`gh run list --workflow ci --limit 3`, or run
-`./gradlew :owl:test :app:testDebugUnitTest` on a machine with a JDK.
-Fix any compile errors before anything else. They are most likely in:
-
-- `wayland/Clipboard.kt` (largely rewritten)
-- `wayland/XdgShell.kt` (`PopupRules` extracted)
-- `ui/LinuxScreen.kt`
-- `Runtime.kt`
+`d2917e9` and `957e19d` were pushed without being built. They are now fixed
+and pass `./gradlew :owl:test :app:testDebugUnitTest`. The fixes were a
+nullable in `wayland/Clipboard.kt`, and `InputDevice.getKeyboardLanguageTag`,
+which isn't in the SDK, so it's read by reflection. The build was installed
+on the S23 on 2026-12-07; the new features haven't been tried on it yet.
 
 ## What these commits do
 

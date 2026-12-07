@@ -135,6 +135,7 @@ class Selection(
         val devices = client.all(DataDevice::class.java)
         if (devices.isEmpty()) return
         val src = source
+        val system = system
         // Android's clipboard is always offered: whether it has text can't be told reliably
         // here (Android hides it from a window that's just getting focus), so a paste finds out.
         val mimes =
