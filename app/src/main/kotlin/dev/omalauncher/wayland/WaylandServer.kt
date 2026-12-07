@@ -64,6 +64,8 @@ class WaylandServer(
             Global("zwp_text_input_manager_v3", 2, ::TextInputManager),
             Global("wp_cursor_shape_manager_v1", 1, ::CursorShapeManager),
             Global("zwp_idle_inhibit_manager_v1", 1, ::IdleInhibitManager),
+            Global("zwp_pointer_constraints_v1", 1, ::PointerConstraints),
+            Global("zwp_relative_pointer_manager_v1", 1, ::RelativePointerManager),
         )
 
     val clients = mutableListOf<Client>()
