@@ -32,6 +32,21 @@ enum class KeyLayout(
         fun of(id: String?) = entries.firstOrNull { it.id == id } ?: US
 
         val IDS = entries.map { it.id }
+
+        /** keyboard.layout's default: the layout of [auto]. */
+        const val AUTO = "auto"
+
+        /**
+         * The layout for a keyboard whose layout Android knows ([keyboardLanguages]: a hardware keyboard's language
+         * tags, as Android 14 reports them) or, without one, for the phone's [language]: Danish for "da", else US.
+         */
+        fun auto(
+            keyboardLanguages: List<String>,
+            language: String,
+        ): KeyLayout {
+            val tag = keyboardLanguages.firstOrNull { it.isNotBlank() } ?: language
+            return if (tag.lowercase().substringBefore('-').substringBefore('_') == "da") DK else US
+        }
     }
 }
 

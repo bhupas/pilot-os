@@ -10,6 +10,9 @@ import android.content.res.Configuration
 import android.content.Intent
 import android.net.Uri
 import android.util.Log
+import android.hardware.input.InputManager
+import android.os.Build
+import android.view.InputDevice
 import android.view.KeyEvent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -206,6 +209,22 @@ class Runtime(
         scope.launch {
             snapshotFlow { style.style[Style.TERMINAL_FONT] to style.style[Style.TERMINAL_TEXT] }.drop(1).collect { terminalFont.write() }
         }
+        // "auto" follows the keyboards: plugging in a Danish one (or DeX's) switches Linux to it.
+        context.getSystemService(InputManager::class.java).registerInputDeviceListener(
+            object : InputManager.InputDeviceListener {
+                override fun onInputDeviceAdded(deviceId: Int) = keyboardsChanged()
+
+                override fun onInputDeviceChanged(deviceId: Int) = keyboardsChanged()
+
+                override fun onInputDeviceRemoved(deviceId: Int) = keyboardsChanged()
+
+                private fun keyboardsChanged() {
+                    if (!linux || style.style[Style.KEYBOARD_LAYOUT] != KeyLayout.AUTO) return
+                    scope.launch(Dispatchers.IO) { if (keymaps.compiled() != autoKeyLayout()) applyKeymap() }
+                }
+            },
+            null,
+        )
         // The windows' keymap follows keyboard.layout; with Linux off, it catches up as Linux comes up.
         scope.launch {
             snapshotFlow { style.style[Style.KEYBOARD_LAYOUT] }.drop(1).collect {
@@ -666,10 +685,24 @@ class Runtime(
      * Gives the windows the keymap in style.toml's keyboard.layout, compiling it first if the one there
      * is in another layout. One that doesn't compile leaves the last keymap in use. Blocks: IO.
      */
+    /** keyboard.layout "auto": a connected keyboard's own layout (Android 14+), else the phone's language. */
+    private fun autoKeyLayout(): KeyLayout {
+        val keyboards =
+            if (Build.VERSION.SDK_INT >= 34) {
+                InputDevice.getDeviceIds().toList().mapNotNull { InputDevice.getDevice(it) }
+                    .filter { !it.isVirtual && it.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC }
+                    .mapNotNull { it.keyboardLanguageTag }
+            } else {
+                emptyList()
+            }
+        return KeyLayout.auto(keyboards, java.util.Locale.getDefault().language)
+    }
+
     private fun applyKeymap() {
         synchronized(keymaps) {
             // Read now, not when asked: the newest layout wins when a change and Linux's start overlap.
-            val layout = KeyLayout.of(style.style[Style.KEYBOARD_LAYOUT])
+            val id = style.style[Style.KEYBOARD_LAYOUT]
+            val layout = if (id == KeyLayout.AUTO) autoKeyLayout() else KeyLayout.of(id)
             if (keymaps.compiled() != layout) {
                 runCatching { keymaps.compile(layout) }.onFailure { Log.w(TAG, "no keymap in ${layout.id}", it) }
             }

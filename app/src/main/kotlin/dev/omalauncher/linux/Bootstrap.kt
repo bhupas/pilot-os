@@ -55,7 +55,10 @@ private val PACKAGES =
  * JavaScript (they need no npm), unzip and which for what they download. Changing this list needs a new id
  * for the devtools step.
  */
-private val DEV_PACKAGES = listOf("python", "nodejs", "unzip", "which")
+private val DEV_PACKAGES = listOf("python", "python-pip", "nodejs", "unzip", "which")
+
+/** A desktop web browser, as a computer has: Firefox draws on the GPU where Gpu turns it on. */
+private val BROWSER_PACKAGES = listOf("firefox")
 
 /** Omarchy's Winamp-style player; not in Arch's ARM repos, but upstream ships an arm64 build. */
 private const val CLIAMP_VERSION = "v2.3.0"
@@ -212,12 +215,15 @@ class Bootstrap(
             Step("keymap-1", Stage.Packages, "Setting up the keyboard", network = false, isDone = { proot.keymap.exists() }) { compileKeymap() },
             Step("cliamp-$CLIAMP_VERSION", Stage.Packages, "Installing the music player", network = true) { installCliamp() },
             // Before the agents, so they can build things from their first session; installed systems get it in the background.
-            Step("devtools-1", Stage.Packages, "Installing Python and Node.js", network = true, optional = true) { guest(pacmanInstall(DEV_PACKAGES)) },
+            // -2 added pip; -1 is kept done on systems that ran it, and -2 adds what's missing.
+            Step("devtools-2", Stage.Packages, "Installing Python and Node.js", network = true, optional = true) { guest(pacmanInstall(DEV_PACKAGES)) },
             // The packages apps are built from (see pilot-new-app), so the first app an agent makes needn't wait for them.
             Step("apptemplate-1", Stage.Packages, "Getting app building ready", network = true, optional = true) {
                 provisioner.sync()
                 guest("pilot-new-app --prepare")
             },
+            // Last, being the biggest: setup's other steps don't wait on it, and installed systems get it in the background.
+            Step("browser-1", Stage.Packages, "Installing the Firefox web browser", network = true, optional = true) { guest(pacmanInstall(BROWSER_PACKAGES)) },
             // Omarchy's themes were a step here ("omarchy-<ref>") until Linux became optional; ThemeStore fetches them now.
         )
 

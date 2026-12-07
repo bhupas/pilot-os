@@ -171,9 +171,10 @@ class Style(
         val KEYBOARD_LAYOUT =
             Setting.Choice(
                 "keyboard.layout",
-                KeyLayout.US.id,
-                KeyLayout.IDS,
-                "The layout Linux apps read a hardware keyboard's keys in, and get the soft keyboard's text on: \"us\", or \"dk\" for Danish.",
+                KeyLayout.AUTO,
+                listOf(KeyLayout.AUTO) + KeyLayout.IDS,
+                "The layout Linux apps read a hardware keyboard's keys in, and get the soft keyboard's text on: \"auto\" follows " +
+                    "the keyboard's own layout or the phone's language, \"us\", or \"dk\" for Danish.",
             )
     }
 

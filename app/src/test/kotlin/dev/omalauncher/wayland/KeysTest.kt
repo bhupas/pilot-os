@@ -42,4 +42,12 @@ class KeysTest {
         assertEquals(KeyLayout.US, KeyLayout.of(null))
         assertEquals(KeyLayout.DK, KeyLayout.of("dk"))
     }
+
+    @Test
+    fun autoFollowsTheKeyboardThenTheLanguage() {
+        org.junit.Assert.assertEquals(KeyLayout.DK, KeyLayout.auto(listOf("da-DK"), "en"))
+        org.junit.Assert.assertEquals(KeyLayout.US, KeyLayout.auto(listOf("en-US"), "da"))
+        org.junit.Assert.assertEquals(KeyLayout.DK, KeyLayout.auto(emptyList(), "da"))
+        org.junit.Assert.assertEquals(KeyLayout.US, KeyLayout.auto(emptyList(), "de"))
+    }
 }
