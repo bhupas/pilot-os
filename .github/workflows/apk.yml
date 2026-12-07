@@ -34,6 +34,10 @@ jobs:
           [ -d "$ANDROID_HOME/ndk/$ndk" ] || yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ndk" >/dev/null
           scripts/fetch-proot.sh
 
+      # libghostty-vt, the built-in terminal's engine, for the APK; the host build is only for the unit tests.
+      - name: Build libghostty-vt
+        run: HOST=0 scripts/fetch-ghostty-vt.sh
+
       - name: Build
         run: ./gradlew :app:assembleDebug :app:assembleAgent
 
