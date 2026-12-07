@@ -81,13 +81,12 @@ All paths are under `app/src/main/kotlin/dev/omalauncher/`.
    - A GTK file dialog, which should open centered.
    - Copying an image from Firefox to an Android app, and a photo from Gallery into Linux.
    - A window on the DeX monitor next to one on the phone.
-3. **Item 7, faster GPU frames: not started, on purpose.**
+3. **Item 7, faster GPU frames: researched; branch `gpu-frames` ships the OpenGL part.**
    - **Today's path:** a Turnip frame goes through Mesa's sw WSI into `wl_shm`. `storeCopy` (`cpp/wlbridge.c`) swizzles it into a store, and `windowBlit` copies that into a CPU-locked `ANativeWindow`. That's three copies.
-   - **Zero copy would need two things:**
-     - `zwp_linux_dmabuf_v1` in the compositor, with Turnip kgsl exporting dmabufs.
-     - The renderer importing them on the GPU.
-   - **Android offers apps no public way to import a dmabuf:** no AHardwareBuffer-from-fd, and `EGL_EXT_image_dma_buf_import` is not known to exist on Adreno.
-   - **A cheaper first step:** cut the store copy (shm straight into the window buffer), measured with vkcube.
+   - **Windowed OpenGL was black in GPU mode** (Firefox's hardware WebRender, Qt Quick, SDL, mpv). Arch's EGL can't use its DRM path here, falls back to its software loader, and zink only presents through kopper. `gpu-frames` ships upstream's patched Mesa (`scripts/mesa`), which keeps zink on kopper, so those apps draw on the GPU and present through Vulkan's `wl_shm` copy.
+   - **Chromium and Electron (VS Code) can't composite or raster on the GPU here, whatever the flags.** On Ozone Wayland the GPU process needs a GBM render node (none on Android) for its output surface; the `wl_shm` readback surface is only for SwiftShader; `--in-process-gpu` hands ANGLE a GBM platform; Vulkan needs dmabuf. They fall back to software compositing, and GPU raster needs GPU compositing. WebGL still runs on zink. Getting further needs a patched Chromium.
+   - **Zero copy:** Turnip kgsl can export dmabufs (dma-heap), but Android has no public way to import one (no AHardwareBuffer from an fd; Adreno's EGL and Vulkan aren't known to offer the dma_buf import extensions: check `adb shell dumpsys SurfaceFlinger | grep -i dma_buf` and `adb shell cmd gpu vkjson | grep -i dma_buf`), and kgsl puts no implicit fences on dmabufs. The only real zero-copy design is the reverse: the launcher allocates AHardwareBuffers and a guest WSI layer renders into them. That's a project, not a step.
+   - **The store-copy cut** saves one memcpy of the damaged area per commit (about 1 ms for a full 1080p frame) and the store's memory, but holds the client's buffer until vsync. vkcube's 57 fps is our 60 fps cap, not the copies. Measure CPU on a big GPU window before doing it.
    - **Only on a branch, measured on a device, before `main`.** A broken renderer blanks every Linux window for everyone.
 4. Optional: a settings UI for `keyboard.layout`. It's only in `style.toml` now. Add more layouts to `KeyLayout`.
 
