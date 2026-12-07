@@ -36,6 +36,9 @@ interface WindowManagerHooks {
         toplevel: XdgToplevel,
         show: Boolean,
     )
+
+    /** An app brought [toplevel] forward with a token another app handed it; see [XdgActivation]. */
+    fun activate(toplevel: XdgToplevel)
 }
 
 /**
@@ -66,6 +69,7 @@ class WaylandServer(
             Global("zwp_idle_inhibit_manager_v1", 1, ::IdleInhibitManager),
             Global("zwp_pointer_constraints_v1", 1, ::PointerConstraints),
             Global("zwp_relative_pointer_manager_v1", 1, ::RelativePointerManager),
+            Global("xdg_activation_v1", 1, ::XdgActivation),
         )
 
     val clients = mutableListOf<Client>()
@@ -75,6 +79,7 @@ class WaylandServer(
     val input = Input(this)
     val selection = Selection(this)
     val primarySelection = PrimarySelection(this)
+    val activationTokens = ActivationTokens()
 
     @Volatile
     var output = OutputInfo(1080, 1920, 2, 70, 150)

@@ -243,6 +243,7 @@ class Runtime(
         // A terminal shown again after the text size changed catches up, with foot's own zoom keys.
         wm.created = { window -> if (followsTerminalFont(window.appId)) terminalFont.track(window) }
         wm.focusGained = { window -> wm.zoom(window, terminalFont.catchUp(window)) }
+        wm.bringToFront = { window -> bringToFront(window) }
         wm.openAppWindow = { handle ->
             // Recents uses the activity's manifest label, not the task description's; see the aliases in the manifest.
             val window = wm.windowByHandle(handle)
