@@ -1,8 +1,12 @@
 package dev.omalauncher.ui
 
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isBackPressed
@@ -63,20 +67,10 @@ private suspend fun PointerInputScope.handlePointer(
         change.consume()
         if (!wm.onPress(window, hit) || hit == null) continue
 
-        // Clients with wl_touch (foot, GTK) get real touch: foot turns hold-and-drag into selection.
+        // Clients with wl_touch (foot, GTK, Firefox, Chromium) get real touch, every finger: foot turns hold-and-drag
+        // into selection, and two fingers pinch-zoom where the app zooms on a touchscreen.
         if (wm.wantsTouch(hit.surface)) {
-            val id = change.id.value.toInt()
-            wm.touchDown(hit, id)
-            while (true) {
-                val next = awaitPointerEvent()
-                val c = next.changes.firstOrNull { it.id == change.id } ?: break
-                // Taken by the home screen (a long press lifts a tile): the touch ends here.
-                if (c.isConsumed || !c.pressed) break
-                c.consume()
-                val d = (c.position - start) / wm.scaleOf(window).toFloat()
-                wm.touchMotion(id, hit.x + d.x, hit.y + d.y)
-            }
-            wm.touchUp(id)
+            touches(wm, window, change, hit)
             continue
         }
 
@@ -114,6 +108,46 @@ private suspend fun PointerInputScope.handlePointer(
                 wm.scroll(-d.x / wm.scaleOf(window), -d.y / wm.scaleOf(window), AXIS_SOURCE_FINGER)
             }
             last = c.position
+        }
+    }
+}
+
+/**
+ * Sends every finger to the app as a wl_touch point, from [first] going down on [hit] until the last one lifts.
+ * Each point moves relative to where it went down, so the surface under it keeps it.
+ */
+private suspend fun AwaitPointerEventScope.touches(
+    wm: WindowManager,
+    window: XdgToplevel,
+    first: PointerInputChange,
+    hit: SurfaceHit,
+) {
+    val down = HashMap<PointerId, Pair<Offset, SurfaceHit>>()
+    down[first.id] = first.position to hit
+    wm.touchDown(hit, first.id.value.toInt())
+    while (down.isNotEmpty()) {
+        for (c in awaitPointerEvent().changes) {
+            if (c.type != PointerType.Touch) continue
+            val id = c.id.value.toInt()
+            val (start, at) = down[c.id] ?: (null to null)
+            when {
+                // Taken by the home screen (a long press lifts a tile): the touch ends here.
+                start != null && (c.isConsumed || !c.pressed) -> {
+                    down -= c.id
+                    wm.touchUp(id)
+                }
+                start != null && at != null -> {
+                    c.consume()
+                    val d = (c.position - start) / wm.scaleOf(window).toFloat()
+                    wm.touchMotion(id, at.x + d.x, at.y + d.y)
+                }
+                c.pressed && !c.previousPressed && !c.isConsumed -> {
+                    val h = window.hitTest(c.position.x, c.position.y) ?: continue
+                    c.consume()
+                    down[c.id] = c.position to h
+                    wm.touchDown(h, id)
+                }
+            }
         }
     }
 }
