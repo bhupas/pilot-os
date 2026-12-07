@@ -135,7 +135,7 @@ fun Modifier.keyActivated(
  * the keyboard), and stays in it, so the arrows can't reach what's behind. It starts on its first node, unless
  * something in it took focus by itself already. An arrow with nothing focused in the window, as after a tap, starts
  * there again ([keysStartAgain]), back where it was in it. When one over it closes, like a sheet, keys go back into
- * the newest one left on the same screen.
+ * the newest one left on the same screen that keeps them.
  *
  * The app list only wants the last: it opens from the bar, which keeps focus to type in, and the bar is outside it,
  * so [enters] and [traps] are false there.
@@ -158,16 +158,16 @@ fun Modifier.holdsKeys(
             val newest = holders.lastOrNull() === holder
             holders -= holder
             // What's under it gets the keys back: a page gone from the window leaves nothing focused, and a sheet's
-            // own window gives focus back to none in particular.
-            val under = holders.lastOrNull { it.screen === holder.screen }
-            if (newest && under != null && inputMode.inputMode == InputMode.Keyboard) under.view.post { under.enter() }
+            // own window gives focus back to none in particular. Not the app list: the bar may have them, to type in.
+            val under = holders.lastOrNull { it.screen === holder.screen && it.traps }
+            if (newest && under != null && keysInUse && inputMode.inputMode == InputMode.Keyboard) under.view.post { under.enter() }
         }
     }
     LaunchedEffect(holder) {
         if (!enters) return@LaunchedEffect
         // A new window, like a sheet's, knows whether keys are in use once it has focus.
         snapshotFlow { window.isWindowFocused }.first { it }
-        if (inputMode.inputMode != InputMode.Keyboard) return@LaunchedEffect
+        if (!keysInUse || inputMode.inputMode != InputMode.Keyboard) return@LaunchedEffect
         // Content that isn't laid out yet takes it a frame later.
         if (!holder.enter()) withFrameNanos {}.also { holder.enter() }
     }
@@ -196,6 +196,13 @@ private class KeyHolder(
 
 /** The [holdsKeys] showing, newest last. */
 private val holders = mutableListOf<KeyHolder>()
+
+/**
+ * Whether the last press on home was a key's, not a finger's or the mouse's (MainActivity says which). Compose goes by
+ * Android's touch mode, which a mouse's click leaves too, in DeX: a page or a sheet a click opened would start with the
+ * ring on its first node.
+ */
+var keysInUse = false
 
 /**
  * A key that moves focus, with nothing [focused] in [window], has nowhere to move from, as after a tap: it starts in

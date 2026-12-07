@@ -26,6 +26,7 @@ import dev.omalauncher.ui.KeyboardScroll
 import dev.omalauncher.ui.RightClickAsLongPress
 import dev.omalauncher.ui.isEscape
 import dev.omalauncher.ui.isEscapeUp
+import dev.omalauncher.ui.keysInUse
 import dev.omalauncher.ui.keysStartAgain
 import dev.omalauncher.ui.movesFocus
 import dev.omalauncher.widgets.market.Share
@@ -191,7 +192,10 @@ class MainActivity : ComponentActivity() {
 
     /** Every touch on home goes down somewhere: an app opened next opens from there. A right-click is a long press. */
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) LaunchOrigin.touched(window.decorView, event.rawX, event.rawY)
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            LaunchOrigin.touched(window.decorView, event.rawX, event.rawY)
+            keysInUse = false
+        }
         if (rightClick.onTouch(event)) return true
         return super.dispatchTouchEvent(event)
     }
@@ -213,6 +217,7 @@ class MainActivity : ComponentActivity() {
      * nothing took scroll what's under the mouse.
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) keysInUse = true
         if (event.isMetaPressed && event.action == KeyEvent.ACTION_DOWN && shortcut(event.keyCode)) return true
         if (event.keyCode != KeyEvent.KEYCODE_BACK && runtime.terminals.active != null && runtime.keyboard.handle(event)) return true
         // Nothing in the window has the keys (yet, or since a tap), so an arrow has nowhere to move from: it starts in the
