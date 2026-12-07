@@ -73,14 +73,7 @@ object SystemShortcuts {
         app: LinuxApp,
         icon: Bitmap?,
     ): ShortcutInfo {
-        val intent =
-            Intent(context, LinuxAppShortcutActivity::class.java)
-                .setAction(Intent.ACTION_VIEW)
-                .putExtra(EXTRA_ID, app.id)
-                .putExtra(EXTRA_NAME, app.name)
-                .putExtra(EXTRA_EXEC, app.exec)
-                .putExtra(EXTRA_TERMINAL, app.terminal)
-                .putExtra(EXTRA_TOKEN, token(context))
+        val intent = intent(context, app)
         val image = icon?.let { Icon.createWithBitmap(Bitmap.createScaledBitmap(it, ICON_PX, ICON_PX, true)) } ?: Icon.createWithResource(context, R.mipmap.ic_launcher)
         return ShortcutInfo
             .Builder(context, PREFIX + app.id)
@@ -90,6 +83,19 @@ object SystemShortcuts {
             .setIntent(intent)
             .build()
     }
+
+    /** What opens [app], as its shortcut does: its window if it has one, else it starts. Linux notifications' tap too. */
+    fun intent(
+        context: Context,
+        app: LinuxApp,
+    ): Intent =
+        Intent(context, LinuxAppShortcutActivity::class.java)
+            .setAction(Intent.ACTION_VIEW)
+            .putExtra(EXTRA_ID, app.id)
+            .putExtra(EXTRA_NAME, app.name)
+            .putExtra(EXTRA_EXEC, app.exec)
+            .putExtra(EXTRA_TERMINAL, app.terminal)
+            .putExtra(EXTRA_TOKEN, token(context))
 
     private fun manager(context: Context) = context.getSystemService(ShortcutManager::class.java)
 

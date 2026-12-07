@@ -119,6 +119,18 @@ class Runtime(
     /** The guest's D-Bus session bus: notifications, the keyring and the portals talk over it. */
     private val sessionBus = dev.omalauncher.linux.SessionBus(proot)
 
+    /** Linux apps' notifications, as Android ones; tapping one opens the app. */
+    private val linuxNotifications =
+        dev.omalauncher.linux.LinuxNotifications(
+            context,
+            java.io.File(proot.runtimeDir, "bus"),
+            appFor = { name, entry ->
+                entry?.let { e -> linuxApps.firstOrNull { it.id == e || it.matches(e) } }
+                    ?: linuxApps.firstOrNull { it.name.equals(name, ignoreCase = true) || it.matches(name) }
+            },
+            iconFor = { linuxIcons[it.id]?.asAndroidBitmap() },
+        )
+
     /** Every launcher-provided file in the guest; synced only while Linux is installed. */
     private val provisioner: Provisioner =
         Provisioner(
@@ -365,6 +377,7 @@ class Runtime(
                 widgets.linuxChanged(false)
                 audio.stop()
                 sessionBus.stop()
+                linuxNotifications.stop()
                 withContext(Dispatchers.IO) { proot.stop() }
                 setService(false)
             }
@@ -397,6 +410,7 @@ class Runtime(
                 widgets.linuxChanged(false)
                 audio.stop()
                 sessionBus.stop()
+                linuxNotifications.stop()
                 withContext(Dispatchers.IO) { proot.killAll() }
                 bootstrap.remove()
                 withContext(Dispatchers.IO) {
@@ -478,6 +492,7 @@ class Runtime(
             provisioner.sync()
             audio.start()
             sessionBus.start()
+            linuxNotifications.start()
             applyKeymap()
             agents.load()
         }
