@@ -1,6 +1,7 @@
 package dev.omalauncher.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.ui.focus.FocusRequester
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -84,6 +85,15 @@ class LauncherState {
 
     /** Key of the home tile in edit mode (handles and action bar shown), if any. */
     var editing by mutableStateOf<String?>(null)
+
+    /** Whether anything in the launcher's window has keys' focus: a tile, the bar, an app in the app list. */
+    var keysFocused = false
+
+    /** Home, as keys enter it: requesting focus here gives it to its first tile or app. */
+    val homeEntry = FocusRequester()
+
+    /** Gives home's first tile or app keys' focus while home shows, for an arrow with nothing focused to start from. Whether one took it. */
+    fun focusHome() = drawer.value == 0f && homeEntry.requestFocus()
 
     /** How far the home pages are scrolled, 0 (first) to 1 (last); the background slides along. */
     var wallpaperOffset by mutableFloatStateOf(0.5f)

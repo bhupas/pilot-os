@@ -42,6 +42,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -239,7 +241,8 @@ fun HomeScreen(
             itemsOn = engine::itemsOn,
             layout = engine.layout,
             arrange = arrange,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            // Keys enter home here, at the page's first tile (LauncherState.focusHome).
+            modifier = Modifier.weight(1f).fillMaxWidth().focusRequester(state.homeEntry).focusGroup(),
             selected = state.editing,
             onSelect = {
                 state.editing = it
@@ -320,7 +323,28 @@ fun HomeScreen(
                     }
                 }
             },
-            render = { item, tile, highlighted ->
+            render = { item, placed, selected ->
+                // As a long press does.
+                val select = {
+                    state.editing = item.key
+                    resizing = null
+                }
+                val open: () -> Unit =
+                    when (item) {
+                        is WidgetItem -> { -> engine.tap(item.spec) }
+                        // Opening an app from a folder closes the folder, like Android.
+                        is Shortcut -> { ->
+                            arrange.folder = null
+                            runtime.open(item)
+                        }
+                        is Folder -> { -> arrange.folder = item.key }
+                        // An Android widget takes its own taps, as views: keys select it instead.
+                        is AppWidgetItem -> select
+                    }
+                // Keys reach a tile as a finger does: Enter opens it, and Menu or holding Enter selects it, as a long press.
+                var keyed by remember(item.key) { mutableStateOf(false) }
+                val tile = placed.keyActivated(open, select) { keyed = it }
+                val highlighted = selected || keyed
                 when (item) {
                     is WidgetItem -> {
                         WidgetTile(
@@ -330,7 +354,7 @@ fun HomeScreen(
                             cells = engine.layout.cell(item.key)?.let { if (turned) it.h to it.w else it.w to it.h },
                             focused = highlighted,
                             modifier = tile,
-                            onTap = { engine.tap(item.spec) },
+                            onTap = open,
                             needs = engine.missing[item.spec.file.name].orEmpty(),
                             install = engine.installs[item.spec.file.name],
                             onInstall = { engine.installDependencies(item.spec) },
@@ -346,11 +370,7 @@ fun HomeScreen(
                             icon = runtime.shortcutIcon(item, LauncherStyle.monochromeIcons),
                             focused = highlighted,
                             modifier = tile,
-                            onTap = {
-                                // Opening an app from a folder closes the folder, like Android.
-                                arrange.folder = null
-                                runtime.open(item)
-                            },
+                            onTap = open,
                             paused = runtime.androidApps.paused(item.profile),
                             clone = runtime.androidApps.cloned(item.profile),
                         )
@@ -361,7 +381,7 @@ fun HomeScreen(
                             icons = item.apps.take(4).map { runtime.shortcutIcon(it, LauncherStyle.monochromeIcons) },
                             focused = highlighted,
                             modifier = tile,
-                            onTap = { arrange.folder = item.key },
+                            onTap = open,
                         )
                 }
             },

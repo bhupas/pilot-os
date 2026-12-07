@@ -28,6 +28,9 @@ import dev.omalauncher.ui.KeyboardScroll
 import dev.omalauncher.ui.RightClickAsLongPress
 import dev.omalauncher.ui.isEscape
 import dev.omalauncher.ui.isEscapeUp
+import dev.omalauncher.ui.keysInUse
+import dev.omalauncher.ui.keysStartAgain
+import dev.omalauncher.ui.movesFocus
 import dev.omalauncher.widgets.market.Share
 
 /** The home screen: widgets, pinned apps and the drawer; Linux windows open as their own tasks. */
@@ -200,12 +203,18 @@ class MainActivity : ComponentActivity() {
 
     /** Every touch on home goes down somewhere: an app opened next opens from there. A right-click is a long press. */
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) LaunchOrigin.touched(window.decorView, event.rawX, event.rawY)
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            LaunchOrigin.touched(window.decorView, event.rawX, event.rawY)
+            keysInUse = false
+        }
         if (rightClick.onTouch(event)) return true
         return super.dispatchTouchEvent(event)
     }
 
     private val keyScroll = KeyboardScroll { super.dispatchGenericMotionEvent(it) }
+
+    /** An Esc went down here and hasn't lifted yet. */
+    private var escapeDown = false
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         if (rightClick.onGeneric(event)) return true
@@ -213,17 +222,33 @@ class MainActivity : ComponentActivity() {
         return super.dispatchGenericMotionEvent(event)
     }
 
-    /** Launcher shortcuts (Super+key), then typing into a terminal tile that has the keyboard. Back stays the launcher's. */
+    /**
+     * Launcher shortcuts (Super+key), then typing into a terminal tile that has the keyboard; Back stays the launcher's.
+     * Then a keyboard or a gamepad getting around (KeyFocus.kt): the arrows and Tab move keys' focus, and keys that
+     * nothing took scroll what's under the mouse.
+     */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) keysInUse = true
         if (event.isMetaPressed && event.action == KeyEvent.ACTION_DOWN && shortcut(event.keyCode)) return true
         if (event.keyCode != KeyEvent.KEYCODE_BACK && runtime.terminals.active != null && runtime.keyboard.handle(event)) return true
-        if (keyScroll.onKey(event, window.decorView)) return true
-        // Esc closes what's open, as Back does, when a text field doesn't want it first.
+        // Nothing in the window has the keys (yet, or since a tap), so an arrow has nowhere to move from: it starts in the
+        // open page, folder or app list, or at home's first tile. One a tap opened takes them from behind it too.
+        if (movesFocus(event.keyCode) && event.action == KeyEvent.ACTION_DOWN) {
+            if (keysStartAgain(window.decorView, state.keysFocused) || !state.keysFocused && state.focusHome()) return true
+        }
+        // Esc closes what's open, as Back does, when a text field doesn't want it first. Only one that went down here: the
+        // lift of Super+Esc, or of an Esc a Linux window closed on, isn't Back.
         if (isEscape(event) && currentFocus?.onCheckIsTextEditor() != true) {
-            if (isEscapeUp(event)) onBackPressedDispatcher.onBackPressed()
+            if (!isEscapeUp(event)) {
+                escapeDown = true
+            } else if (escapeDown) {
+                escapeDown = false
+                onBackPressedDispatcher.onBackPressed()
+            }
             return true
         }
-        return super.dispatchKeyEvent(event)
+        // Page Up and Down, or an arrow with nothing further that way to move to, scroll instead.
+        return super.dispatchKeyEvent(event) || keyScroll.onKey(event, window.decorView)
     }
 
     /** Widgets only refresh while the home screen is visible. */
@@ -257,8 +282,12 @@ class MainActivity : ComponentActivity() {
 
     private fun shortcut(keyCode: Int): Boolean {
         when (keyCode) {
-            KeyEvent.KEYCODE_ENTER -> runtime.terminal(null, "Terminal")
-            KeyEvent.KEYCODE_SPACE -> state.toggle()
+            // Lets go of the terminal tile that has the keys, as Back does, where Esc itself is the terminal's.
+            KeyEvent.KEYCODE_ESCAPE -> if (runtime.terminals.active != null) runtime.terminals.deactivate() else return false
+            // Super+T and Super+D too: Android keeps Omarchy's Super+Enter (Home) and Super+Space (the Assistant on a
+            // Pixel) for itself on some phones; those stay for the ones that pass them on.
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_T -> runtime.terminal(null, "Terminal")
+            KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_D -> state.toggle()
             KeyEvent.KEYCODE_A -> state.promptRequest = PromptRequest.Type
             in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> state.requestedPage = keyCode - KeyEvent.KEYCODE_1
             else -> return false

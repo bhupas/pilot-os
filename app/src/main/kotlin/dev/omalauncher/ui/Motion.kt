@@ -58,6 +58,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.invalidateDraw
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -122,7 +123,8 @@ internal fun <T : Any> PageTransitionFor(
     // Opened again while it was still leaving a back swipe: whole again.
     LaunchedEffect(value != null) { if (value != null && BackSwipe.target == back && !BackSwipe.swiping) BackSwipe.reset() }
     AnimatedVisibility(value != null, enter = enter, exit = exit, label = "page") {
-        Box(Modifier.backSwipe(back)) {
+        // Keys go into it as it opens and stay in it, rather than reaching home behind it.
+        Box(Modifier.backSwipe(back).holdsKeys()) {
             // A page covers the bar: its sheets rise from the bottom rather than standing on it.
             CompositionLocalProvider(LocalSheetDock provides null) {
                 @Suppress("UNCHECKED_CAST")
@@ -421,6 +423,9 @@ private class StateLayerNode(
     DrawModifierNode {
     private val alpha = Animatable(0f)
 
+    /** Keys' focus is here, as a keyboard or a gamepad moves it (KeyFocus.kt): ringed, so they can see where it is. */
+    private var keyFocused = false
+
     override fun onAttach() {
         coroutineScope.launch {
             var pressed = 0
@@ -436,6 +441,10 @@ private class StateLayerNode(
                     is FocusInteraction.Unfocus -> focused = (focused - 1).coerceAtLeast(0)
                     is HoverInteraction.Enter -> hovered++
                     is HoverInteraction.Exit -> hovered = (hovered - 1).coerceAtLeast(0)
+                }
+                if (keyFocused != focused > 0) {
+                    keyFocused = focused > 0
+                    invalidateDraw()
                 }
                 val target =
                     when {
@@ -458,6 +467,7 @@ private class StateLayerNode(
 
     override fun ContentDrawScope.draw() {
         drawContent()
+        if (keyFocused) drawKeyFocus()
         val a = alpha.value
         if (a <= 0f) return
         val color = Palette.foreground.copy(alpha = a)

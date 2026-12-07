@@ -3,6 +3,7 @@ package dev.omalauncher.ui
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import kotlin.math.roundToInt
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.geometry.Size
 import androidx.compose.runtime.DisposableEffect
@@ -224,6 +225,8 @@ internal fun TileSheet(
                     .graphicsLayer { alpha = shown.value * (1f - (pull / sheetHeight).coerceIn(0f, 1f) * 0.6f) }
                     // The app list's own shade, so what's behind steps back the same way for either.
                     .background(if (dock != null) Palette.background.copy(alpha = 0.7f) else Color.Black.copy(alpha = 0.4f))
+                    // Keys move between the sheet's rows, not to the dim.
+                    .focusProperties { canFocus = false }
                     .clickable(interactionSource = null, indication = null, onClick = ::dismiss),
             )
             Box(
@@ -268,8 +271,10 @@ internal fun TileSheet(
                             drawPath(openOutline(size, BarCorner.toPx(), 1.dp.toPx(), openTop = false), border, style = Stroke(1.dp.toPx()))
                         }
                     }
-                    // Taps on the sheet stay on it.
+                    // Taps on the sheet stay on it. Keys go into it as it opens, to its rows.
+                    .focusProperties { canFocus = false }
                     .clickable(interactionSource = null, indication = null) {}
+                    .holdsKeys()
                     // Over a screen, above the keyboard too, for a form in it (a mini app's Sheet).
                     .then(if (dock == null) Modifier.navigationBarsPadding() else Modifier),
             ) {

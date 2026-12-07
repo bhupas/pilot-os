@@ -45,6 +45,9 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -87,7 +90,8 @@ internal fun MinimalHome(
     val apps = remember(runtime.androidApps.apps.toList(), runtime.linuxApps, runtime.usage.recent, runtime.homeApps.keys) { minimalApps(runtime, context) }
     var editing by remember { mutableStateOf<AppHit?>(null) }
     // The terminal lines up with the glance card and the bar; the names sit further in.
-    Column(modifier.fillMaxSize().homeGestures(state).padding(horizontal = 12.dp)) {
+    // Keys enter home here, at its first app or the clock (LauncherState.focusHome).
+    Column(modifier.fillMaxSize().homeGestures(state).padding(horizontal = 12.dp).focusRequester(state.homeEntry).focusGroup()) {
         val low = LauncherStyle.heroLow
         if (!low) HomeHero(runtime, state, 76.sp, 200.dp, Modifier.padding(top = 16.dp))
         Spacer(Modifier.weight(1f))
@@ -320,6 +324,8 @@ internal fun SelectableClock(
         modifier
             .fillMaxWidth()
             .then(if (selected) Modifier.border(2.dp, Palette.accent, shape) else Modifier)
+            // Keys go to its own tappable parts, which long-press it too, rather than to it as a whole.
+            .focusProperties { canFocus = false }
             .combinedClickable(interactionSource = null, indication = null, onClick = { selected = false }, onLongClick = hold)
             .padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
