@@ -47,6 +47,24 @@ val AGENTS =
     )
 
 /**
+ * `mise prune -y`, but deleting the unused versions itself first: under proot, mise can't delete a version
+ * with a hard link in it (OpenCode's npm postinstall makes one), stops at "Directory not empty", and leaves
+ * 255 MB behind. `mise ls --prunable` keeps versions a running program started from, like prune does.
+ * proot's stand-in for the hard link (`.l2s.*`) can come back while the first `rm -rf` empties the folder, so
+ * it tries up to three times.
+ */
+const val MISE_PRUNE =
+    "{ mise ls --prunable --json | sed -n 's/.*\"install_path\": \"\\([^\"]*\\)\".*/\\1/p' | " +
+        "while read -r p; do case \"\$p\" in */mise/installs/*) for i in 1 2 3; do rm -rf \"\$p\" 2>/dev/null && break; done ;; esac; done; " +
+        "mise prune -y; }"
+
+/**
+ * Downloads and caches are only needed during installs and upgrades; storage on phones is tight. npm-backed
+ * agents leave npm's cache behind too (125 MB after one update).
+ */
+const val MISE_CLEANUP = "mise cache clear && rm -rf ~/.local/share/mise/downloads ~/.npm/_cacache"
+
+/**
  * Where agents start, in the guest. Claude Code asks whether to trust a folder before its first session there,
  * and never remembers a yes for the home folder, so every session in ~ would stop on that question first.
  */
@@ -160,9 +178,7 @@ class AgentStore(
         buildString {
             if (!mise.exists()) append("curl -fsSL https://mise.run | sh && ")
             if (agent.pkg.startsWith("npm:")) append("mise use -g node@lts && ")
-            append("mise use -g ${shellQuote(agent.pkg)}")
-            // Downloads are only needed during install; storage on phones is tight.
-            append(" && mise cache clear && rm -rf ~/.local/share/mise/downloads")
+            append("mise use -g ${shellQuote(agent.pkg)} && $MISE_CLEANUP")
         }
 
     /** Call after [installScript] succeeded: makes the agent show up in the drawer. */
@@ -173,7 +189,7 @@ class AgentStore(
 
     suspend fun remove(agent: Agent): Boolean =
         try {
-            run(agent, "removing") { "mise unuse -g ${shellQuote(agent.pkg)} && mise prune -y" }
+            run(agent, "removing") { "mise unuse -g ${shellQuote(agent.pkg)} && $MISE_PRUNE" }
         } finally {
             // Also when its screen closed while mise worked, as with install.
             refresh()
