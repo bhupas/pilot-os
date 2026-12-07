@@ -474,7 +474,7 @@ class WidgetServices(
         when (name) {
             // Named after the command (btop, dua, ...) unless the widget passes a name.
             "terminal" -> runtime.terminal("$arg; exec bash", args.getOrNull(1)?.toString() ?: arg.substringBefore(' '))
-            "app" -> runtime.launch(arg)
+            "app" -> runtime.launchApp(arg)
             // Any scheme an app handles: tel:, geo:, mailto:, ... One nothing handles mustn't crash the launcher.
             "url" ->
                 try {
