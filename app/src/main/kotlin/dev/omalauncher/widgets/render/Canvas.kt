@@ -264,7 +264,7 @@ private class Painter(
                         TextStyle(
                             color = color,
                             fontFamily = AdwaitaMono,
-                            fontSize = (named["size"]?.num() ?: 13.0).sp,
+                            fontSize = textUnit(named["size"]) ?: 13.sp,
                             fontWeight = if (named["bold"]?.truthy == true) FontWeight.Bold else null,
                         ),
                     )

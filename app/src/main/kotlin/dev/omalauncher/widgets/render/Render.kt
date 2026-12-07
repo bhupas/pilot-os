@@ -665,7 +665,7 @@ private fun TextNode(
                     "mono" -> AdwaitaMono
                     else -> if (sans(p)) GoogleSans else AdwaitaMono
                 },
-            fontSize = p.observe("fontSize")?.num()?.sp ?: base.fontSize,
+            fontSize = textUnit(p.observe("fontSize")) ?: base.fontSize,
             fontWeight = if (p.observe("bold")?.truthy == true) FontWeight.Bold else null,
             fontStyle = if (p.observe("italic")?.truthy == true) FontStyle.Italic else null,
             textAlign =
@@ -693,6 +693,9 @@ private fun TextNode(
         color = ColorProducer { color() },
     )
 }
+
+/** A size in sp, within bounds: a NaN one (sqrt of a negative, "NaN" from a command) throws as text is laid out. */
+internal fun textUnit(v: Value?) = v?.num()?.takeIf { it.isFinite() }?.coerceIn(-1000.0, 1000.0)?.sp
 
 /** Screens read like GTK apps, and from owl 8 tiles do too; older widgets keep the mono they were laid out in. */
 @Composable
