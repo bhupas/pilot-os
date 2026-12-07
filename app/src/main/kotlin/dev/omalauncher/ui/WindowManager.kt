@@ -52,6 +52,9 @@ class WindowManager : WindowManagerHooks {
     /** A window got the keyboard (again); set by the runtime, which catches terminals up on the text size. */
     var focusGained: (XdgToplevel) -> Unit = {}
 
+    /** Brings a window's task to the front; set by the runtime (see [activate]). */
+    var bringToFront: (XdgToplevel) -> Unit = {}
+
     /** Shows or hides a window's soft keyboard; set by its activity while it's open (see [keyboardWanted]). */
     val keyboards = HashMap<XdgToplevel, (Boolean) -> Unit>()
 
@@ -130,6 +133,10 @@ class WindowManager : WindowManagerHooks {
         show: Boolean,
     ) {
         main.post { keyboards[toplevel]?.invoke(show) }
+    }
+
+    override fun activate(toplevel: XdgToplevel) {
+        main.post { bringToFront(toplevel) }
     }
 
     /** Sizes an app window to its activity; called when that activity's view gets its size. */

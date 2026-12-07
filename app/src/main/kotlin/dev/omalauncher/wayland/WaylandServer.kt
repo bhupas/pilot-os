@@ -36,6 +36,9 @@ interface WindowManagerHooks {
         toplevel: XdgToplevel,
         show: Boolean,
     )
+
+    /** An app brought [toplevel] forward with a token another app handed it; see [XdgActivation]. */
+    fun activate(toplevel: XdgToplevel)
 }
 
 /**
@@ -57,11 +60,16 @@ class WaylandServer(
             Global("wl_output", 3, ::OutputResource),
             Global("wl_seat", 5, ::SeatResource),
             Global("wl_data_device_manager", 3, ::DataDeviceManager),
+            Global("zwp_primary_selection_device_manager_v1", 1, ::PrimarySelectionDeviceManager),
             Global("xdg_wm_base", 3, ::XdgWmBase),
             Global("zxdg_decoration_manager_v1", 1, ::DecorationManager),
             // Version 2 has show_input_panel, which GTK sends when a text field is tapped.
             Global("zwp_text_input_manager_v3", 2, ::TextInputManager),
             Global("wp_cursor_shape_manager_v1", 1, ::CursorShapeManager),
+            Global("zwp_idle_inhibit_manager_v1", 1, ::IdleInhibitManager),
+            Global("zwp_pointer_constraints_v1", 1, ::PointerConstraints),
+            Global("zwp_relative_pointer_manager_v1", 1, ::RelativePointerManager),
+            Global("xdg_activation_v1", 1, ::XdgActivation),
         )
 
     val clients = mutableListOf<Client>()
@@ -70,6 +78,8 @@ class WaylandServer(
     val popups = mutableListOf<XdgPopup>()
     val input = Input(this)
     val selection = Selection(this)
+    val primarySelection = PrimarySelection(this)
+    val activationTokens = ActivationTokens()
 
     @Volatile
     var output = OutputInfo(1080, 1920, 2, 70, 150)

@@ -32,6 +32,12 @@ class Input(
     var keyboardFocus: Surface? = null
         private set
 
+    /** The lock Android holds the mouse for: its movement goes to the app as [relativeMotion], and the pointer stays put. */
+    private var lock: LockedPointer? = null
+
+    /** Mouse buttons down, so a release for one that's up isn't sent; see [dev.omalauncher.ui.capturedMouse]. */
+    private val pressedButtons = HashSet<Int>()
+
     private val pressedKeys = linkedSetOf<Int>()
     private var depressedMods = 0
     private var lockedMods = 0
@@ -108,8 +114,11 @@ class Input(
         val previous = keyboardFocus
         keyboardFocus = surface
         surface?.let { s ->
-            // The selection goes to a client before its keyboard focus, so a paste right away works.
-            if (s.client !== previous?.client) server.selection.focusChanged(s.client)
+            // The selections go to a client before its keyboard focus, so a paste right away works.
+            if (s.client !== previous?.client) {
+                server.selection.focusChanged(s.client)
+                server.primarySelection.offer(s.client)
+            }
             keyboardsOf(s.client).forEach {
                 it.send(it.event(1).uint(server.nextSerial()).obj(s.id).ints(IntArray(0)))
                 sendModifiers(it)
@@ -177,6 +186,8 @@ class Input(
         x: Float,
         y: Float,
     ) {
+        // A locked pointer doesn't move; Android may still report it leaving as the capture starts.
+        if (lock != null) return
         // Hit testing ran on the UI thread; the surface may have gone since.
         if (surface?.destroyed == true) return pointerMotion(null, 0f, 0f)
         if (surface !== pointerFocus) {
@@ -207,6 +218,7 @@ class Input(
         button: Int,
         pressed: Boolean,
     ) {
+        if (pressed) pressedButtons += button else if (!pressedButtons.remove(button)) return
         val s = pointerFocus ?: return
         val serial = server.nextSerial()
         val time = now()
@@ -214,6 +226,36 @@ class Input(
             it.send(it.event(3).uint(serial).uint(time).uint(button).uint(if (pressed) 1 else 0))
             it.frame()
         }
+    }
+
+    /** Android captured the mouse for [lock]: the pointer stays on its surface, and the app is told it's locked. */
+    fun lockPointer(lock: LockedPointer) {
+        if (lock.done || lock.surface.destroyed || this.lock === lock) return
+        this.lock?.let(::unlockPointer)
+        if (pointerFocus !== lock.surface) pointerMotion(lock.surface, 0f, 0f)
+        this.lock = lock
+        lock.locked()
+    }
+
+    /** Android let the mouse go (Esc, the window lost focus), or [lock] went away. */
+    fun unlockPointer(lock: LockedPointer) {
+        if (this.lock !== lock) return
+        this.lock = null
+        lock.unlocked()
+    }
+
+    /** The mouse moved [dx], [dy] while locked, as it reports it, at [timeUs] microseconds of uptime. */
+    fun relativeMotion(
+        dx: Float,
+        dy: Float,
+        timeUs: Long,
+    ) {
+        val client = lock?.client ?: return
+        client.all(RelativePointer::class.java).forEach {
+            // Android doesn't accelerate a captured mouse: the same movement is both the accelerated and the raw one.
+            it.send(it.event(0).uint((timeUs ushr 32).toInt()).uint(timeUs.toInt()).fixed(dx).fixed(dy).fixed(dx).fixed(dy))
+        }
+        pointersOf(client).forEach { it.frame() }
     }
 
     /** Scroll by logical pixels; positive is down/right. [steps] and [stepsX] are the wheel's clicks, if any. */

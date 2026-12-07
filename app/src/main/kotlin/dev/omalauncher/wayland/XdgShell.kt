@@ -324,6 +324,12 @@ class XdgToplevel(
     var minimizeRequests by mutableIntStateOf(0)
         private set
 
+    /** Video players asking for the screen to stay on in this window ([IdleInhibitor]); its activity keeps it on while there are any. */
+    var idleInhibitors by mutableIntStateOf(0)
+
+    /** A game or 3D app's lock on the pointer in this window ([LockedPointer]); its activity captures the mouse for it. */
+    var pointerLock by mutableStateOf<LockedPointer?>(null)
+
     /** Pixels per logical pixel on the screen this window is on, set by its activity; 0 until then (the output's). */
     @Volatile
     var scale = 0

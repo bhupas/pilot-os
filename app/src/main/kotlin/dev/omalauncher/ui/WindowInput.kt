@@ -1,5 +1,7 @@
 package dev.omalauncher.ui
 
+import android.view.InputDevice
+import android.view.MotionEvent
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
@@ -185,6 +187,43 @@ private fun handleMouse(
     if (previousButtons == 0 || wm.server.input.pointerFocus == hit?.surface) wm.pointerMove(hit)
     for ((bit, code) in BUTTONS) {
         if (pressed and bit != 0) wm.pointerButton(code, true)
+        if (previousButtons and bit != 0 && buttons and bit == 0) wm.pointerButton(code, false)
+    }
+    return buttons
+}
+
+/**
+ * Routes a mouse event Android sends while it holds the mouse for a [dev.omalauncher.wayland.LockedPointer]: movement
+ * as relative motion, buttons and the wheel as usual. Returns the buttons now down; pass -1 as [previousButtons] at
+ * first, so a button pressed before the capture gets released (the server skips buttons that are up).
+ */
+fun capturedMouse(
+    wm: WindowManager,
+    event: MotionEvent,
+    previousButtons: Int,
+): Int {
+    // A touchpad's captured events are places on the pad, not movement.
+    if (!event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) return previousButtons
+    when (event.actionMasked) {
+        MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
+            // Captured, x and y are the movement since the last event, each batched sample's too.
+            var dx = event.x
+            var dy = event.y
+            for (i in 0 until event.historySize) {
+                dx += event.getHistoricalX(i)
+                dy += event.getHistoricalY(i)
+            }
+            val timeUs = event.eventTime * 1000
+            if (dx != 0f || dy != 0f) wm.server.postInput { relativeMotion(dx, dy, timeUs) }
+        }
+        MotionEvent.ACTION_SCROLL -> {
+            val y = -event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+            wm.scroll(0f, y * WHEEL_STEP, AXIS_SOURCE_WHEEL, y.roundToInt())
+        }
+    }
+    val buttons = event.buttonState
+    for ((bit, code) in BUTTONS) {
+        if (buttons and bit != 0 && previousButtons and bit == 0) wm.pointerButton(code, true)
         if (previousButtons and bit != 0 && buttons and bit == 0) wm.pointerButton(code, false)
     }
     return buttons

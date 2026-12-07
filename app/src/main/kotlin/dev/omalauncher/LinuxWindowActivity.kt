@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.activity.ComponentActivity
@@ -51,6 +52,8 @@ import dev.omalauncher.ui.extraKeysWanted
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.linuxWindowInput
 import dev.omalauncher.ui.applySystemBars
+import dev.omalauncher.ui.capturedMouse
+import dev.omalauncher.wayland.LockedPointer
 import dev.omalauncher.wayland.WindowRenderer
 import dev.omalauncher.wayland.XdgToplevel
 import androidx.core.view.WindowCompat
@@ -71,6 +74,7 @@ class LinuxWindowActivity : ComponentActivity() {
 
     private val runtime get() = (application as App).runtime
     private var window: XdgToplevel? = null
+    private var surfaceView: WindowSurfaceView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -95,7 +99,7 @@ class LinuxWindowActivity : ComponentActivity() {
         describeTask(firstLabel, runtime.iconNamed(runtime.agentOf(window.appId, firstLabel)?.name ?: firstLabel)?.asAndroidBitmap())
         setContent {
             LaunchedEffect(Palette.isLight) { applySystemBars(this@LinuxWindowActivity, Palette.isLight) }
-            AppWindow(runtime, window)
+            AppWindow(runtime, window) { surfaceView = it }
             BackHandler { moveTaskToBack(true) }
             LaunchedEffect(window.fullscreen) {
                 showFullscreen(window.fullscreen)
@@ -201,10 +205,18 @@ class LinuxWindowActivity : ComponentActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         // DeX turns a right-click nobody took into Back; the click already reached Linux as a button.
         if (event.keyCode == KeyEvent.KEYCODE_BACK && event.isFromSource(InputDevice.SOURCE_MOUSE)) return true
+        // Esc lets go of the mouse a game took (Android has no key of its own for it); the game still gets the key.
+        if (event.keyCode == KeyEvent.KEYCODE_ESCAPE) surfaceView?.run { if (hasPointerCapture()) releasePointerCapture() }
         // Keys Android gives this window go to its Linux window, whichever had them last.
         focusThis()
         if (runtime.keyboard.handle(event)) return true
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        // A click takes the mouse again for a lock Esc let go of, as a browser's pointer lock does.
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && event.isFromSource(InputDevice.SOURCE_MOUSE)) surfaceView?.capture()
+        return super.dispatchTouchEvent(event)
     }
 }
 
@@ -244,6 +256,7 @@ private fun taskIcon(
 private fun AppWindow(
     runtime: Runtime,
     window: XdgToplevel,
+    onSurfaceView: (WindowSurfaceView) -> Unit,
 ) {
     var sink by remember { mutableStateOf<KeyboardSink?>(null) }
     // A tapped text field opens the keyboard, and closes it when it loses focus.
@@ -267,8 +280,13 @@ private fun AppWindow(
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 AndroidView(
-                    factory = { context -> WindowSurfaceView(context, runtime, window) },
-                    update = { it.background = background },
+                    factory = { context -> WindowSurfaceView(context, runtime, window).also(onSurfaceView) },
+                    update = {
+                        it.background = background
+                        // A video playing; Android lets the screen sleep again once this window is hidden.
+                        it.keepScreenOn = window.idleInhibitors > 0
+                        it.lock = window.pointerLock
+                    },
                     modifier = Modifier.fillMaxSize(),
                 )
                 // Over the SurfaceView, which Compose's pointer input doesn't reach.
@@ -314,8 +332,71 @@ private class WindowSurfaceView(
 
     var background by renderer::background
 
+    /** A game or 3D app's lock on the pointer ([XdgToplevel.pointerLock]): Android holds the mouse for it while this window has focus. */
+    var lock: LockedPointer? = null
+        set(value) {
+            if (field === value) return
+            field = value
+            when {
+                value == null -> releasePointerCapture()
+                hasPointerCapture() -> lockFor(value)
+                else -> capture()
+            }
+        }
+
+    /** The lock the server was told Android holds the mouse for. */
+    private var locked: LockedPointer? = null
+
+    /** Mouse buttons down while captured; see [capturedMouse]. */
+    private var buttons = 0
+
     init {
         holder.addCallback(this)
+    }
+
+    /** Takes the mouse for [lock], if there is one: when it's made, when this window gets focus, and on a click after Esc. */
+    fun capture() {
+        if (lock == null || hasPointerCapture() || !hasWindowFocus()) return
+        // Android sends the captured mouse to the focused view.
+        isFocusable = true
+        isFocusableInTouchMode = true
+        requestFocus()
+        requestPointerCapture()
+    }
+
+    private fun lockFor(lock: LockedPointer) {
+        locked = lock
+        runtime.server.postInput { lockPointer(lock) }
+    }
+
+    /** Android no longer holds the mouse: the pointer moves again, here and in other windows. */
+    private fun unlock() {
+        val lock = locked ?: return
+        locked = null
+        runtime.server.postInput { unlockPointer(lock) }
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (hasWindowFocus) capture()
+    }
+
+    override fun onPointerCaptureChange(hasCapture: Boolean) {
+        super.onPointerCaptureChange(hasCapture)
+        val lock = lock
+        when {
+            !hasCapture -> unlock()
+            lock != null -> {
+                buttons = -1
+                lockFor(lock)
+            }
+            else -> releasePointerCapture()
+        }
+    }
+
+    override fun onCapturedPointerEvent(event: MotionEvent): Boolean {
+        buttons = capturedMouse(runtime.wm, event, buttons)
+        return true
     }
 
     override fun onAttachedToWindow() {
@@ -324,6 +405,8 @@ private class WindowSurfaceView(
     }
 
     override fun onDetachedFromWindow() {
+        // A window that goes while it holds the mouse may not hear it let go.
+        unlock()
         if (window.renderer === renderer) window.renderer = null
         renderer.release()
         super.onDetachedFromWindow()
