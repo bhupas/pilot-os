@@ -490,6 +490,61 @@ class LangTest {
         }
     }
 
+    /** A pattern that backtracks without end gives up after a moment, rather than freezing the thread that builds home. */
+    @Test fun aRunawayRegexGivesUp() {
+        val started = System.nanoTime()
+        try {
+            text("match(pad(\"\", n, \"a\"), \"(.*a){27}b\")", "state n = 32")
+            fail("expected the regex to give up")
+        } catch (e: WidgetError) {
+            assertTrue(e.message, e.message!!.contains("takes too long"))
+        }
+        assertTrue((System.nanoTime() - started) / 1_000_000 < 2000)
+        // Refused at once from then on, and other patterns still work.
+        try {
+            text("match(s, \"(.*a){27}b\")", "state s = \"x\"")
+            fail("expected the slow pattern to be refused")
+        } catch (e: WidgetError) {
+            assertTrue(e.message!!.contains("takes too long"))
+        }
+        assertEquals("[12, ab]", text("match(s, \"(\\\\d+)-(\\\\w+)\")", "state s = \"x 12-ab\""))
+        assertEquals("[1, 2, 3]", text("matchAll(s, \"\\\\d\")", "state s = \"1a2b3\""))
+    }
+
+    /** Many matches in one update share one allowance: a map of them, each well under half a second, held home past Android's five seconds. */
+    @Test fun regexesShareOneUpdatesTime() {
+        val p =
+            Compiler.compile(
+                "widget \"t\" {\nstate n = 10\nstate k = 1\n" +
+                    "Text { text: map(range(k), i => match(pad(\"\", n, \"a\"), \"(.*a){4}b\")) }\n}",
+            )
+        val host = TestHost(p)
+        val ev = (p.root.single() as WNode.Element).props["text"]!!
+
+        fun eval() = host.budget.run { ev(Env.root(host)) }
+
+        fun timed(): Long {
+            val started = System.nanoTime()
+            eval()
+            return (System.nanoTime() - started) / 1_000_000
+        }
+        // A text long enough that one match takes a while, on this machine, but gives up on its own.
+        while (timed() < 60) host.slots[0] = Num((host.slots[0] as Num).v + 4)
+        host.slots[1] = Num(40.0)
+        val started = System.nanoTime()
+        try {
+            eval()
+            fail("expected the matches to give up together")
+        } catch (e: WidgetError) {
+            assertTrue(e.message, e.message!!.contains("in all in one update"))
+        }
+        // Over 40 times 60 ms before.
+        assertTrue((System.nanoTime() - started) / 1_000_000 < 1800)
+        // The pattern isn't refused, and the next update has its own allowance.
+        host.slots[1] = Num(1.0)
+        assertEquals("[null]", eval().toString())
+    }
+
     @Test fun errorsPointAtTheProblem() {
         val e = compileError("widget {\n  Text { txt: \"hi\" }\n}")
         assertTrue(e, e.startsWith("2:10: Text has no property 'txt'"))
