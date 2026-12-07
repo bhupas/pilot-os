@@ -34,6 +34,9 @@ class WindowManager : WindowManagerHooks {
     /** Each window's size in pixels, as its activity lays it out. */
     private val sizes = HashMap<XdgToplevel, Pair<Int, Int>>()
 
+    /** The scale of each window's screen, as its activity reports it; the window may draw lower, see [fitScale]. */
+    private val screenScales = HashMap<XdgToplevel, Int>()
+
     /** Starts the activity for an app window; set by the runtime. */
     var openAppWindow: (handle: String) -> Unit = {}
 
@@ -117,6 +120,7 @@ class WindowManager : WindowManagerHooks {
             appWindows -= toplevel
             handles.values.remove(toplevel)
             sizes -= toplevel
+            screenScales -= toplevel
             if (focused === toplevel) focus(null)
         }
     }
@@ -135,7 +139,10 @@ class WindowManager : WindowManagerHooks {
         height: Int,
     ) {
         sizes[window] = width to height
-        synchronized(server) { configure(window) }
+        synchronized(server) {
+            applyScale(window)
+            configure(window)
+        }
     }
 
     fun close(window: XdgToplevel) = synchronized(server) { window.close() }
@@ -199,7 +206,16 @@ class WindowManager : WindowManagerHooks {
         window: XdgToplevel,
         scale: Int,
     ) = synchronized(server) {
-        if (window.scale == scale) return@synchronized
+        screenScales[window] = scale
+        applyScale(window)
+    }
+
+    /** Draws [window] at its screen's scale, or lower if its app doesn't fit there; call with the server locked. */
+    private fun applyScale(window: XdgToplevel) {
+        val screen = screenScales[window] ?: return
+        val (minW, minH) = window.minSize
+        val scale = sizes[window]?.let { (w, h) -> fitScale(screen, w, h, minW, minH) } ?: screen
+        if (window.scale == scale) return
         window.scale = scale
         window.surface.preferScale(scale)
         configure(window)
@@ -266,3 +282,16 @@ class WindowManager : WindowManagerHooks {
         return hit != null
     }
 }
+
+/**
+ * The scale a window of [width] x [height] pixels draws at on a screen of [screen]: lower when its app can't lay
+ * itself out smaller than [minWidth] x [minHeight] logical pixels there, so none of it is cut off. VS Code is at least
+ * 400 wide and a phone at scale 3 is 360: at 2 it gets 540, smaller but whole and still sharp.
+ */
+internal fun fitScale(
+    screen: Int,
+    width: Int,
+    height: Int,
+    minWidth: Int,
+    minHeight: Int,
+): Int = (screen downTo 2).firstOrNull { width / it >= minWidth && height / it >= minHeight } ?: 1
