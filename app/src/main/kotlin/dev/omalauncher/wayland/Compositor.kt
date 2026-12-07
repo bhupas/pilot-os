@@ -139,9 +139,21 @@ class Surface(
     var bufferHeight = 0
         private set
 
-    /** Size in logical (surface-local) coordinates. */
-    val width get() = bufferWidth / bufferScale
-    val height get() = bufferHeight / bufferScale
+    /** Its wp_viewport, if any, and that state as committed and as pending (see [Viewport]). */
+    internal var viewport: Viewport? = null
+    internal var pendingSource: FloatArray? = null
+    internal var pendingDestination: IntArray? = null
+    private var source: FloatArray? = null
+    private var destination: IntArray? = null
+
+    /** Size in logical (surface-local) pixels as shown: the viewport's destination, else its source's size, else the buffer's. */
+    val shownWidth get() = if (hasContent) destination?.get(0)?.toFloat() ?: source?.get(2) ?: bufferWidth.toFloat() / bufferScale else 0f
+    val shownHeight get() = if (hasContent) destination?.get(1)?.toFloat() ?: source?.get(3) ?: bufferHeight.toFloat() / bufferScale else 0f
+    val width get() = shownWidth.toInt()
+    val height get() = shownHeight.toInt()
+
+    /** The part of the buffer shown, in buffer pixels: x, y, width, height. */
+    val sourceRect get() = viewportSource(source, bufferScale, bufferWidth, bufferHeight)
 
     val hasContent get() = bufferWidth > 0
 
@@ -208,6 +220,8 @@ class Surface(
     private fun commit() {
         val scaleChanged = pendingScale != bufferScale
         bufferScale = pendingScale
+        source = pendingSource
+        destination = pendingDestination
         if (pendingInputSet) {
             pendingInputSet = false
             inputRegion = pendingInput
@@ -278,10 +292,12 @@ class Surface(
     /** This commit's damage in buffer pixels, clamped to the buffer. */
     private fun damageRects(buffer: ShmBuffer): List<IntArray> {
         val s = bufferScale
+        // Through a viewport, surface damage would need its crop and stretch undone: all of the buffer instead.
+        val viewported = source != null || destination != null
         // Clients damage "everything" with INT32_MAX sizes: all math in Long, clamped to the buffer.
         val all =
             pendingBufferDamage.map { r -> LongArray(4) { r[it].toLong() } } +
-                pendingDamage.map { r -> LongArray(4) { r[it].toLong() * s } }
+                pendingDamage.map { r -> if (viewported) longArrayOf(0, 0, Int.MAX_VALUE.toLong(), Int.MAX_VALUE.toLong()) else LongArray(4) { r[it].toLong() * s } }
         return all.mapNotNull { r ->
             val x = r[0].coerceIn(0, buffer.width.toLong())
             val y = r[1].coerceIn(0, buffer.height.toLong())
@@ -317,6 +333,7 @@ class Surface(
         frames.clear()
         pendingFrames.clear()
         children.toList().forEach { it.parentDestroyed() }
+        viewport = null
         replaceStore(null)
         bufferWidth = 0
         role = null

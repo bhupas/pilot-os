@@ -328,26 +328,28 @@ JNIEXPORT void JNICALL FN(windowClear)(JNIEnv *env, jclass cls, jlong ptr, jintA
     }
 }
 
-// Draws a store at (dx, dy), scaled to dw x dh window pixels (nearest
-// neighbour when the client's buffer scale differs from ours), clipped to the
-// locked rect. Premultiplied source-over unless the store is opaque.
+// Draws the part (sx, sy, sw, sh) of a store at (dx, dy), scaled to dw x dh
+// window pixels (nearest neighbour when the client's buffer scale or viewport
+// differs from ours), clipped to the locked rect. Premultiplied source-over
+// unless the store is opaque.
 JNIEXPORT void JNICALL FN(windowBlit)(JNIEnv *env, jclass cls, jlong ptr, jlong store, jint dx, jint dy, jint dw, jint dh,
-                                      jboolean opaque) {
+                                      jint sx0, jint sy0, jint sw, jint sh, jboolean opaque) {
     Window *win = (Window *) (intptr_t) ptr;
     Store *st = (Store *) (intptr_t) store;
     if (!win->locked || !st || dw <= 0 || dh <= 0) return;
+    if (sx0 < 0 || sy0 < 0 || sw <= 0 || sh <= 0 || sx0 + sw > st->width || sy0 + sh > st->height) return;
     int x0 = max_i(dx, win->dirty.left), y0 = max_i(dy, win->dirty.top);
     int x1 = min_i(dx + dw, win->dirty.right), y1 = min_i(dy + dh, win->dirty.bottom);
     if (x0 >= x1 || y0 >= y1) return;
     opaque = opaque || !st->translucent;
     uint32_t *px = win->buf.bits;
-    int scaled = dw != st->width || dh != st->height;
+    int scaled = dw != sw || dh != sh;
     // 16.16 fixed-point steps from window to store pixels.
-    uint32_t sx = ((uint32_t) st->width << 16) / (uint32_t) dw;
-    uint32_t sy = ((uint32_t) st->height << 16) / (uint32_t) dh;
+    uint32_t sx = ((uint32_t) sw << 16) / (uint32_t) dw;
+    uint32_t sy = ((uint32_t) sh << 16) / (uint32_t) dh;
     for (int y = y0; y < y1; y++) {
-        int srcY = scaled ? (int) (((uint32_t) (y - dy) * sy) >> 16) : y - dy;
-        const uint32_t *src = st->px + (size_t) srcY * st->width;
+        int srcY = scaled ? (int) (((uint64_t) (y - dy) * sy) >> 16) : y - dy;
+        const uint32_t *src = st->px + (size_t) (sy0 + srcY) * st->width + sx0;
         uint32_t *dst = px + (size_t) y * win->buf.stride;
         if (!scaled && opaque) {
             memcpy(dst + x0, src + (x0 - dx), (size_t) (x1 - x0) * 4);
@@ -364,7 +366,7 @@ JNIEXPORT void JNICALL FN(windowBlit)(JNIEnv *env, jclass cls, jlong ptr, jlong 
                     continue;
                 }
             }
-            uint32_t s = src[scaled ? (int) (((uint32_t) (x - dx) * sx) >> 16) : x - dx];
+            uint32_t s = src[scaled ? (int) (((uint64_t) (x - dx) * sx) >> 16) : x - dx];
             uint32_t a = s >> 24;
             if (opaque || a == 255) {
                 dst[x] = s;

@@ -19,6 +19,11 @@ data class Layer(
     /** Window pixels per logical pixel: the window's scale, less when it's shrunk to fit (see [shrinkToFit]). */
     val scale: Float,
     val inPopup: Boolean,
+    /** The part of [store] shown, in buffer pixels: all of it unless the surface has a viewport. */
+    val srcX: Int = 0,
+    val srcY: Int = 0,
+    val srcWidth: Int = store?.width ?: 0,
+    val srcHeight: Int = store?.height ?: 0,
 )
 
 /** Hit-test result: a surface and a point in its local logical coordinates. */
@@ -164,12 +169,12 @@ class WindowRenderer(
             val store = layer.store ?: continue
             val d = synchronized(store) { store.takeDamage() } ?: continue
             // Buffer pixels to window pixels; round outwards.
-            val sx = layer.width.toFloat() / store.width
-            val sy = layer.height.toFloat() / store.height
-            l = minOf(l, layer.x + (d[0] * sx).toInt())
-            t = minOf(t, layer.y + (d[1] * sy).toInt())
-            r = maxOf(r, layer.x + kotlin.math.ceil(d[2] * sx).toInt())
-            b = maxOf(b, layer.y + kotlin.math.ceil(d[3] * sy).toInt())
+            val sx = layer.width.toFloat() / layer.srcWidth
+            val sy = layer.height.toFloat() / layer.srcHeight
+            l = minOf(l, layer.x + ((d[0] - layer.srcX) * sx).toInt())
+            t = minOf(t, layer.y + ((d[1] - layer.srcY) * sy).toInt())
+            r = maxOf(r, layer.x + kotlin.math.ceil((d[2] - layer.srcX) * sx).toInt())
+            b = maxOf(b, layer.y + kotlin.math.ceil((d[3] - layer.srcY) * sy).toInt())
         }
         // Anything moved, appeared or went away: redraw it all rather than track old positions.
         if (redrawAll || layers != drawn) {
@@ -194,7 +199,12 @@ class WindowRenderer(
         for (layer in layers) {
             val store = layer.store ?: continue
             synchronized(store) {
-                if (store.ptr != 0L) Native.windowBlit(native, store.ptr, layer.x, layer.y, layer.width, layer.height, store.opaque)
+                if (store.ptr != 0L) {
+                    Native.windowBlit(
+                        native, store.ptr, layer.x, layer.y, layer.width, layer.height,
+                        layer.srcX, layer.srcY, layer.srcWidth, layer.srcHeight, store.opaque,
+                    )
+                }
             }
         }
         buffers.drawn(buffer, Native.windowCanary(native))
@@ -228,9 +238,17 @@ class WindowRenderer(
     ) {
         for (sub in surface.children) if (sub.below) addTree(layers, sub.surface, x + sub.x * scale, y + sub.y * scale, scale, inPopup)
         // Buffer pixels to window pixels: 1:1 when the client renders at our scale.
-        val w = (surface.bufferWidth * scale / surface.bufferScale).roundToInt()
-        val h = (surface.bufferHeight * scale / surface.bufferScale).roundToInt()
-        layers += Layer(surface, surface.store, x.roundToInt(), y.roundToInt(), w, h, scale, inPopup)
+        val w = (surface.shownWidth * scale).roundToInt()
+        val h = (surface.shownHeight * scale).roundToInt()
+        val store = surface.store
+        // The store can lag the buffer by a commit (see Surface.upload): crop only once it's the buffer's size.
+        val src = if (store != null && store.width == surface.bufferWidth && store.height == surface.bufferHeight) surface.sourceRect else null
+        layers +=
+            if (src == null) {
+                Layer(surface, store, x.roundToInt(), y.roundToInt(), w, h, scale, inPopup)
+            } else {
+                Layer(surface, store, x.roundToInt(), y.roundToInt(), w, h, scale, inPopup, src[0], src[1], src[2], src[3])
+            }
         for (sub in surface.children) if (!sub.below) addTree(layers, sub.surface, x + sub.x * scale, y + sub.y * scale, scale, inPopup)
     }
 

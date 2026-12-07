@@ -52,7 +52,7 @@ object Native {
     /** Draws only inside [rect] (left, top, right, bottom) this frame, and fills it with [background]. */
     @JvmStatic external fun windowClear(window: Long, rect: IntArray, background: Int)
 
-    @JvmStatic external fun windowBlit(window: Long, store: Long, x: Int, y: Int, width: Int, height: Int, opaque: Boolean)
+    @JvmStatic external fun windowBlit(window: Long, store: Long, x: Int, y: Int, width: Int, height: Int, srcX: Int, srcY: Int, srcWidth: Int, srcHeight: Int, opaque: Boolean)
 
     @JvmStatic external fun windowEnd(window: Long)
 }
