@@ -34,6 +34,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -122,6 +125,17 @@ internal fun TileSheet(
     // springs back. The connection is kept, so it calls the caller's latest onDismiss, not the first one's.
     val currentOnDismiss by rememberUpdatedState(onDismiss)
     var pull by remember { mutableFloatStateOf(0f) }
+
+    /** Let go after a pull: far enough down, or flung, it closes; else it springs back. */
+    suspend fun release(velocity: Float) {
+        if (velocity > SHEET_FLING || pull > sheetHeight * SHEET_CLOSE) {
+            leaving = true
+            animate(pull, sheetHeight.toFloat(), velocity, Motion.exit()) { v, _ -> pull = v }
+            currentOnDismiss()
+        } else {
+            animate(pull, 0f, velocity, Motion.spatial()) { v, _ -> pull = v }
+        }
+    }
     val pullDown =
         remember {
             object : NestedScrollConnection {
@@ -149,17 +163,13 @@ internal fun TileSheet(
                 override suspend fun onPreFling(available: Velocity): Velocity {
                     // Already going (a tap beside it): it's dismissed once.
                     if (pull <= 0f || leaving) return Velocity.Zero
-                    if (available.y > SHEET_FLING || pull > sheetHeight * SHEET_CLOSE) {
-                        leaving = true
-                        animate(pull, sheetHeight.toFloat(), available.y, Motion.exit()) { v, _ -> pull = v }
-                        currentOnDismiss()
-                    } else {
-                        animate(pull, 0f, available.y, Motion.spatial()) { v, _ -> pull = v }
-                    }
+                    release(available.y)
                     return available
                 }
             }
         }
+    // Over content that scrolls itself (scroll = false), the handle and the title drag it as the list's top does.
+    val headerDrag = rememberDraggableState { dy -> if (!leaving) pull = (pull + dy).coerceAtLeast(0f) }
     // On home, it comes out from behind the bar's card as a card stacked behind it, a little narrower, its foot tucked
     // behind the card, then comes forward as it rises, widening to the card's width as the card's top corners square, and
     // ends one card with it ([LauncherState.sheetJoin]); going, the other way. The bar left clear. Over a full-screen
@@ -290,7 +300,13 @@ internal fun TileSheet(
                 Modifier
                     .heightIn(max = 560.dp)
                     .nestedScroll(pullDown)
-                    .then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                    .then(
+                        if (scroll) {
+                            Modifier.verticalScroll(rememberScrollState())
+                        } else {
+                            Modifier.draggable(headerDrag, Orientation.Vertical, onDragStopped = { v -> if (pull > 0f && !leaving) release(v) })
+                        },
+                    )
                     // Behind the bar's card, its foot is out of sight: the last row stands above the card.
                     .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 16.dp + if (dock != null) BarCorner else 0.dp),
             ) {
