@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewConfiguration
 
 /**
@@ -72,3 +73,83 @@ class RightClickAsLongPress(
 fun isEscapeUp(event: KeyEvent) = event.keyCode == KeyEvent.KEYCODE_ESCAPE && event.action == KeyEvent.ACTION_UP
 
 fun isEscape(event: KeyEvent) = event.keyCode == KeyEvent.KEYCODE_ESCAPE
+
+/**
+ * Scrolling the launcher's own screens with keys, as on a desktop: Page Up and Page Down by most of a screen, the
+ * arrows by a wheel notch, Home and End all the way. Played as mouse-wheel turns under the pointer (or mid-screen
+ * before the mouse moved), so whatever list is there scrolls, as it would under the wheel, and nothing else needs
+ * to know about keys. Not while a text field has focus: there the keys move the cursor.
+ */
+class KeyboardScroll(
+    /** The activity's own generic-motion dispatch, past its filters. */
+    private val dispatch: (MotionEvent) -> Boolean,
+) {
+    private var x = Float.NaN
+    private var y = Float.NaN
+
+    /** Follows the mouse, so the keys scroll what's under it. */
+    fun track(event: MotionEvent) {
+        val hover = event.actionMasked == MotionEvent.ACTION_HOVER_MOVE || event.actionMasked == MotionEvent.ACTION_HOVER_ENTER
+        if (hover && event.isFromSource(InputDevice.SOURCE_MOUSE)) {
+            x = event.x
+            y = event.y
+        }
+    }
+
+    /** Scrolls for a scrolling key; true if [event] was one, its release included. */
+    fun onKey(
+        event: KeyEvent,
+        root: View,
+    ): Boolean {
+        if (event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) return false
+        if (root.findFocus()?.onCheckIsTextEditor() == true) return false
+        val step = ViewConfiguration.get(root.context).scaledVerticalScrollFactor.takeIf { it > 0f } ?: return false
+        // AXIS_VSCROLL is positive toward the top, as a wheel turned away.
+        val notches =
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_PAGE_DOWN -> -root.height * PAGE / step
+                KeyEvent.KEYCODE_PAGE_UP -> root.height * PAGE / step
+                KeyEvent.KEYCODE_DPAD_DOWN -> -1f
+                KeyEvent.KEYCODE_DPAD_UP -> 1f
+                KeyEvent.KEYCODE_MOVE_END -> -ALL
+                KeyEvent.KEYCODE_MOVE_HOME -> ALL
+                else -> return false
+            }
+        if (event.action == KeyEvent.ACTION_DOWN) scroll(root, notches)
+        return true
+    }
+
+    private fun scroll(
+        root: View,
+        notches: Float,
+    ) {
+        val px = if (x.isNaN()) root.width / 2f else x
+        val py = if (y.isNaN()) root.height / 2f else y
+        val props =
+            MotionEvent.PointerProperties().apply {
+                id = 0
+                toolType = MotionEvent.TOOL_TYPE_MOUSE
+            }
+        val coords =
+            MotionEvent.PointerCoords().apply {
+                this.x = px
+                this.y = py
+                setAxisValue(MotionEvent.AXIS_VSCROLL, notches)
+            }
+        val now = SystemClock.uptimeMillis()
+        val event = MotionEvent.obtain(now, now, MotionEvent.ACTION_SCROLL, 1, arrayOf(props), arrayOf(coords), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0)
+        try {
+            dispatch(event)
+        } finally {
+            event.recycle()
+        }
+    }
+
+    private companion object {
+        /** Page Up and Down move this much of the screen, leaving a little in view to read on from. */
+        const val PAGE = 0.85f
+
+        /** Home and End: more than any list holds. */
+        const val ALL = 400f
+    }
+}

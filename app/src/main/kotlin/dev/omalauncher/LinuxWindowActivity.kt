@@ -51,6 +51,10 @@ import dev.omalauncher.ui.linuxWindowInput
 import dev.omalauncher.ui.applySystemBars
 import dev.omalauncher.wayland.WindowRenderer
 import dev.omalauncher.wayland.XdgToplevel
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 
 /**
@@ -78,6 +82,12 @@ class LinuxWindowActivity : ComponentActivity() {
             LaunchedEffect(Palette.isLight) { applySystemBars(this@LinuxWindowActivity, Palette.isLight) }
             AppWindow(runtime, window)
             BackHandler { moveTaskToBack(true) }
+            LaunchedEffect(window.fullscreen) {
+                showFullscreen(window.fullscreen)
+                // Its state changes even where the size doesn't (a DeX window keeps its frame).
+                runtime.wm.reconfigure(window)
+            }
+            LaunchedEffect(window) { snapshotFlow { window.minimizeRequests }.drop(1).collect { moveTaskToBack(true) } }
             LaunchedEffect(window) {
                 snapshotFlow { window in runtime.wm.appWindows }.first { !it }
                 finishAndRemoveTask()
@@ -134,7 +144,18 @@ class LinuxWindowActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) focusThis()
+        if (hasFocus) focusThis() else window?.let(runtime.wm::focusLost)
+    }
+
+    /** The app's full screen (F11, a video's button): the system bars go, a swipe brings them back for a while. */
+    private fun showFullscreen(full: Boolean) {
+        val bars = WindowCompat.getInsetsController(getWindow(), getWindow().decorView)
+        if (full) {
+            bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            bars.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            bars.show(WindowInsetsCompat.Type.systemBars())
+        }
     }
 
     private fun focusThis() {

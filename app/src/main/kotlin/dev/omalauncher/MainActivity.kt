@@ -22,6 +22,7 @@ import dev.omalauncher.ui.chatSession
 import dev.omalauncher.ui.LauncherRoot
 import dev.omalauncher.ui.LauncherState
 import dev.omalauncher.ui.PromptRequest
+import dev.omalauncher.ui.KeyboardScroll
 import dev.omalauncher.ui.RightClickAsLongPress
 import dev.omalauncher.ui.isEscape
 import dev.omalauncher.ui.isEscapeUp
@@ -187,8 +188,11 @@ class MainActivity : ComponentActivity() {
         return super.dispatchTouchEvent(event)
     }
 
+    private val keyScroll = KeyboardScroll { super.dispatchGenericMotionEvent(it) }
+
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         if (rightClick.onGeneric(event)) return true
+        keyScroll.track(event)
         return super.dispatchGenericMotionEvent(event)
     }
 
@@ -196,6 +200,7 @@ class MainActivity : ComponentActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.isMetaPressed && event.action == KeyEvent.ACTION_DOWN && shortcut(event.keyCode)) return true
         if (event.keyCode != KeyEvent.KEYCODE_BACK && runtime.terminals.active != null && runtime.keyboard.handle(event)) return true
+        if (keyScroll.onKey(event, window.decorView)) return true
         // Esc closes what's open, as Back does, when a text field doesn't want it first.
         if (isEscape(event) && currentFocus?.onCheckIsTextEditor() != true) {
             if (isEscapeUp(event)) onBackPressedDispatcher.onBackPressed()

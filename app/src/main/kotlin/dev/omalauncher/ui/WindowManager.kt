@@ -114,6 +114,14 @@ class WindowManager : WindowManagerHooks {
 
     fun close(window: XdgToplevel) = synchronized(server) { window.close() }
 
+    /** Sends [window] its configure again if its state changed, like going full screen at the same size. */
+    fun reconfigure(window: XdgToplevel) = synchronized(server) { configure(window) }
+
+    /** [window]'s activity lost focus (another window was clicked): its menus close, as on a desktop. */
+    fun focusLost(window: XdgToplevel) {
+        if (window.renderer?.hasPopups == true) dismissPopups(window)
+    }
+
     /** Sizes every window again, at a new [scale]: moving into or out of DeX changes it under open windows. */
     fun reconfigureAll() = synchronized(server) { sizes.keys.toList().forEach(::configure) }
 

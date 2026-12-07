@@ -1,6 +1,7 @@
 package dev.omalauncher.wayland
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
@@ -193,6 +194,15 @@ class XdgToplevel(
     private var configuredWidth = -1
     private var configuredHeight = -1
     private var configuredActive = false
+    private var configuredFullscreen = false
+
+    /** The app asked to fill the screen (F11, a video's full screen button); its activity hides the system bars. */
+    var fullscreen by mutableStateOf(false)
+        private set
+
+    /** Bumped each time the app asks to be minimized; its activity moves its task back. */
+    var minimizeRequests by mutableIntStateOf(0)
+        private set
 
     /** Draws this window and its popups while it's on screen; set by its activity. */
     @Volatile
@@ -208,6 +218,10 @@ class XdgToplevel(
             0 -> destroy()
             2 -> title = args.string().orEmpty()
             3 -> appId = args.string().orEmpty()
+            // The size follows from the activity's bars going away; reconfigured with the fullscreen state then.
+            11 -> fullscreen = true
+            12 -> fullscreen = false
+            13 -> minimizeRequests++
             else -> Unit // move/resize/maximize/etc.: every window fills its Android task
         }
     }
@@ -218,12 +232,15 @@ class XdgToplevel(
         height: Int,
         active: Boolean,
     ) {
-        if (width == configuredWidth && height == configuredHeight && active == configuredActive) return
+        val full = fullscreen
+        if (width == configuredWidth && height == configuredHeight && active == configuredActive && full == configuredFullscreen) return
         configuredWidth = width
         configuredHeight = height
         configuredActive = active
+        configuredFullscreen = full
         val states =
             buildList {
+                if (full) add(2) // fullscreen
                 if (active) add(4) // activated
                 if (version >= 2) addAll(listOf(5, 6, 7, 8)) // tiled on all edges
                 else add(1) // maximized: best "don't draw shadows" hint for v1 clients

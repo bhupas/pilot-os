@@ -19,9 +19,16 @@ class FilesActivity : ComponentActivity() {
 
     override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean = rightClick.onTouch(event) || super.dispatchTouchEvent(event)
 
-    override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean = rightClick.onGeneric(event) || super.dispatchGenericMotionEvent(event)
+    private val keyScroll = dev.omalauncher.ui.KeyboardScroll { super.dispatchGenericMotionEvent(it) }
+
+    override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean {
+        if (rightClick.onGeneric(event)) return true
+        keyScroll.track(event)
+        return super.dispatchGenericMotionEvent(event)
+    }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (keyScroll.onKey(event, window.decorView)) return true
         if (dev.omalauncher.ui.isEscape(event) && currentFocus?.onCheckIsTextEditor() != true) {
             if (dev.omalauncher.ui.isEscapeUp(event)) onBackPressedDispatcher.onBackPressed()
             return true
