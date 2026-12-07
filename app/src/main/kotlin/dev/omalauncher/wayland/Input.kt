@@ -149,7 +149,9 @@ class Input(
             42, 54 -> MOD_SHIFT
             58 -> MOD_LOCK
             29, 97 -> MOD_CTRL
-            56, 100 -> MOD_ALT
+            56 -> MOD_ALT
+            // Right Alt: AltGr in layouts like the Danish one, which picks @ on 2; plain Alt in US.
+            100 -> keymap?.levelThreeBit ?: MOD_ALT
             125, 126 -> MOD_SUPER
             else -> 0
         }

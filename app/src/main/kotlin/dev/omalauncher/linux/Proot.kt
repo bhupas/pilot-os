@@ -20,6 +20,9 @@ class Proot(
     val waylandSocket = File(runtimeDir, "wayland-0")
     val keymap = File(filesDir, "keymap.xkb")
 
+    /** The layout [keymap] was compiled in; see [KeymapFiles]. */
+    val keymapLayout = File(filesDir, "keymap.layout")
+
     /** The guest user's home, /root, and the launcher's places in it. */
     val home = File(rootfs, "root")
     val applications = File(home, ".local/share/applications")

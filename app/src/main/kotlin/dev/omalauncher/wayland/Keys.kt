@@ -2,7 +2,40 @@ package dev.omalauncher.wayland
 
 import android.view.KeyEvent
 
-/** Maps Android key codes and characters to Linux evdev codes (US layout). */
+/**
+ * The layouts Linux windows can get keys in, by their XKB name: style.toml's keyboard.layout. The
+ * keymap is compiled in it ([dev.omalauncher.linux.KeymapFiles]), and the soft keyboard's text is typed
+ * with its keys ([Keys.forChar]). [unshifted] and [shifted] are what each of [Keys]'s typing keys
+ * gives, with [Keys.NONE] for a dead key, which would wait for the next one instead of typing.
+ */
+enum class KeyLayout(
+    val id: String,
+    internal val unshifted: String,
+    internal val shifted: String,
+) {
+    US(
+        "us",
+        "1234567890-=qwertyuiop[]asdfghjkl;'`\\zxcvbnm,./ ${Keys.NONE}",
+        "!@#$%^&*()_+QWERTYUIOP{}ASDFGHJKL:\"~|ZXCVBNM<>? ${Keys.NONE}",
+    ),
+
+    /** Danish: æ, ø and å on their own keys, AltGr for @, $, {, [, ], } and the backslash. */
+    DK(
+        "dk",
+        "1234567890+${Keys.NONE}qwertyuiopå${Keys.NONE}asdfghjklæø½'zxcvbnm,.- <",
+        "!\"#¤%&/()=?${Keys.NONE}QWERTYUIOPÅ${Keys.NONE}ASDFGHJKLÆØ§*ZXCVBNM;:_ >",
+    ),
+    ;
+
+    companion object {
+        /** The layout named [id]; one this launcher doesn't know is US, what the keymap was before it was a setting. */
+        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: US
+
+        val IDS = entries.map { it.id }
+    }
+}
+
+/** Maps Android key codes and characters to Linux evdev codes. */
 object Keys {
     const val KEY_LEFTSHIFT = 42
     const val KEY_BACKSPACE = 14
@@ -23,6 +56,15 @@ object Keys {
     const val KEY_DOWN = 108
     const val KEY_PAGEDOWN = 109
     const val KEY_INSERT = 110
+
+    /** The extra key left of Z on ISO keyboards, like the Danish one's < and >. */
+    const val KEY_102ND = 86
+
+    /** The highest evdev key code; the keymap's spare keys sit above it (see [Keymap]). */
+    const val KEY_MAX = 0x2ff
+
+    /** In a [KeyLayout]'s table: a dead key, which types nothing by itself. A non-character, so no text has it. */
+    const val NONE = '\uffff'
 
     private val byKeyCode =
         buildMap {
@@ -75,27 +117,41 @@ object Keys {
             put(KeyEvent.KEYCODE_META_RIGHT, 126)
         }
 
-    fun evdev(event: KeyEvent): Int? = byKeyCode[event.keyCode]
+    /**
+     * A hardware keyboard's key by its place, its scan code, which the keymap's [KeyLayout] gives its
+     * meaning, as on a PC. Android's key code follows Android's own layout instead, and has none for some
+     * keys, like [KEY_102ND]. The soft keyboard's events (a virtual device, no scan code) go by key code.
+     */
+    fun evdev(event: KeyEvent): Int? {
+        val scan = event.scanCode
+        if (scan in 1..KEY_MAX && event.device?.isVirtual == false) return scan
+        return byKeyCode[event.keyCode]
+    }
 
     /** Shift, Ctrl, Alt, Super and Caps Lock, which a latched modifier shouldn't fold into. */
     fun isModifier(code: Int) = code in setOf(29, 42, 54, 56, 58, 97, 100, 125, 126)
 
-    private const val UNSHIFTED = "1234567890-=qwertyuiop[]asdfghjkl;'`\\zxcvbnm,./ "
-    private const val SHIFTED = "!@#$%^&*()_+QWERTYUIOP{}ASDFGHJKL:\"~|ZXCVBNM<>? "
     private val CODES =
         intArrayOf(
             2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
             16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
             30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 43,
-            44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 57,
+            44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 57, KEY_102ND,
         )
 
-    /** Returns (evdev code, needs shift) for a character typed via the soft keyboard. */
-    fun forChar(c: Char): Pair<Int, Boolean>? {
+    /**
+     * Returns (evdev code, needs shift) for a character typed via the soft keyboard, on [layout]'s keys;
+     * null for one they don't have without AltGr, which the keymap then grows a key for.
+     */
+    fun forChar(
+        c: Char,
+        layout: KeyLayout = KeyLayout.US,
+    ): Pair<Int, Boolean>? {
         if (c == '\n') return KEY_ENTER to false
         if (c == '\t') return 15 to false
-        UNSHIFTED.indexOf(c).takeIf { it >= 0 }?.let { return CODES[it] to false }
-        SHIFTED.indexOf(c).takeIf { it >= 0 }?.let { return CODES[it] to true }
+        if (c == NONE) return null
+        layout.unshifted.indexOf(c).takeIf { it >= 0 }?.let { return CODES[it] to false }
+        layout.shifted.indexOf(c).takeIf { it >= 0 }?.let { return CODES[it] to true }
         return null
     }
 }

@@ -25,6 +25,7 @@ import dev.omalauncher.linux.AudioBridge
 import dev.omalauncher.linux.Bootstrap
 import dev.omalauncher.linux.FILES_COMMAND
 import dev.omalauncher.linux.Gpu
+import dev.omalauncher.linux.KeymapFiles
 import dev.omalauncher.linux.LinuxApp
 import dev.omalauncher.linux.AndroidBridge
 import dev.omalauncher.linux.OpenBridge
@@ -51,6 +52,7 @@ import dev.omalauncher.ui.bitmapMask
 import dev.omalauncher.ui.decodeIcon
 import dev.omalauncher.upgrade.Provisioner
 import dev.omalauncher.wayland.AndroidClipboard
+import dev.omalauncher.wayland.KeyLayout
 import dev.omalauncher.wayland.OutputInfo
 import dev.omalauncher.wayland.WaylandServer
 import dev.omalauncher.wayland.XdgToplevel
@@ -82,6 +84,7 @@ class Runtime(
     val terminals = TerminalTiles(this)
     val style = StyleStore(context)
     val terminalFont = TerminalFont(proot, style)
+    private val keymaps = KeymapFiles(proot)
     val linuxApps = mutableStateListOf<LinuxApp>()
 
     /** Icons of [linuxApps] by desktop id; apps without a PNG icon have no entry. */
@@ -201,6 +204,12 @@ class Runtime(
         // foot.ini follows the terminal settings, from the Style menu or the file alike.
         scope.launch {
             snapshotFlow { style.style[Style.TERMINAL_FONT] to style.style[Style.TERMINAL_TEXT] }.drop(1).collect { terminalFont.write() }
+        }
+        // The windows' keymap follows keyboard.layout; with Linux off, it catches up as Linux comes up.
+        scope.launch {
+            snapshotFlow { style.style[Style.KEYBOARD_LAYOUT] }.drop(1).collect {
+                if (linux) withContext(Dispatchers.IO) { applyKeymap() }
+            }
         }
         androidApps.start()
         // Omarchy's Super bindings inside Linux windows; the home screen handles its own (see MainActivity).
@@ -366,7 +375,7 @@ class Runtime(
             proot.prepareRootfs()
             provisioner.sync()
             audio.start()
-            synchronized(server) { server.input.setKeymap(proot.keymap.path) }
+            applyKeymap()
             agents.load()
         }
         widgets.linuxChanged(true)
@@ -625,6 +634,23 @@ class Runtime(
             val code = runCatching { proot.run("exec $command") { Log.i(TAG, "[${command.take(24)}] $it") } }.getOrElse { -1 }
             Log.i(TAG, "exited $code: $command")
             onExit()
+        }
+    }
+
+    /**
+     * Gives the windows the keymap in style.toml's keyboard.layout, compiling it first if the one there
+     * is in another layout. One that doesn't compile leaves the last keymap in use. Blocks: IO.
+     */
+    private fun applyKeymap() {
+        synchronized(keymaps) {
+            // Read now, not when asked: the newest layout wins when a change and Linux's start overlap.
+            val layout = KeyLayout.of(style.style[Style.KEYBOARD_LAYOUT])
+            if (keymaps.compiled() != layout) {
+                runCatching { keymaps.compile(layout) }.onFailure { Log.w(TAG, "no keymap in ${layout.id}", it) }
+            }
+            val compiled = keymaps.compiled() ?: return
+            synchronized(server) { server.input.setKeymap(proot.keymap.path) }
+            keyboard.layout = compiled
         }
     }
 

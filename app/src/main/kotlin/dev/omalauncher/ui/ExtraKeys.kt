@@ -52,13 +52,17 @@ private val Gap = 6.dp
 
 private sealed interface ExtraKey
 
-/** A key that sends [code], with [held] down around it; drawn as [label], or as a chevron turned [arrow] degrees from up. */
+/**
+ * A key that sends [code], with [held] down around it; drawn as [label], or as a chevron turned [arrow] degrees from up.
+ * One with [char] types it instead, on whichever key gives it in the keyboard's layout: / is Shift+7 in Danish.
+ */
 private data class Plain(
     val label: String,
     val code: Int,
     val repeats: Boolean = false,
     val arrow: Float? = null,
     val held: Int? = null,
+    val char: Char? = null,
 ) : ExtraKey
 
 private data class Sticky(
@@ -70,8 +74,8 @@ private val Layout: List<List<ExtraKey>> =
     listOf(
         listOf(
             Plain("esc", Keys.KEY_ESC),
-            Plain("/", Keys.KEY_SLASH),
-            Plain("-", Keys.KEY_MINUS),
+            Plain("/", Keys.KEY_SLASH, char = '/'),
+            Plain("-", Keys.KEY_MINUS, char = '-'),
             Plain("home", Keys.KEY_HOME),
             Plain("up", Keys.KEY_UP, repeats = true, arrow = 0f),
             Plain("end", Keys.KEY_END),
@@ -153,11 +157,11 @@ private fun PlainKey(
                 if (Haptics.allowed(small = true)) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 val press =
                     scope.launch {
-                        bridge.tap(key.code, key.held)
+                        bridge.press(key)
                         if (!key.repeats) return@launch
                         delay(RepeatDelay)
                         while (true) {
-                            bridge.tap(key.code, key.held)
+                            bridge.press(key)
                             delay(RepeatInterval)
                         }
                     }
@@ -250,3 +254,5 @@ private suspend fun PointerInputScope.presses(press: suspend AwaitPointerEventSc
 
 private const val RepeatDelay = 400L
 private const val RepeatInterval = 50L
+
+private fun KeyboardBridge.press(key: Plain) = key.char?.let { type(it.toString()) } ?: tap(key.code, key.held)

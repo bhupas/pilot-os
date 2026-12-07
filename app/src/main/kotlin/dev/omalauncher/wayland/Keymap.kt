@@ -15,6 +15,21 @@ class Keymap(
     private val symbols: String
     private val rest: String
 
+    /**
+     * The modifier bit Right Alt sets when the layout makes it AltGr (ISO_Level3_Shift), as the
+     * Danish one does: the real modifier the keymap maps level three to, Mod5 in XKB's own files.
+     * Null when Right Alt is plain Alt, as on US keys. Clients pick a key's level from the
+     * modifiers the compositor sends, so AltGr has to arrive as this bit, not as Alt.
+     */
+    val levelThreeBit: Int? =
+        if (!Regex("""key <RALT>\s*\{[^}]*ISO_Level3_Shift""").containsMatchIn(base)) {
+            null
+        } else {
+            val mod = Regex("""modifier_map\s+(\w+)\s*\{[^}]*<LVL3>""").find(base)?.groupValues?.get(1)
+            val index = REAL_MODS.indexOf(mod)
+            1 shl (if (index >= 0) index else REAL_MODS.indexOf("Mod5"))
+        }
+
     /** Code points bound to slots, least recently used first; a slot is its index in [bound]. */
     private val bound = LinkedHashMap<Int, Int>(SLOTS, 0.75f, true)
 
@@ -79,5 +94,8 @@ class Keymap(
         /** Past evdev's KEY_MAX (0x2ff). */
         const val FIRST_SLOT = 0x300
         const val SLOTS = 32
+
+        /** XKB's real modifiers in bit order, as wl_keyboard.modifiers carries them. */
+        val REAL_MODS = listOf("Shift", "Lock", "Control", "Mod1", "Mod2", "Mod3", "Mod4", "Mod5")
     }
 }

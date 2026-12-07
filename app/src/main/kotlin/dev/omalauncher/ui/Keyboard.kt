@@ -15,6 +15,7 @@ import android.view.inputmethod.InputMethodManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.omalauncher.wayland.KeyLayout
 import dev.omalauncher.wayland.Keys
 
 /** How a modifier on the extra-keys row is held: for the next key only, or until tapped again. */
@@ -33,6 +34,9 @@ class KeyboardBridge(
 ) {
     /** Launcher shortcuts triggered with Meta (Super), like Omarchy's Super bindings. */
     var onShortcut: (Int) -> Boolean = { false }
+
+    /** The layout the windows' keymap is in, so typed text goes out on the keys that give it there. */
+    @Volatile var layout = KeyLayout.US
 
     val ctrl = StickyModifier(Keys.KEY_LEFTCTRL)
     val alt = StickyModifier(Keys.KEY_LEFTALT)
@@ -73,9 +77,9 @@ class KeyboardBridge(
 
     fun type(text: CharSequence) {
         for (cp in text.codePoints().toArray()) {
-            val mapped = if (cp <= 0xffff) Keys.forChar(cp.toChar()) else null
+            val mapped = if (cp <= 0xffff) Keys.forChar(cp.toChar(), layout) else null
             if (mapped == null) {
-                // Not on a US key, like æ, 你 or an emoji: the keymap grows a key for it.
+                // Not on the layout's keys without AltGr, like € in Danish, 你 or an emoji: the keymap grows a key for it.
                 if (!Character.isISOControl(cp)) wm.server.postInput { typeCodePoint(cp) }
                 continue
             }

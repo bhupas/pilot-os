@@ -83,4 +83,19 @@ class KeymapTest {
         for (c in "æøå") keymap.slotFor(c.code)
         assertEquals(setOf("keymap-3.xkb"), dir.list()!!.toSet())
     }
+
+    @Test fun rightAltIsPlainAltWithoutLevelThree() {
+        assertEquals(null, Keymap(base, dir).levelThreeBit)
+    }
+
+    @Test fun rightAltIsAltGrWhereTheLayoutSaysSo() {
+        val danish =
+            base
+                .replace("<AC01> = 38;", "<AC01> = 38;\n\t<RALT> = 108;\n\t<LVL3> = 92;")
+                .replace(
+                    "key <AC01> { [ a, A ] };",
+                    "key <AC01> { [ a, A ] };\n\tkey <RALT> {\n\t\ttype= \"ONE_LEVEL\",\n\t\tsymbols[1]= [ ISO_Level3_Shift ]\n\t};\n\tmodifier_map Mod5 { <LVL3> };",
+                )
+        assertEquals(128, Keymap(danish, dir).levelThreeBit)
+    }
 }
