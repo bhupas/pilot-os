@@ -276,15 +276,26 @@ class AndroidBridge(
     /** The notifications in the shade, newest first: when, app, title and text. Private: quote only what was asked for. */
     private fun notifications(): Pair<Int, String> {
         val listener = MediaListener.connected ?: return 1 to "android: Pilot OS can't see notifications; ask the user to allow notification access for Pilot OS"
-        val hidden = Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE or Notification.FLAG_GROUP_SUMMARY
-        val shown =
-            runCatching { listener.activeNotifications }.getOrNull().orEmpty()
-                .filter { it.notification.flags and hidden == 0 }
-                .sortedByDescending { it.postTime }
+        val ongoing = Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE
+        val all =
+            runCatching { listener.activeNotifications }.getOrNull().orEmpty().filter {
+                // Not One UI's "N more notifications" either: it stands for silent ones, which are here on their own.
+                it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 && !(it.packageName == "com.android.systemui" && it.notification.channelId == "INSIGNIFICANT")
+            }
+        val shown = all.filter { it.notification.flags and ongoing == 0 }.sortedByDescending { it.postTime }
         listed = shown.take(40).map { it.key }
-        if (shown.isEmpty()) return 0 to "no notifications"
+        // Named, not numbered: otherwise the agent screenshots the shade to find out what the rest of it is.
+        val kept = all.filter { it.notification.flags and ongoing != 0 }
+        val tail =
+            if (kept.isEmpty()) {
+                ""
+            } else {
+                "\nalso ongoing, which can't be cleared: " +
+                    kept.joinToString("; ") { "${appLabel(it.packageName)}: ${it.notification.extras.getCharSequence(Notification.EXTRA_TITLE) ?: ""}".trimEnd(':', ' ') }
+            }
+        if (shown.isEmpty()) return 0 to "no notifications$tail"
         return 0 to
-            shown.take(40).withIndex().joinToString("\n") { (i, n) ->
+            shown.take(40).withIndex().joinToString("\n", postfix = tail) { (i, n) ->
                 val extras = n.notification.extras
                 val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
                 val text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()

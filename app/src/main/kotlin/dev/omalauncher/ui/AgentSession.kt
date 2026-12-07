@@ -34,6 +34,9 @@ private const val EFFORT = "chat_effort"
 /** How each agent's CLI takes a model, for those the chat can set one for; the others run their own default. */
 private val MODEL_FLAGS = mapOf("claude" to "--model", "codex" to "-m", "copilot" to "--model", "cursor-agent" to "--model")
 
+/** The model where the chat's settings pick none ("Default"): Haiku for Claude Code, the fastest, so phone tasks answer quickly. */
+private val DEFAULT_MODELS = mapOf("claude" to "haiku")
+
 /**
  * Where an agent other than Claude Code (which loads it as a skill) learns what it can do in Pilot OS: use the phone,
  * make widgets and apps, schedule work, remember things.
@@ -490,7 +493,7 @@ class AgentSession(
         prefs.edit().putBoolean(RETURN_WHEN_DONE, on).apply()
     }
 
-    /** The model the chat runs (the chat's settings), kept per agent: one of [models], or typed; "" for the agent's own default. */
+    /** The model the chat runs (the chat's settings), kept per agent: one of [models], or typed; "" for the default ([modelArg]). */
     var model by mutableStateOf(prefs.getString(MODEL + "_" + agent.bin, null).orEmpty())
         private set
 
@@ -510,8 +513,13 @@ class AgentSession(
     /** Whether the chat can set this agent's model: by its CLI's flag ([MODEL_FLAGS]), or over ACP. */
     val takesModel get() = agent.bin in MODEL_FLAGS || isAcp
 
-    /** The model as its CLI's argument, " -m gpt-…", or "" for its default. */
-    private val modelArg get() = model.takeIf { it.isNotBlank() }?.let { " ${MODEL_FLAGS[agent.bin]} " + shellQuote(it) }.orEmpty()
+    /** The model as its CLI's argument, " -m gpt-…": the one picked, else Pilot OS's default ([DEFAULT_MODELS]), else "". */
+    private val modelArg get() = model.ifBlank { DEFAULT_MODELS[agent.bin].orEmpty() }.takeIf { it.isNotBlank() }?.let { " ${MODEL_FLAGS[agent.bin]} " + shellQuote(it) }.orEmpty()
+
+    /** The phone skill's instructions, given up front so a phone task doesn't spend a turn loading it. */
+    private val phoneSkill by lazy {
+        runCatching { runtime.context.assets.open("skills/pilot-os-android.md").bufferedReader().use { it.readText() }.substringAfter("\n---\n") }.getOrDefault("")
+    }
 
     /** How long it thinks before answering (the chat's settings), kept per agent: a level the model takes; "" for its default. */
     var effort by mutableStateOf(prefs.getString(EFFORT + "_" + agent.bin, null).orEmpty())
@@ -771,7 +779,14 @@ class AgentSession(
                 // The model and effort the chat's settings picked; none, Claude Code's own.
                 modelArg + effort.takeIf { it.isNotBlank() }?.let { " --settings " + shellQuote("{\"effortLevel\":\"$it\"}") }.orEmpty() +
                 (sessionId?.let { " --resume " + shellQuote(it) } ?: "") +
- " --append-system-prompt " + shellQuote(listOfNotNull(runtime.userName.takeIf { it.isNotBlank() }?.let { "The user's name is $it." }, MEMORY_PROMPT).joinToString(" "))
+ " --append-system-prompt " +
+                shellQuote(
+                    listOfNotNull(
+                        runtime.userName.takeIf { it.isNotBlank() }?.let { "The user's name is $it." },
+                        MEMORY_PROMPT,
+                        phoneSkill.takeIf { it.isNotBlank() }?.let { "\n\nThe pilot-os-android skill, already loaded: don't load it again.\n$it" },
+                    ).joinToString(" "),
+                )
         val p = runtime.proot.process(cmd).start()
         process = p
         writer = p.outputStream.bufferedWriter()
