@@ -2046,33 +2046,37 @@ private fun AddAppsSheet(
     val folders = runtime.folders
     val inFolder = folders.folders.firstOrNull { it.name == name }?.apps.orEmpty().toSet()
     val feel = rememberHaptics()
-    TileSheet("Add apps", name, onDismiss) {
-        for (hit in pool.sortedBy { it.label.lowercase() }) {
-            val checked = hit.key in inFolder
-            val (icon, mask, glyph) = hit.icons(runtime)
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(LauncherStyle.shape(16.dp))
-                    .clickable {
-                        feel.toggle(!checked)
-                        if (checked) folders.remove(listOf(hit.key)) else folders.add(listOf(hit.key), name)
+    val sorted = remember(pool) { pool.sortedBy { it.label.lowercase() } }
+    // Lazily: built whole, hundreds of rows with their icons stalled the sheet as it rose.
+    TileSheet("Add apps", name, onDismiss, scroll = false) {
+        LazyColumn(Modifier.fillMaxWidth()) {
+            items(sorted, key = { it.key }) { hit ->
+                val checked = hit.key in inFolder
+                val (icon, mask, glyph) = hit.icons(runtime)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(LauncherStyle.shape(16.dp))
+                        .clickable {
+                            feel.toggle(!checked)
+                            if (checked) folders.remove(listOf(hit.key)) else folders.add(listOf(hit.key), name)
+                        }
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AppIcon(hit.label, icon, mask, glyph, RowIconSize, emoji = hit.emoji)
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        BasicText(hit.label, style = Mono.copy(fontSize = TextSize.Item), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        // In another folder, it moves; else what kind it is, past Android's apps.
+                        val note = folders.folderOf(hit.key)?.name?.takeIf { it != name }?.let { "In $it" } ?: hit.kind
+                        note?.let { BasicText(it, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small)) }
                     }
-                    .padding(horizontal = 4.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AppIcon(hit.label, icon, mask, glyph, RowIconSize, emoji = hit.emoji)
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    BasicText(hit.label, style = Mono.copy(fontSize = TextSize.Item), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    // In another folder, it moves; else what kind it is, past Android's apps.
-                    val note = folders.folderOf(hit.key)?.name?.takeIf { it != name }?.let { "In $it" } ?: hit.kind
-                    note?.let { BasicText(it, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small)) }
+                    Box(
+                        Modifier.size(24.dp).clip(CircleShape).background(if (checked) Palette.accent else Color.Transparent).border(2.dp, if (checked) Palette.accent else Palette.muted, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) { if (checked) Image(Icons.Check, null, Modifier.size(16.dp), colorFilter = ColorFilter.tint(Palette.background)) }
                 }
-                Box(
-                    Modifier.size(24.dp).clip(CircleShape).background(if (checked) Palette.accent else Color.Transparent).border(2.dp, if (checked) Palette.accent else Palette.muted, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) { if (checked) Image(Icons.Check, null, Modifier.size(16.dp), colorFilter = ColorFilter.tint(Palette.background)) }
             }
         }
     }

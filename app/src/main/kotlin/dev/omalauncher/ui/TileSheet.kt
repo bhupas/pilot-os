@@ -84,6 +84,8 @@ internal fun TileSheet(
     subtitle: String?,
     onDismiss: () -> Unit,
     icon: (@Composable () -> Unit)? = null,
+    /** False when [content] scrolls itself: a long list, lazily, so opening doesn't first build every row. */
+    scroll: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     // It rises with its dim as it opens and sinks away as it's dismissed (a tap beside it, Back), so a long press
@@ -263,7 +265,7 @@ internal fun TileSheet(
                 Modifier
                     .heightIn(max = 560.dp)
                     .nestedScroll(pullDown)
-                    .verticalScroll(rememberScrollState())
+                    .then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                     // Behind the bar's card, its foot is out of sight: the last row stands above the card.
                     .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 16.dp + if (dock != null) BarCorner else 0.dp),
             ) {
