@@ -126,6 +126,7 @@ class Runtime(
 
     /** The guest's D-Bus session bus: notifications, the keyring and the portals talk over it. */
     private val sessionBus = dev.omalauncher.linux.SessionBus(proot)
+    private val xwayland = dev.omalauncher.linux.XwaylandSatellite(proot)
 
     /** Linux apps' notifications, as Android ones; tapping one opens the app. */
     val linuxNotifications =
@@ -414,6 +415,7 @@ class Runtime(
                 widgets.linuxChanged(false)
                 audio.stop()
                 sessionBus.stop()
+                xwayland.stop()
                 linuxNotifications.stop()
                 withContext(Dispatchers.IO) { proot.stop() }
                 setService(false)
@@ -447,6 +449,7 @@ class Runtime(
                 widgets.linuxChanged(false)
                 audio.stop()
                 sessionBus.stop()
+                xwayland.stop()
                 linuxNotifications.stop()
                 withContext(Dispatchers.IO) { proot.killAll() }
                 bootstrap.remove()
@@ -531,6 +534,7 @@ class Runtime(
             provisioner.sync()
             audio.start()
             sessionBus.start()
+            xwayland.start()
             linuxNotifications.start()
             applyKeymap()
             agents.load()

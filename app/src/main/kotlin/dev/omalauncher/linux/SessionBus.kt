@@ -1,16 +1,8 @@
 package dev.omalauncher.linux
 
-import android.os.SystemClock
-import android.util.Log
 import dev.omalauncher.upgrade.Managed
 import dev.omalauncher.upgrade.Policy
 import java.io.File
-import kotlin.concurrent.thread
-
-private const val TAG = "session-bus"
-
-/** Restarts of a crashing dbus-daemon back off up to this. */
-private const val MAX_BACKOFF_MS = 60_000L
 
 /** Where [CONFIG] goes in the guest. */
 private const val CONFIG_PATH = "/usr/local/share/pilot-os/session-bus.conf"
@@ -34,41 +26,14 @@ private const val BUS_SCRIPT =
 class SessionBus(
     private val proot: Proot,
 ) {
-    /** Whether the bus should run; off while Linux is stopped or being removed. Guarded by [runLock]. */
-    private var running = false
-    private val runLock = Object()
-    private var started = false
+    // dbus-daemon replaces a socket file an earlier one left behind.
+    private val daemon = GuestDaemon(proot, "session-bus", BUS_SCRIPT)
 
     /** Starts the bus, or resumes it after [stop]. */
-    fun start() {
-        synchronized(runLock) {
-            running = true
-            runLock.notify()
-        }
-        if (started) return
-        started = true
-        thread(name = "session-bus", isDaemon = true) { supervise() }
-    }
+    fun start() = daemon.start()
 
     /** Stops restarting the bus; the caller ends the running one along with the other guest processes. */
-    fun stop() = synchronized(runLock) { running = false }
-
-    /** Keeps dbus-daemon running. It replaces a socket file an earlier one left behind. */
-    private fun supervise() {
-        var backoff = 1000L
-        while (true) {
-            synchronized(runLock) { while (!running) runLock.wait() }
-            val started = SystemClock.elapsedRealtime()
-            val code =
-                runCatching {
-                    proot.run(BUS_SCRIPT) { Log.i(TAG, "[dbus-daemon] $it") }
-                }.getOrElse { -1 }
-            if (SystemClock.elapsedRealtime() - started > MAX_BACKOFF_MS) backoff = 1000L
-            Log.w(TAG, "dbus-daemon exited $code; restarting in ${backoff / 1000} s")
-            Thread.sleep(backoff)
-            backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF_MS)
-        }
-    }
+    fun stop() = daemon.stop()
 
     fun managed() = listOf(Managed.text(File(proot.rootfs, CONFIG_PATH.removePrefix("/")), Policy.Owned) { CONFIG })
 

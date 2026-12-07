@@ -7,6 +7,9 @@ class OutputResource(
 ) : Resource(client, id, version) {
     override val iface = "wl_output"
 
+    /** Whether its name went out: once per binding (wl_output v4). Before init, which sends it. */
+    private var named = false
+
     init {
         sendState()
     }
@@ -25,6 +28,12 @@ class OutputResource(
                 .int(0),
         )
         send(event(1).uint(3).int(o.widthPx).int(o.heightPx).int(60000)) // current | preferred
+        if (version >= 4 && !named) {
+            // Once per binding, before the first done. xwayland-satellite stops without it (X11 apps).
+            named = true
+            send(event(4).string("Android-1"))
+            send(event(5).string("Android display"))
+        }
         if (version >= 2) {
             send(event(3).int(o.scale))
             send(event(2))
