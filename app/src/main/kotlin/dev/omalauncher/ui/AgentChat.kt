@@ -479,35 +479,33 @@ fun AgentChatScreen(
                 }
             }
         }
-        pages.lastOrNull()?.let { page ->
-            val back: () -> Unit = { pages.removeAt(pages.lastIndex) }
-            // Keyed, so each page starts at its top.
-            key(page) {
-                when (page) {
-                    "settings" ->
-                        ChatPage("Settings", back) {
-                            ChatSettings(
-                                runtime,
-                                session,
-                                onNewChat = {
-                                    session.clear()
-                                    pages.clear()
-                                },
-                                onTerminal = onDismiss,
-                                onPage = { pages += it },
-                                // The same sheet as the title's, over the chat.
-                                onPick = {
-                                    pages.clear()
-                                    picking = true
-                                },
-                            )
-                        }
-                    "scheduled" -> ChatPage("Scheduled", back) { Scheduler(session, onEdit = { editing = it }) }
-                    "history" -> ChatPage("Past chats", back) { PastChats(session, onOpen = { pages.clear() }) }
-                    "memory" -> ChatPage("Memory", back) { MemoryPage(runtime, ASSISTANT) }
-                    "keys" -> ChatPage("API keys", back) { ApiKeysPage(runtime, session) }
-                    "connectors" -> ChatPage("Connectors", back) { ConnectorsPage(runtime, session, onTerminal = onDismiss) }
-                }
+        // Each comes in over the chat and the page before it, and goes on Back, as settings' pages; each starts at its top.
+        PageStack(pages.toList(), Modifier.fillMaxSize()) { page ->
+            val back: () -> Unit = { if (pages.lastOrNull() == page) pages.removeAt(pages.lastIndex) }
+            when (page) {
+                "settings" ->
+                    ChatPage("Settings", back) {
+                        ChatSettings(
+                            runtime,
+                            session,
+                            onNewChat = {
+                                session.clear()
+                                pages.clear()
+                            },
+                            onTerminal = onDismiss,
+                            onPage = { pages += it },
+                            // The same sheet as the title's, over the chat.
+                            onPick = {
+                                pages.clear()
+                                picking = true
+                            },
+                        )
+                    }
+                "scheduled" -> ChatPage("Scheduled", back) { Scheduler(session, onEdit = { editing = it }) }
+                "history" -> ChatPage("Past chats", back) { PastChats(session, onOpen = { pages.clear() }) }
+                "memory" -> ChatPage("Memory", back) { MemoryPage(runtime, ASSISTANT) }
+                "keys" -> ChatPage("API keys", back) { ApiKeysPage(runtime, session) }
+                "connectors" -> ChatPage("Connectors", back) { ConnectorsPage(runtime, session, onTerminal = onDismiss) }
             }
         }
     }

@@ -177,19 +177,22 @@ fun StoreScreen(
         )
     }
     // A widget's page is a page of its own: its name as the title, and the bar's back, as the system's, goes to the list.
-    // Beside the list, the list stays, and back leaves the store.
+    // It comes over the list from the end and Back sends it away, as settings' pages (PageSwitch). Beside the list, the
+    // list stays, and back leaves the store.
     val covering = detail?.takeUnless { wide }
-    OverlayPanel(
-        covering?.name ?: "Widget Store",
-        onDismiss = { if (covering != null) closeDetail() else onDismiss() },
-        actions = { if (covering == null) IconButton(Icons.Refresh, "refresh", onClick = { scope.launch { market.refresh() } }) },
-    ) {
-        if (covering != null) {
+    PageSwitch(covering, back = "store widget") { widget ->
+    if (widget != null) {
+        OverlayPanel(widget.name, onDismiss = { closeDetail() }) {
             BackHandler { closeDetail() }
-            showDetail(covering, Modifier)
-            return@OverlayPanel
+            showDetail(widget, Modifier)
         }
-
+        return@PageSwitch
+    }
+    OverlayPanel(
+        "Widget Store",
+        onDismiss = onDismiss,
+        actions = { IconButton(Icons.Refresh, "refresh", onClick = { scope.launch { market.refresh() } }) },
+    ) {
         val q = query.trim().lowercase()
 
         fun matches(vararg texts: String?) = q.isEmpty() || texts.any { it != null && q in it.lowercase() }
@@ -425,6 +428,7 @@ fun StoreScreen(
                 }
             }
         }
+    }
     }
 }
 
