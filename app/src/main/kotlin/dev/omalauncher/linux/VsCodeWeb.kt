@@ -35,8 +35,8 @@ private const val HIDE_DESKTOP_ENTRY = "[Desktop Entry]\nType=Application\nName=
 
 /**
  * Starts the server once, on the phone's loopback behind a token in Linux's private runtime directory (any app on the
- * phone can reach the loopback, and the server runs commands), then opens it. The server keeps running, as a
- * background service does, until Linux is stopped; the first start downloads it.
+ * phone can reach the loopback, and the server runs commands), then opens it; the first start downloads it. Closing
+ * the window (Back, or swiping it away in Recents) runs `code-web --stop`, which ends the server.
  */
 private val SCRIPT =
     """
@@ -47,11 +47,18 @@ private val SCRIPT =
     mkdir -p "${'$'}dir" && chmod 700 "${'$'}dir"
     [ -s "${'$'}dir/token" ] || head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "${'$'}dir/token"
     token=${'$'}(cat "${'$'}dir/token")
+    if [ "${'$'}1" = --stop ]; then
+      # Its window closed: the server goes, with everything it started (its process group).
+      [ -s "${'$'}dir/pid" ] && kill -- "-${'$'}(cat "${'$'}dir/pid")" 2>/dev/null
+      rm -f "${'$'}dir/pid"
+      exit 0
+    fi
     up() { curl -fs -o /dev/null --max-time 2 "http://127.0.0.1:${'$'}port/?tkn=${'$'}token"; }
     if ! up; then
       echo "Starting VS Code's server (the first time, it downloads it)…"
       setsid $CODE_TUNNEL serve-web --host 127.0.0.1 --port "${'$'}port" --connection-token-file "${'$'}dir/token" \
         --accept-server-license-terms </dev/null >"${'$'}dir/log" 2>&1 &
+      echo ${'$'}! > "${'$'}dir/pid"
       i=0
       until up; do
         i=${'$'}((i + 1))
@@ -60,5 +67,5 @@ private val SCRIPT =
       done
     fi
     folder=${'$'}(printf %s "${'$'}{1:-${'$'}HOME}" | sed 's/ /%20/g')
-    exec android web "http://127.0.0.1:${'$'}port/?tkn=${'$'}token&folder=${'$'}folder" VS Code
+    exec android web "http://127.0.0.1:${'$'}port/?tkn=${'$'}token&folder=${'$'}folder" "VS Code" "$CODE_WEB_COMMAND --stop"
     """.trimIndent() + "\n"

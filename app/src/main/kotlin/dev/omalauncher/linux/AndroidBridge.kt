@@ -161,7 +161,7 @@ class AndroidBridge(
             "folder" -> onMain { folder(rest) }
             "open" -> open(rest.joinToString(" "))
             "webapp" -> webApp(cwd, rest.firstOrNull())
-            "web" -> web(rest.firstOrNull(), rest.drop(1).joinToString(" ").ifBlank { null })
+            "web" -> web(rest.firstOrNull(), rest.getOrNull(1), rest.getOrNull(2))
             // The service writes the picture where the guest asked, through the host path.
             "screenshot" -> screen("screenshot", listOf(guestFile(cwd, rest.firstOrNull() ?: "/tmp/screen.png")?.path ?: return 1 to "android: that path is out of Linux"))
             // Straight to the phone, without reading or tapping the screen: quicker, and nothing to miss.
@@ -232,13 +232,17 @@ class AndroidBridge(
         return withScreen("opened $dir")
     }
 
-    /** Opens a server on the phone itself (VS Code's, see VsCodeWeb.kt) in a window Android draws on the GPU. */
+    /**
+     * Opens a server on the phone itself (VS Code's, see VsCodeWeb.kt) in a window Android draws on the GPU, as
+     * [name]; [onClose], a guest command, runs once the window is closed, to end the server with it.
+     */
     private fun web(
         url: String?,
         name: String?,
+        onClose: String?,
     ): Pair<Int, String> {
-        val uri = url?.let(Uri::parse)?.takeIf(dev.omalauncher.LocalWebActivity::isLocal) ?: return 2 to "usage: android web <http://127.0.0.1:port/…> [name]"
-        dev.omalauncher.LocalWebActivity.open(context, uri, name)
+        val uri = url?.let(Uri::parse)?.takeIf(dev.omalauncher.LocalWebActivity::isLocal) ?: return 2 to "usage: android web <http://127.0.0.1:port/…> [name] [command run when it's closed]"
+        dev.omalauncher.LocalWebActivity.open(context, uri, name, onClose)
         return 0 to "opened ${uri.host}:${uri.port}"
     }
 
@@ -898,7 +902,7 @@ class AndroidBridge(
                                       folder out <app>..., folder sort
               open <name|package>     open an app
               webapp <dir>            open the web app in dir (index.html) as the app list does
-              web <url> [name]        open a server on this phone (http://127.0.0.1:port/…) in its own window
+              web <url> [name] [cmd]  open a server on this phone (http://127.0.0.1:port/…) in its own window; cmd runs when it's closed
               screen                  what's on screen: numbered elements, their text, position and what they do
               tap <n>|<text>|<x> <y>  tap element n from the last screen, the first element showing text, or a point
               tap --text <text>       tap by text that is a number ("2" on a keypad)
