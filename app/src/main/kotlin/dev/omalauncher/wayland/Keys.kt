@@ -60,6 +60,8 @@ object Keys {
     const val KEY_MINUS = 12
     const val KEY_EQUAL = 13
     const val KEY_SLASH = 53
+    const val KEY_KPMINUS = 74
+    const val KEY_KPPLUS = 78
     const val KEY_LEFTCTRL = 29
     const val KEY_LEFTALT = 56
     const val KEY_HOME = 102

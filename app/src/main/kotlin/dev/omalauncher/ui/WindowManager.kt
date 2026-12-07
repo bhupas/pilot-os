@@ -170,15 +170,16 @@ class WindowManager : WindowManagerHooks {
     }
 
     /**
-     * Zooms the focused [window]'s text [steps] times with Ctrl+= or Ctrl+-,
-     * foot's font-increase and font-decrease. Only the focused window gets keys.
+     * Zooms the focused [window] [steps] times with Ctrl and the keypad's + or -: zoom in VS Code, Firefox and
+     * Chromium, font-increase and font-decrease in foot. The keypad's keys are the same in every layout, where = and
+     * - move (Danish has + and ´ there). Only the focused window gets keys.
      */
     fun zoom(
         window: XdgToplevel,
         steps: Int,
     ) {
         if (window !== focused || steps == 0) return
-        val code = if (steps > 0) Keys.KEY_EQUAL else Keys.KEY_MINUS
+        val code = if (steps > 0) Keys.KEY_KPPLUS else Keys.KEY_KPMINUS
         server.postInput {
             key(Keys.KEY_LEFTCTRL, true)
             repeat(abs(steps)) {
