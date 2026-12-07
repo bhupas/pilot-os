@@ -179,17 +179,23 @@ class Surface(
 
     private var enteredOutput = false
 
-    /** The last preferred_buffer_scale sent; 0 before any. */
-    private var preferredScale = 0
+    /** The last scale preferred for it; 0 before any. */
+    internal var preferredScale = 0
+        private set
+
+    /** Its wp_fractional_scale, if any (see [FractionalScale]). */
+    internal var fractionalScale: FractionalScale? = null
 
     /**
-     * Tells the app to draw this surface at [scale] (wl_surface v6), its window's screen's: a window on the phone and
-     * one on a DeX monitor draw at their own scales, where wl_output has just one. 0 is no preference yet.
+     * Tells the app to draw this surface at [scale], its window's: a window on the phone and one on a DeX monitor draw
+     * at their own scales, where wl_output has just one. Through preferred_buffer_scale (wl_surface v6), and
+     * wp_fractional_scale for apps that skip that one and draw at wl_output's (Firefox, Chromium).
      */
     fun preferScale(scale: Int) {
-        if (scale <= 0 || scale == preferredScale || version < 6 || destroyed) return
+        if (scale <= 0 || scale == preferredScale || destroyed) return
         preferredScale = scale
-        send(event(2).int(scale))
+        if (version >= 6) send(event(2).int(scale))
+        fractionalScale?.prefer(scale)
     }
 
     override fun request(
@@ -334,6 +340,7 @@ class Surface(
         pendingFrames.clear()
         children.toList().forEach { it.parentDestroyed() }
         viewport = null
+        fractionalScale = null
         replaceStore(null)
         bufferWidth = 0
         role = null
