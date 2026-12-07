@@ -19,7 +19,8 @@ anything: choose sensible defaults and say what you chose.
   `screen { title: "..." }` that opens full screen. Saved, it shows up within seconds: the launcher
   puts a new one on home and in the app list and search. Tell the user it's a widget on home that
   opens as a mini app.
-- Start with `meta { owl: 9; icon: "💧"; description: "..." }`. Give every mini app its own icon:
+- Start with `meta { owl: 9; icon: "💧"; description: "..." }`, or the level of the newest feature
+  it uses (12 for `post` and secrets, 17 for `ws(...)` and `pin:`, 18 for `Browser`, 22 for 3D, 29 for calls and texts). Give every mini app its own icon:
   one emoji that says what it is (`"💧"` water, `"🧾"` expenses, `"🏋️"` workouts), shown on a tile
   as the launcher's own icons are. The launcher's glyph names work too (`notes`, `math`,
   `calendar`, `timer`, `counter`, `music`, `weather`, `web`, `battery`, `terminal`, `agent`,
@@ -162,6 +163,25 @@ if sheet {
   `source d = file("~/.cache/<name>.json") json`; it updates the moment the file changes. While
   it runs, `owl-send <name>.owl set <state> <value>` or `owl-send <name>.owl refresh` reaches it
   directly (a widget or a mini app).
+- **Web APIs:** `x = post(url, body, headers)` in a handler sends (`method: "PUT"`, `"PATCH"`,
+  `"DELETE"` too) and puts `{code, ok, out, err}` into `x` (owl 12). A token, API key or password
+  goes in `state token = null secret`, typed into `Input { password: true; onSubmit: token = value }`
+  on the phone, never written into the file: it's kept encrypted and may only go into `http`'s and
+  `post`'s headers and body at a written-out `https://` server, or `token == null` checks. Gate the
+  source with `http(token == null ? null : "https://...", {Authorization: "Bearer ${token}"})`.
+  A server that pushes: `source x = ws("wss://...") json status`, `send(x, message)` and
+  `on x each { }` for every message; a server's own certificate: `pin: "<sha256>"` on
+  `http`, `post` or `ws` (owl 17).
+- **A web page on a tile:** `Browser { url: "https://host/page"; weight: 1; onTitle: title = value }`
+  with `web("back")` buttons; https at a written-out host, script only with `js: true`, on the
+  tile only (not in a `screen { }`, a `for` or a component), two at most (owl 18).
+- **3D:** in a `Canvas`, `scene({eye: [0, 2, 5], look: [0, 0, 0]}, fog: background) { model(cube(), turn: [0, time * 40, 0], color: accent) }`;
+  meshes `cube()`, `sphere(n)`, `plane(n)`, `terrain(...)`, `mesh(...)`, `parseObj(text)` go in a
+  top-level `let`; `dist`, `dot`, `cross`, `norm`, `turn` and `project` for game maths (owl 22).
+- **Calls and texts:** `source c = android.calls` lists the contacts once `calls("request")` (in
+  `onTap`) is allowed; `calls("call", e)` opens the dialer with the number in and `sms("send", to,
+  text)` the messaging app with the text in, both for the user to finish, only from `onTap` (or an
+  Input's `onSubmit` for a text). Pilot OS reads no call log or texts: those lists stay empty (owl 29).
 - **Shell commands** (`cmd(...)`, `run(...)`): declare their packages in
   `requires { pacman: ["jq"] }` and install them with `pacman -S --needed --noconfirm jq`.
 

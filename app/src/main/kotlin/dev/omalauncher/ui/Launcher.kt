@@ -622,6 +622,8 @@ private fun WidgetRequests(
     // launcher("calendar"): the phone's calendar app once events may be read; before that, Android's question.
     val askCalendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) WidgetServices.calendarAccess.value++ }
     val askCalendarWrite = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> WidgetServices.calendarWritable(activity, granted) }
+    // A widget's calls("request") or sms("request"), from a tap: its contacts' names and numbers.
+    val askContacts = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) WidgetServices.contactsAccess.value++ }
     // Cleared with home, as the view below is: the engine outlives the activity these capture.
     DisposableEffect(engine) {
         val handle: (String) -> Unit = { action ->
@@ -650,7 +652,12 @@ private fun WidgetRequests(
             }
         }
         engine.launcherAction = handle
-        onDispose { if (engine.launcherAction === handle) engine.launcherAction = null }
+        val contacts = { askContacts.launch(Manifest.permission.READ_CONTACTS) }
+        engine.askContacts = contacts
+        onDispose {
+            if (engine.launcherAction === handle) engine.launcherAction = null
+            if (engine.askContacts === contacts) engine.askContacts = null
+        }
     }
     // The home screen's view, for widgets' haptic(): View haptics follow the user's touch feedback setting.
     val view = LocalView.current

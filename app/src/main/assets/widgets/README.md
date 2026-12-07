@@ -60,7 +60,8 @@ that read it redraw. Properties are separated by newlines or `;`.
 |---|---|
 | `source x = cmd("...") every 5s` | runs a bash command in this Arch system; `x` is its output (stdout, trimmed). Add `json` to parse JSON output, `timeout 30s` to allow more than 10 s, `status` to get `{out, err, code, ok}` instead (see below), `optional` to let the widget work without Linux (see Without Linux). Output stops at 4 MB, and a command still writing then fails. Default interval: 60 s |
 | `source x = stream("...")` | a long-running command; every line it prints becomes the new value. Add `json` for JSON lines. At most 4 different streams run at once |
-| `source x = http("https://...") every 10m` | an HTTP GET from Android, no curl or shell needed. Takes `json`, `timeout` and `status` like cmd (with `status`, `code` is the HTTP status and `ok` means 2xx), and optionally headers: `http(url, {Accept: "application/json"})`. The response is capped at 1 MB and the interval at 5 s or more. A URL built from state is fetched again as soon as that state changes (once typing pauses), so a search box can drive it. Prefer it over `cmd("curl ...")` |
+| `source x = http("https://...") every 10m` | an HTTP GET from Android, no curl or shell needed. Takes `json`, `timeout` and `status` like cmd (with `status`, `code` is the HTTP status and `ok` means 2xx), and optionally headers: `http(url, {Accept: "application/json"})`; `pin:` trusts a server's own certificate (see Web APIs, owl 17). The response is capped at 1 MB and the interval at 5 s or more. A URL built from state is fetched again as soon as that state changes (once typing pauses), so a search box can drive it. Prefer it over `cmd("curl ...")` |
+| `source x = ws("wss://...")` | a WebSocket from Android: `x` is the server's latest message, `send(x, message)` talks back, and `on x each { }` runs for every message. Takes `json`, `status` (`{out, open, err}`), headers and `pin:` like `http`. See Web APIs (owl 17) |
 | `source x = file("~/.cache/x.json")` | a file in this system, read again whenever it changes (no polling, no shell). Add `json` to parse it. A missing file reads as `""`; at most 1 MB is read. Prefer it over `cmd("cat ...") every 5s` (owl 4) |
 | `source now = clock every 1s` | Unix time in seconds, with no shell involved. Use `fmtTime(now, "HH:mm")` |
 | `source bat = android.battery` | `{level, charging, status, temp, voltage, health, plugged, technology, cycles}` from Android, updated as it changes (`temp` in °C, `voltage` in V; `health`, `plugged`, `technology` and `cycles` are null when the phone doesn't say) |
@@ -69,10 +70,13 @@ that read it redraw. Properties are separated by newlines or `;`.
 | `source m = android.media` | what's playing in any app on the phone: `{available, playing, title, artist, album, app, package, position, duration, art}`, updated as it changes (`position` and `duration` in seconds; `art` goes in `Image { src: m.art }`). `available` is false until the user grants notification access; `media(...)` opens that setting then. See `examples/97-now-playing.owl` |
 | `source n = android.notifications` | the phone's notifications, newest first, updated as they come and go: `{available, count, items}`, each item `{key, app, package, profile, icon, title, text, time, clearable}` (`time` in Unix seconds; `profile` is `work` or `clone` for a notification from a work profile or a cloned app, else null; `icon` is the app's icon for `Image { src: i.icon }`, from that profile, owl 7). Ongoing ones (music, downloads) are left out. Needs the same notification access as media. See `examples/98-notifications.owl` (owl 4) |
 | `source c = android.calendar` | the phone's calendars (Google's and those only on the phone): `{allowed, canWrite, events, calendars}`. `events` are the next two months' events soonest first, each `{id, title, start, end, allDay, location, calendar, calendarId, recurring}` (times in Unix seconds), updated as they change; `url("content://com.android.calendar/events/${e.id}")` opens one in the calendar app, to edit or delete it. `recurring` is true for one of a repeating series: open those in the calendar app, which asks whether to change one or all. `calendars` are those events can be added to, each `{id, name, account, kind}` with `kind` `google`, `local` or `other`. `allowed` is false until the user lets the launcher read the calendar: `launcher("calendar")` asks, and once allowed opens the Cal tool (owl 8). `canWrite` is false until it may add events: `launcher("calendar:write")` asks (owl 9) |
+| `source c = android.calls` | the phone's contacts, for calling from a widget: `{contactsGranted, contacts, calls, granted, log, canCall, voip, deleting}`, each contact `{contact, name, numbers, dial, starred}` (`dial` the numbers as a dialer takes them), updated as they change. `contactsGranted` is false until the user lets the launcher read the contacts: a tap on `calls("request")` asks. Pilot OS reads no call log, so `calls` stays empty and `granted`, `log`, `canCall` and `voip` false; the fields are there so widgets from Omalauncher's store work. See `calls(...)` (owl 29) |
+| `source m = android.sms` | texts, as far as Pilot OS may: it reads none, so `{available, granted, canSend}` are false and `threads` and `messages` empty; `contactsGranted` says whether contacts may be read (`sms("request")` asks). `sms("send", ...)` still writes a text for the user to send. See `sms(...)` (owl 29) |
 | `source v = android.volume` | the media volume: `{level, muted, steps}` (`level` in percent, `steps` how many the phone has), updated as it changes. Set it with `volume(...)` (owl 4) |
 | `source a = android.alarm` | the next alarm set in any clock app: `{set, time, app}`, updated as it changes. `time` is in Unix seconds (`fmtTime(a.time, "EEE HH:mm")`, or `at a.time`), `app` the clock app's package (`androidApp(a.app)`); both null when no alarm is set (owl 7) |
 | `source m = android.modes` | the phone's modes: `{dnd, saver, ringer, torch}`, updated as they change. `dnd` is Do Not Disturb in any form, `saver` battery saver, `ringer` is `normal`, `vibrate` or `silent`, and `torch` is null on a phone without a flash. Switch the torch with `torch(...)` (owl 7) |
 | `state x = 0` | a value that handlers can change. Add `persist` to keep it across restarts: `state endsAt = 0 persist` |
+| `state token = null secret` | a token, API key or password, kept across restarts encrypted with a key that never leaves the phone; it only goes into requests. See Web APIs (owl 12) |
 | `let x = expr` | a derived value, recomputed only when what it reads changes. It can use sources, state and earlier lets |
 | `let h = history(x, 60)` | the last 60 values of `x`, sampled whenever a source updates (for Sparkline). With `persist` it survives restarts, unless it's older than it would take to fill |
 | `let p = prev(x)` | the previous value of `x`, for rates: `let rate = (bytes - p) / 5` |
@@ -80,7 +84,7 @@ that read it redraw. Properties are separated by newlines or `;`.
 | `asset logo = base64"iVBOR..."` | an embedded image (under 2 MB) for `Image { src: logo }`, so the widget is one self-contained file |
 | `requires { pacman: ["jq", "curl"] }` | packages the widget's commands need; see Dependencies |
 | `meta { description: "..."; version: "1.0"; license: "MIT"; category: "news" }` | needed to publish to the widget store (see Sharing) |
-| `meta { owl: 9 }` | the language version the widget needs (this launcher has 9; the default is 1). Older launchers say "update the launcher" instead of failing on what they don't know. `Terminal` needs 2, `sprite` 3, triggers, `file`, `Slider`, `Input`, `android.notifications`, `android.volume`, `volume` and `notification` need 4, and `screen { }`, `screen()`, `close()`, `screenWidth` and `screenHeight` need 5, `Input`'s `focus`, `sh()` and `corners` 6, `android.alarm`, `android.modes`, `torch`, `share` and `haptic` 7, `android.calendar` and `parseTime` 8 (from 8, text is Google Sans Flex unless `font: mono`), and `addEvent`, `editEvent`, `deleteEvent`, `Sheet`, `if` in handlers and a screen's `onBack` 9; using them without declaring it is an error |
+| `meta { owl: 29 }` | the language version the widget needs (this launcher has 29; the default is 1). Older launchers say "update the launcher" instead of failing on what they don't know. `Terminal` needs 2, `sprite` 3, triggers, `file`, `Slider`, `Input`, `android.notifications`, `android.volume`, `volume` and `notification` need 4, and `screen { }`, `screen()`, `close()`, `screenWidth` and `screenHeight` need 5, `Input`'s `focus`, `sh()` and `corners` 6, `android.alarm`, `android.modes`, `torch`, `share` and `haptic` 7, `android.calendar` and `parseTime` 8 (from 8, text is Google Sans Flex unless `font: mono`), `addEvent`, `editEvent`, `deleteEvent`, `Sheet`, `if` in handlers and a screen's `onBack` 9, `secret`, `post(...)` and `Input`'s `password` 12, and `ws(...)`, `send(...)`, `on … each` and `pin:` 17, `Browser` and `web(...)` 18, 3D (`scene`, `model`, the meshes and the vector maths) 22, and `android.calls`, `android.sms`, `calls(...)` and `sms(...)` 29; using them without declaring it is an error. See Versions |
 | `onTap: ...` | runs when the tile (not a button inside it) is tapped |
 | `screen { ... }` | a full-screen view of the widget, opened with `screen()`; see Screens (owl 5) |
 | `every 10s { ... }`, `at t { ... }`, `when c { ... }`, `on x { ... }` | statements that run without a tap; see Triggers |
@@ -113,6 +117,7 @@ Statements that run on their own, written like handlers, at the top of the widge
 | `at endsAt { ... }` | when the clock reaches `endsAt`, a Unix time in seconds, even while the page is off screen. Again for each new time; 0 or null means none. A time that passed while the launcher wasn't running runs at the next start, so set it to 0 in the statements. While the phone sleeps it can run a little late, when it wakes |
 | `when cond { ... }` | each time `cond` turns true, including when it's already true as the widget starts |
 | `on x { ... }` | each time `x` changes, with `value` (the new one) and `old`. Not for its first value, and null (loading) doesn't count as a change |
+| `on x each { ... }` | for every message of the `ws(...)` source `x`, in the order they came, repeats too, with `value` the message; at most 100 a second (owl 17) |
 
 ```owl
 widget "focus" {
@@ -220,8 +225,9 @@ when lists reorder), and `let x = ...` inside any node.
 | `Spacer` | empty space: `size`, `width`, `height` or `weight` |
 | `Slider` | a horizontal slider: `value`, `min` (0), `max` (100), `step`, `color`, `track`, `live`. `onChange` gets the chosen `value` when the finger lifts, or at every step while dragging with `live: true`. Full width and 28 dp tall unless sized (owl 4) |
 | `Sheet` | a bottom sheet over the screen, as Google's apps open a form or a choice: shown while it's in the tree (`if adding { Sheet { ... } }`), with a `title`, its nodes under it. `onDismiss` (needed) runs when Back, a swipe down or a tap beside it closes it: set the state that shows it back. Only in a `screen { }` (owl 9) |
-| `Input` | a one-line text field: `text` (what it shows; replaces what's typed when it changes), `placeholder`, `color`, `fontSize`, `clear: true` (empty it after submitting), `focus: true` (focus it and raise the keyboard when the screen opens, or when `focus` turns true; only in a `screen { }`, owl 6), `keyboard: "number"` (the number keys, for amounts and times like 1430; owl 9). `onChange` gets the text as `value` as it's typed, `onSubmit` when the keyboard's send key is pressed (owl 4) |
+| `Input` | a one-line text field: `text` (what it shows; replaces what's typed when it changes), `placeholder`, `color`, `fontSize`, `clear: true` (empty it after submitting), `focus: true` (focus it and raise the keyboard when the screen opens, or when `focus` turns true; only in a `screen { }`, owl 6), `keyboard: "number"` (the number keys, for amounts and times like 1430; owl 9), `password: true` (dots, and a keyboard that neither suggests nor learns what's typed, for a token or a password; owl 12). `onChange` gets the text as `value` as it's typed, `onSubmit` when the keyboard's send key is pressed (owl 4) |
 | `Terminal` | a live terminal (foot) in the tile: `command` (default: the login shell), `fontSize` (points; foot.ini has 8). Fills the space unless sized. See below |
+| `Browser` | a web page in the tile, drawn by Android's WebView: `url` (https, at a host written in the file), `js: true` (script, off by default), `zoom` (text size, 1). `onNavigate`, `onTitle` and `onProgress` follow it, with `value`. Fills the space unless sized. See Browser (owl 18) |
 
 Every node also takes:
 
@@ -254,17 +260,22 @@ which change nothing); other widgets keep their own intervals:
 | `app("gtk3-demo")` | starts a graphical Linux app |
 | `run("cmd")` | runs in the background (on its own shell, never retried), then refreshes this widget |
 | `x = run("cmd")` | the same, and puts the command's output into the state `x` when it finishes |
+| `send(x, message)` | sends a message on the `ws(...)` source `x`'s connection: a map or list as JSON, anything else as its text. Dropped, with an error, while it isn't connected (owl 17) |
+| `post("https://...", body, headers)` | sends an HTTP POST from Android: a map or list `body` goes as JSON, text as it is; `headers` is a map like `http(...)`'s. `x = post(...)` puts the answer into the state `x` when it arrives: `{code, ok, out, err}`, `out` parsed when it's JSON. `method: "PUT"`, `"PATCH"` or `"DELETE"` sends that instead. Never retried; a null URL sends nothing; a 2xx answer refreshes the widget's sources. See Web APIs (owl 12) |
 | `androidApp("org.pkg")` | opens an Android app by package name |
 | `copy(text)` | copies text to the Android clipboard |
 | `notify("title", "text")` | posts an Android notification (if the launcher may post them) |
 | `url("https://...")` | opens in the Android browser. Other links open in the app that takes them: `tel:` the dialer, `geo:` maps, `mailto:` email |
 | `share(text)` | opens Android's share sheet with the text (owl 7) |
+| `calls("call", x)` | the dialer with `x`'s number in (a number, or an entry of `android.calls`' `contacts`, its first number), for the user to press call; only in `onTap`. `calls("open", x)` does the same; `calls("contact", x)` opens a contact in the contacts app, or offers to add a number it doesn't know; `calls("request")`, only in `onTap` and with `source c = android.calls` declared, asks to read the contacts. Never from a trigger (owl 29) |
+| `sms("send", to, text)` | the messaging app on the conversation with `to` (a number, or an entry with an `address`), `text` filled in, for the user to press send; only in `onTap` or an `Input`'s `onSubmit`. `sms("open", to)` opens the conversation; `sms("request")`, only in `onTap` and with `source m = android.sms` declared, asks to read the contacts. Never from a trigger (owl 29) |
 | `haptic()` | a short tap of haptic feedback, if the user has touch feedback on (owl 7) |
 | `torch(true)` | turns the torch on or off; also `torch("toggle")`. Does nothing on a phone without a flash, or while the camera app holds it (owl 7) |
 | `editEvent(id, title, start, end, allDay)` / `deleteEvent(id)` | change or delete the phone's event `id` (an event's `id` from `android.calendar`), as `addEvent` takes its values; asks for leave first, as it does (owl 9) |
 | `addEvent(title, start, end, allDay, calendarId)` | adds an event to one of the phone's calendars (an `id` from `android.calendar`'s `calendars`; the primary one when left out): `start` and `end` in Unix seconds, `end` (or `null`) an hour later when left out, `allDay` `true` for the whole day of `start`. Without leave to write to the calendar, Android asks first and the event is added once allowed. A `null` title does nothing, so `addEvent(synced ? title : null, …)` adds only when the user wants it (owl 9) |
 | `launcher("style")` | opens a launcher screen: `style` (theme, background, home screen, terminal; `themes` too), `agents`, `store`, `drawer`, `chat` (the chat with the assistant), `linux` (the sheet that installs Linux), `calendar` (asks to read the calendar, then opens the Cal mini app), `calendar:write` (asks to add events to it; owl 9) or `tool:name`, a mini app by its file name (`tool:pomo`) |
 | `refresh()` | re-runs this widget's sources now |
+| `web("back")` | steers the widget's Browser: `back`, `forward`, `reload` or `stop` (owl 18) |
 | `screen()` / `close()` | opens the widget's `screen { }` full screen, or closes it (owl 5) |
 | `media("toggle")` | controls what's playing: `toggle`, `play`, `pause`, `next`, `previous`, or `open` (brings up the player app) |
 | `volume(50)` | sets the media volume in percent; or `volume("up")`, `"down"`, `"mute"`, `"unmute"`, `"toggle"` (owl 4) |
@@ -487,11 +498,69 @@ Canvas {
 | `image(src, x, y, w, h)` | |
 | `sprite(rows, x, y, pixel)` | pixel art (owl 3): `rows` is a list of strings, or one `"""` string of lines, with one letter per art pixel and `.` for empty. `palette: {b: accent, e: background}` colors each letter; letters it doesn't name aren't drawn, so one art can be drawn in parts that move separately. Without a palette every letter takes `fill`/`color`. `pixel` is the size of an art pixel in dp; edges land on whole screen pixels, so no seams show |
 | `translate(x, y) { }`, `rotate(deg, cx, cy) { }`, `scale(sx, sy, cx, cy) { }`, `clip(x, y, w, h) { }`, `layer(alpha) { }` | apply to the calls inside |
+| `scene(camera) { model(mesh) }` | 3D models, lit and seen through a camera; see 3D (owl 22) |
 
 Styles: `fill:` (a color or gradient), `stroke:`, `width:` (stroke width),
 `cap: round/butt/square`. Without either, a shape is filled with `color:` or
 the foreground. A widget that reads `time` animates every frame while it's on
 screen.
+
+### 3D
+
+`scene(camera) { }` in a Canvas draws 3D models (owl 22). Each `model(mesh, ...)` inside it is placed,
+turned, lit and seen through the camera; the launcher does that work, not the widget. A scene holds only
+`model` calls (with `if`, `for` and `let` around them); draw the Canvas's 2D calls before it, to show
+behind, or after it, over it.
+
+```owl
+widget "spin" {
+  meta { owl: 22 }
+  let cam = {eye: [0, 2, 5], look: [0, 0, 0]}
+  Canvas {
+    scene(cam, fog: background) {
+      model(cube(), turn: [0, time * 40, 0], color: accent)
+      model(plane(8), at: [0, -0.5, 0], scale: 10, color: surface)
+    }
+    text("a cube", width / 2, 20, align: center)
+  }
+}
+```
+
+Space: `y` is up, and with the default camera `x` runs right and `z` toward you, as in OBJ files and
+OpenGL. The built-in meshes are one unit across.
+
+**The camera** is a map: `eye` (where it is, `[0, 0, 5]`), `look` (the point it looks at, `[0, 0, 0]`),
+`up` (`[0, 1, 0]`), `fov` (degrees from the canvas's top to its bottom, 60), `near` and `far` (0.1 and
+1000; nothing nearer or farther is drawn). Points are lists or `{x, y, z}` maps. Build it in a let from
+states, and the camera moves with them.
+
+`scene(camera, ...)` takes `light:` (the direction the light comes from, `[0.4, 1, 0.6]`), `ambient:`
+(how bright the side turned from the light still is, 0 to 1, 0.35) and `fog:` (a color, usually
+`background`, that things fade into from halfway to `far`).
+
+`model(mesh, ...)` takes `at:` (`[0, 0, 0]`), `turn:` (degrees around x, y and z, `[pitch, heading,
+roll]`), `scale:` (a number, or `[x, y, z]`), `color:` (for faces without a color of their own; the
+foreground if left out), `image:` (a texture, an `Image` src, laid on by the mesh's texture places, so
+give it `color: white`), `ambient:` (its own; 1 is unlit, for things that glow), `smooth:` (shading
+across faces or face by face) and `twoSided: true` (draws faces turned away too).
+
+**Meshes** are values made once, in a top-level let, and drawn as often as wanted: `cube()`,
+`sphere(n)` (`n` segments around, 16), `cylinder(n)`, `cone(n)`, `plane(n)` (a square on the ground of
+`n` x `n` cells), `terrain(heights, colors)` (ground from rows of heights, one unit apart),
+`mesh(points, faces, colors)` (your own: `[x, y, z]` points, faces of three or more point numbers
+counterclockwise from outside) and `parseObj(text, materials)` (a Wavefront OBJ file's text, from
+`file(...)` or `http(...)`; `materials` maps its `usemtl` names to colors). A mesh has up to 65536
+triangles; a `model` of `null` (a file still loading) draws nothing.
+
+**Vector maths** for games: `dist(a, b)` (how far apart two points are; `dist(v)` a vector's length),
+`dot(a, b)`, `cross(a, b)`, `norm(v)`, `turn(v, [pitch, heading, roll])` (turns a vector as `turn:`
+turns a model) and `project(point, camera, width, height)`, where a point shows on a Canvas that size,
+`{x, y, depth}`, or `null` behind the camera.
+
+There's no depth buffer: within one model the order is right from any side, but between models
+triangles are sorted by their distance from the camera, so keep models apart, and draw the ground in a
+scene of its own first, what stands on it in a second with the same camera. One scene draws at most
+60000 triangles a frame.
 
 ## Shader
 
@@ -537,6 +606,50 @@ widget "shell" {
   use `"btop; exec bash"` to fall back to a shell.
 - `padding: 0` lets the terminal fill the tile's frame.
 
+## Browser
+
+A web page inside the tile, drawn by Android's own WebView, so it needs no Linux (owl 18):
+
+```owl
+widget "lobsters" {
+  size: 4x4
+  padding: 0
+  meta { owl: 18 }
+  state title = ""
+  Column {
+    Row {
+      gap: 8
+      Button { text: "‹"; onTap: web("back") }
+      Text { text: title; style: muted; maxLines: 1; weight: 1 }
+    }
+    Browser { url: "https://lobste.rs/"; zoom: 0.9; weight: 1; onTitle: title = value }
+  }
+}
+```
+
+- The page loads over https, from a host written out in the file: `"https://example.com/post/${id}"`.
+  `http://`, `file:`, `content:`, `javascript:` and `data:` don't compile, and a value can't be the host.
+  A link in the page to one of those loads nothing; one tapped in the page that another app takes
+  (`tel:`, `mailto:`) opens that app. The store lists the page as `browser GET https://…`.
+- Script is off unless the node says `js: true`, and DOM storage comes with it. Many sites need it. A
+  page gets no JavaScript bridge, can't reach the phone's files, opens no second window, and plays no
+  sound before a tap. An https page can't pull in `http://` either.
+- `zoom` is the page's text size, 1 by default and kept between 0.5 and 3.
+- The tile is inert until tapped, so swipes still turn pages and a long press still lifts it. Tapping
+  it gives the page its touches (a tap, a scroll, a pinch) until Back, which first goes back in the
+  page's history, or until home is covered by an app or the drawer.
+- `onNavigate` gets the `value` of each page it goes to, `onTitle` its title, and `onProgress` how
+  much has loaded, 0 to 1. `web("back")`, `"forward"`, `"reload"` and `"stop"` steer every Browser in
+  the file; `web(...)` in a file without one doesn't compile.
+- Two Browsers at most in a file. A Browser goes on a widget's tile, not in a `screen { }`, and not
+  inside a `for` or a component: its page belongs to the node. To show one of several pages, let a
+  state choose the url: `url: tab == "news" ? "https://lobste.rs/" : "https://example.com/"`. A tile
+  with a Browser and no `screen { }` doesn't open full screen.
+- The page keeps its place while the tile is off screen. It starts again when its `url`, `js` or
+  `zoom` changes, and ends with the widget. While the launcher is behind another app its script waits.
+- Browser tiles aren't previewed; `owl-check` says so in place of a picture. Every Browser shares one
+  WebView profile, so signing in in one signs in the rest.
+
 ## From scripts
 
 Anything in this system (a script, a cron job, a pacman hook, an agent) can reach a running widget:
@@ -563,6 +676,146 @@ widget "build" {
   }
 }
 ```
+
+## Web APIs
+
+`http(...)` sources only read. For the rest of a web API (signing in, saving a change) a handler sends
+with `post(url, body, headers)` (owl 12). It goes out from Android, so it needs no Linux, once per tap,
+and is listed for review as `http POST https://…`:
+
+```owl
+widget "todo" {
+  meta { owl: 12 }
+  state added = null
+  source items = http("https://api.example.com/items") json
+  on added { notify("todo", added.ok ? "added" : "couldn't add: ${added.code}") }
+  Column {
+    for i in items ?? [] { Text { text: i.title } }
+  }
+  screen {
+    Input { placeholder: "add…"; clear: true; onSubmit: added = post("https://api.example.com/items", {title: value}) }
+  }
+}
+```
+
+`method: "PUT"` replaces what's at the URL, `method: "PATCH"` changes some of its fields and
+`method: "DELETE"` removes it, each like a POST otherwise; a DELETE goes without a body unless it's given
+one. Of two posts into the same state, the last one's answer lands. A redirect to another server never
+gets the body, and one from https down to http is never followed.
+
+### Tokens and passwords
+
+Whenever a widget needs an API key, a token or a password, keep it in a `secret` state, never in a
+plain or `persist` one (owl 12). A secret is kept across restarts encrypted with a key that never leaves
+the phone, in a file of its own beside the widget's `persist` values, so Linux, a backup or a shared
+copy of the widget never holds it. Never write a token into the file itself either: ask for it with an
+`Input` whose `password: true` shows dots.
+
+The compiler lets a secret go only into `http(...)`'s and `post(...)`'s headers and `post`'s body
+(through anything there, like `upper(...)`), written out at each call, since a `let` can't hold it, and
+into `token == null`, `token != null` or `token != ""` to see whether it's set. Showing it, putting it in
+a URL, a command or a notification, copying it, a trigger on it or assigning it to another state is a
+compile error. A handler may set it: `token = value` from the Input, `token = null` to sign out;
+`owl-send` can't, so owl-check's preview shows the widget signed out, and the user types the token in on
+the phone. The server a secret goes to is written out in the URL, not taken from a value, and it's an
+`https://` one. Errors never quote it.
+
+```owl
+widget "nas" {
+  meta { owl: 12 }
+  state token = null secret
+  source files = http(token == null ? null : "https://nas.example.com/api/files", {Authorization: "Bearer ${token}"}) json
+  Column {
+    if token == null {
+      Text { text: "Sign in"; onTap: screen() }
+    } else {
+      for f in files ?? [] { Text { text: f.name } }
+    }
+  }
+  screen {
+    Input { placeholder: "API token"; password: true; onSubmit: { token = value; close() } }
+    Text { text: "Sign out"; style: muted; onTap: token = null }
+  }
+}
+```
+
+Gate the source on the token with a `null` URL, as above: without it, the source asks right away with
+`Bearer …` (null as text) and fails. A user name that isn't secret can sit in a plain `persist` state
+next to a secret password. A secret is kept for the servers it was typed in for: when the file changes
+to send it to another one, or no longer calls it `secret`, the widget starts without it and asks again.
+
+### A server's own certificate
+
+A server on your network with a certificate of its own (self-signed, as a NAS, a router or a desktop app
+makes one) isn't trusted by Android. `pin:` on `http(...)`, `post(...)` or `ws(...)` trusts that one
+certificate, by its SHA-256, and nothing else, at whatever address it answers (owl 17):
+
+```owl
+widget "pc" {
+  meta { owl: 17 }
+  source pc = http("https://192.168.1.20:8759/api/status", {}, pin: "3F:A1:5C:0B:6E:2D:88:41:9A:C7:13:F0:52:BE:64:D9:07:A3:1E:C8:95:4F:2B:D6:70:18:E3:AC:59:06:B4:9C") every 10s json
+  Text { text: pc.hostname ?? "…" }
+}
+```
+
+The pin is what `openssl x509 -noout -fingerprint -sha256 -in cert.pem` prints, colons or not, and it
+can be a value, kept in a `persist` state. A server showing any other certificate fails with an error
+that says the SHA-256 it showed. A pinned request follows no redirects.
+
+### WebSockets
+
+A server that pushes what changes, like a home's lights, a price or a terminal, talks over a WebSocket.
+`ws(url)` is a source whose value is the server's latest message (owl 17); `send(source, message)` talks
+back on the same connection. It connects from Android while the widget's page shows (or its screen is
+open), closes when it doesn't, connects again when its URL, headers or pin change, and after it drops
+waits a second, then longer each time it fails, up to a minute. At most 8 are open at once, all
+widgets together. The URL is listed for review as `websocket wss://…`, and `pin:` trusts a server's
+own certificate as it does for `http`. Messages are text; a server's binary ones are skipped, and the
+widget says so. A server that speaks a subprotocol gets it as a header,
+`ws(url, {"Sec-WebSocket-Protocol": "graphql-transport-ws"})`.
+
+The value is the latest message, so it's what to show when each message says the whole state. When
+each one says what changed, an event or one line of a chat, `on x each { }` runs for every message, in
+the order they came, repeats too, with `value` the message; it may run 100 times a second, and a
+widget that can't keep up with 256 waiting loses the oldest. Answer a server's greeting there, too:
+
+```owl
+widget "home" {
+  meta { owl: 17 }
+  state token = null secret
+  state lights = 0
+  source ha = ws(token == null ? null : "wss://home.example.com/api/websocket") json status
+  on ha each {
+    if value.type == "auth_required" { send(ha, {type: "auth", access_token: token}) }
+    if value.type == "auth_ok" { send(ha, {id: 1, type: "subscribe_events", event_type: "state_changed"}) }
+    if value.type == "event" { lights = lights + 1 }
+  }
+  Column {
+    if token == null {
+      Text { text: "Sign in"; onTap: screen() }
+    } else {
+      Text { text: ha.open ? "${lights} changes" : (ha.err != "" ? ha.err : "connecting…") }
+    }
+  }
+  screen { Input { placeholder: "access token"; password: true; onSubmit: { token = value; close() } } }
+}
+```
+
+`when x.open { send(x, …) }` greets each new connection instead, for a server that waits to be spoken
+to first. With `status`, the source is `{out, open, err}`: `out` the last message, kept while it
+reconnects, `open` whether it's connected now, and `err` why it last failed (a refusal, a certificate,
+the server closing it with a code of its own). A secret goes into its headers or `send`'s message,
+and only to a `wss://` server.
+
+## Versions
+
+`meta { owl: N }` is checked first: a launcher that has less than `N` asks to be updated. Then every
+feature the widget uses must be at or below `N`; the Declarations table lists which needs what. Levels 1
+to 7 are the same as in Omalauncher, the launcher Pilot OS comes from; 8 and 9 are Pilot OS's own
+(calendar, sheets) and differ from Omalauncher's 8 and 9. From 10 on, a feature taken from Omalauncher
+keeps the level it has there, so a widget from Omalauncher's store that declares `owl: 12` for a secret
+means the same here. Levels with nothing listed (10, 11, 13 to 16, 19 to 21 and 23 to 28 so far) are Omalauncher features Pilot OS
+doesn't have: a widget using one fails to compile on that feature's name, and the store leaves it out.
 
 ## Without Linux
 

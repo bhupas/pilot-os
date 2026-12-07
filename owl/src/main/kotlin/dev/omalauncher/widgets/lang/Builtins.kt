@@ -78,7 +78,7 @@ object Builtins {
     val constants = mapOf("pi" to Num(PI), "transparent" to Col(null, 0))
 
     /** Handler-only calls; they reach [Host.act]. */
-    val actions = mapOf("terminal" to 1..2, "app" to 1..1, "run" to 1..1, "url" to 1..1, "launcher" to 1..1, "refresh" to 0..1, "media" to 1..1, "androidApp" to 1..1, "copy" to 1..1, "notify" to 1..2, "volume" to 1..1, "notification" to 2..2, "screen" to 0..0, "close" to 0..0, "torch" to 1..1, "share" to 1..1, "haptic" to 0..0, "addEvent" to 2..5, "editEvent" to 3..5, "deleteEvent" to 1..1)
+    val actions = mapOf("terminal" to 1..2, "app" to 1..1, "run" to 1..1, "url" to 1..1, "launcher" to 1..1, "refresh" to 0..1, "media" to 1..1, "androidApp" to 1..1, "copy" to 1..1, "notify" to 1..2, "volume" to 1..1, "notification" to 2..2, "screen" to 0..0, "close" to 0..0, "torch" to 1..1, "share" to 1..1, "haptic" to 0..0, "addEvent" to 2..5, "editEvent" to 3..5, "deleteEvent" to 1..1, "send" to 2..2, "web" to 1..1, "calls" to 1..2, "sms" to 1..3)
 
     private fun lst(items: List<Value>) = Lst(if (items.size > MAX_LIST) items.subList(0, MAX_LIST) else items)
 
@@ -540,7 +540,9 @@ object Builtins {
             "tween" to Builtin(0, 2) { a -> Obj(mapOf("type" to Str("tween"), "duration" to n(a.num(0, 0.3)), "easing" to Str(if (a.size > 1) a.str(1) else "ease"))) },
             "linear" to Builtin(5, 5) { a -> gradient(false, a, 4) },
             "radial" to Builtin(4, 4) { a -> gradient(true, a, 3) },
-        ) + numeric1.filterKeys { it != "round" }.mapValues { (_, f) -> math(f::of) }
+        ) + numeric1.filterKeys { it != "round" }.mapValues { (_, f) -> math(f::of) } +
+            // owl 22: meshes and vector maths for 3D.
+            Meshes.builtins
 
     /** `a.b` on objects, `list.0` on lists, `len` on anything. Missing is null, never an error. */
     fun member(

@@ -183,6 +183,8 @@ sealed interface Decl {
         override val pos: Int,
         /** `persist`: the value survives restarts. */
         val persist: Boolean = false,
+        /** `secret`: survives restarts encrypted, and only goes into requests (owl 12). */
+        val secret: Boolean = false,
     ) : Decl
 
     class Let(
@@ -222,6 +224,8 @@ sealed interface Decl {
         val expr: Expr,
         val stmts: List<Stmt>,
         override val pos: Int,
+        /** `on x each { }`: for every message of the ws(...) source `x` (owl 17). */
+        val each: Boolean = false,
     ) : Decl {
         override val name get() = kind
     }

@@ -450,6 +450,23 @@ private fun Element(
                 TerminalView(term, mod.then(if (sized) Modifier else Modifier.fillMaxSize()))
             }
         }
+        "Browser" -> {
+            val url = p.observe("url")?.takeIf { it != Null }?.toString()
+            // Script off unless the node asks: it's what makes a page able to do anything on its own.
+            val js = p.observe("js")?.truthy == true
+            // A NaN or negative zoom throws as the page's text size is worked out.
+            val zoom = p.observe("zoom")?.num()?.takeIf { it.isFinite() && it > 0 } ?: 1.0
+            if (url != null) {
+                val page = remember(el, url, js, zoom) { inst.browser(el, url, js, zoom) }
+                BrowserView(
+                    page,
+                    mod.then(if (sized) Modifier else Modifier.fillMaxSize()),
+                    onTitle = el.handlers["onTitle"]?.let { a -> { v: String -> a.run(p.env, listOf(Str(v))) } },
+                    onNavigate = el.handlers["onNavigate"]?.let { a -> { v: String -> a.run(p.env, listOf(Str(v))) } },
+                    onProgress = el.handlers["onProgress"]?.let { a -> { v: Double -> a.run(p.env, listOf(Num(v))) } },
+                )
+            }
+        }
     }
 }
 
@@ -665,7 +682,7 @@ private fun TextNode(
                     "mono" -> AdwaitaMono
                     else -> if (sans(p)) GoogleSans else AdwaitaMono
                 },
-            fontSize = p.observe("fontSize")?.num()?.sp ?: base.fontSize,
+            fontSize = textUnit(p.observe("fontSize")) ?: base.fontSize,
             fontWeight = if (p.observe("bold")?.truthy == true) FontWeight.Bold else null,
             fontStyle = if (p.observe("italic")?.truthy == true) FontStyle.Italic else null,
             textAlign =
@@ -693,6 +710,9 @@ private fun TextNode(
         color = ColorProducer { color() },
     )
 }
+
+/** A size in sp, within bounds: a NaN one (sqrt of a negative, "NaN" from a command) throws as text is laid out. */
+internal fun textUnit(v: Value?) = v?.num()?.takeIf { it.isFinite() }?.coerceIn(-1000.0, 1000.0)?.sp
 
 /** Screens read like GTK apps, and from owl 8 tiles do too; older widgets keep the mono they were laid out in. */
 @Composable

@@ -54,6 +54,9 @@ import dev.omalauncher.widgets.runtime.Alarm
 import dev.omalauncher.widgets.runtime.Media
 import dev.omalauncher.widgets.runtime.Modes
 import dev.omalauncher.widgets.runtime.Notifications
+import dev.omalauncher.widgets.runtime.PhoneCalls
+import dev.omalauncher.widgets.runtime.PhoneSms
+import dev.omalauncher.widgets.runtime.SecretBox
 import dev.omalauncher.widgets.runtime.Services
 import dev.omalauncher.widgets.runtime.Streams
 import dev.omalauncher.widgets.runtime.Volume
@@ -76,14 +79,28 @@ import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import javax.net.ssl.HttpsURLConnection
+import kotlin.concurrent.thread
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.suspendCancellableCoroutine
+import dev.omalauncher.WebSocket
+import dev.omalauncher.pin
+import dev.omalauncher.widgets.lang.Pins
 
 private const val MAX_HTTP_BYTES = 1 shl 20
 private const val MAX_REDIRECTS = 5
+
+/** Open at once, all widgets together. */
+private const val MAX_WEBSOCKETS = 8
 private val REDIRECTS = setOf(301, 302, 303, 307, 308)
 private const val NOTIFY_CHANNEL = "widgets"
 
 /** Actions that leave the widget's sources as they were, so no refresh follows them. */
-private val UNCHANGING = setOf("haptic", "copy", "notify", "share")
+private val UNCHANGING = setOf("haptic", "copy", "notify", "share", "calls", "sms")
 
 /** The phone's calendars an event can be added to. */
 private val WRITABLE = "${CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL} >= ${CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR} AND ${CalendarContract.Calendars.VISIBLE} = 1"
@@ -111,6 +128,11 @@ class WidgetServices(
     private val volume = Volume(context)
     private val alarm = Alarm(context)
     private val modes = Modes(context)
+    private val calls = PhoneCalls(context)
+    private val sms = PhoneSms(context)
+
+    /** Asks Android for leave to read the contacts, for calls("request") and sms("request"); set by the UI. */
+    var askContacts: (() -> Unit)? = null
 
     /** Opens launcher screens ("style" or "themes", "agents", "drawer"); set by the UI. */
     var launcherAction: ((String) -> Unit)? = null
@@ -152,6 +174,8 @@ class WidgetServices(
             "alarm" -> alarm.value()
             "modes" -> modes.value()
             "calendar" -> calendar()
+            "calls" -> calls.value()
+            "sms" -> sms.value()
             else -> throw WidgetError("unknown android source $name")
         }
 
@@ -187,6 +211,27 @@ class WidgetServices(
                     }
                 }
                     // Two months of events is too slow a query for the main thread: the page would stutter as it comes on screen.
+                    .flowOn(Dispatchers.IO)
+                    .distinctUntilChanged()
+            // Again when a contact changes and when leave to read them is given.
+            "calls", "sms" ->
+                callbackFlow {
+                    val read = { trySend(if (name == "calls") calls.value() else sms.value()) }
+                    val observer =
+                        object : ContentObserver(null) {
+                            override fun onChange(selfChange: Boolean) {
+                                read()
+                            }
+                        }
+                    // Android on some phones refuses to observe the contacts without the permission.
+                    runCatching { context.contentResolver.registerContentObserver(android.provider.ContactsContract.Contacts.CONTENT_URI, true, observer) }
+                    val asked = launch { contactsAccess.collect { read() } }
+                    awaitClose {
+                        asked.cancel()
+                        context.contentResolver.unregisterContentObserver(observer)
+                    }
+                }
+                    // Thousands of contacts are too slow a query for the main thread.
                     .flowOn(Dispatchers.IO)
                     .distinctUntilChanged()
             "battery" ->
@@ -497,6 +542,19 @@ class WidgetServices(
             "addEvent" -> addEvent(arg, args.getOrNull(1), args.getOrNull(2), args.getOrNull(3), args.getOrNull(4))
             "editEvent" -> editEvent(args)
             "deleteEvent" -> deleteEvent(args[0])
+            // Only what the user finishes: the dialer with the number in, the messaging app with the text in.
+            "calls" ->
+                when (arg) {
+                    "request" -> askContacts()
+                    "call", "open" -> calls.call(args.getOrNull(1))
+                    "contact" -> calls.contact(args.getOrNull(1))
+                }
+            "sms" ->
+                when (arg) {
+                    "request" -> askContacts()
+                    "send" -> sms.compose(args.getOrNull(1), args.getOrNull(2))
+                    "open" -> sms.compose(args.getOrNull(1), null)
+                }
             // A widget's own taps are small steps (settings › gestures › haptics).
             "haptic" -> if (dev.omalauncher.ui.Haptics.allowed(small = true)) view?.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         }
@@ -521,26 +579,49 @@ class WidgetServices(
         url: String,
         headers: Map<String, String>,
         timeoutSeconds: Int,
+        body: ByteArray?,
+        method: String,
+        pin: String?,
     ): ShellResult =
         withContext(Dispatchers.IO) {
             if (!url.startsWith("https://") && !url.startsWith("http://")) return@withContext ShellResult("", "not an http(s) URL: $url", -1)
+            val pinned =
+                pin?.let {
+                    if (!url.startsWith("https://")) return@withContext ShellResult("", "pin: needs an https:// URL: $url", -1)
+                    Pins.normalize(it) ?: return@withContext ShellResult("", "pin: isn't a SHA-256 (64 hex digits): $it", -1)
+                }
             try {
                 val start = URL(url)
                 var target = start
+                var sendMethod = if (body != null) method else "GET"
+                var sendBody = body
                 // Followed here rather than by HttpURLConnection, which would take the widget's headers (an API key, a
                 // secret) along to whatever server a redirect names: they go only to the server the widget wrote out.
                 repeat(MAX_REDIRECTS + 1) {
                     val connection = target.openConnection() as HttpURLConnection
                     try {
                         connection.instanceFollowRedirects = false
+                        if (pinned != null) (connection as HttpsURLConnection).pin(pinned)
                         connection.connectTimeout = timeoutSeconds * 1000
                         connection.readTimeout = timeoutSeconds * 1000
                         connection.setRequestProperty("User-Agent", "pilot-os-widgets")
                         if (origin(target) == origin(start)) headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
+                        connection.requestMethod = sendMethod
+                        // A DELETE usually has no body, and some servers refuse one.
+                        sendBody?.takeIf { sendMethod != "DELETE" || it.isNotEmpty() }?.let { bytes ->
+                            connection.doOutput = true
+                            connection.setFixedLengthStreamingMode(bytes.size)
+                            connection.outputStream.use { it.write(bytes) }
+                        }
                         val code = connection.responseCode
                         val location = connection.getHeaderField("Location")
                         if (code in REDIRECTS && location != null) {
-                            target = redirect(target, URL(target, location))
+                            // The pin is for this one server; wherever else it points isn't known to be it.
+                            if (pinned != null) return@withContext ShellResult("", "a pinned request was redirected (to $location), not followed", -1)
+                            val next = redirect(code, target, URL(target, location), sendMethod, sendBody)
+                            target = next.url
+                            sendMethod = next.method
+                            sendBody = next.body
                             return@repeat
                         }
                         val stream = if (code >= 400) connection.errorStream else connection.inputStream
@@ -554,8 +635,67 @@ class WidgetServices(
                 ShellResult("", "too many redirects", -1)
             } catch (e: IOException) {
                 ShellResult("", e.message ?: e.toString(), -1)
+            } catch (e: IllegalArgumentException) {
+                // A header Android won't send: an empty name, a line break or a control character in one.
+                ShellResult("", "a header can't be sent: ${e.message ?: e}", -1)
             }
         }
+
+    override suspend fun webSocket(
+        url: String,
+        headers: Map<String, String>,
+        pin: String?,
+        opened: ((String) -> Boolean) -> Unit,
+        onText: (String) -> Unit,
+        onBinary: () -> Unit,
+    ) {
+        val pinned = pin?.let { Pins.normalize(it) ?: throw IOException("pin: isn't a SHA-256 (64 hex digits): $it") }
+        // Each holds a thread and a connection.
+        if (webSockets.incrementAndGet() > MAX_WEBSOCKETS) {
+            webSockets.decrementAndGet()
+            throw IOException("over $MAX_WEBSOCKETS WebSockets are open at once on the pages around this one")
+        }
+        try {
+            val socket = AtomicReference<WebSocket?>()
+            val gone = AtomicBoolean()
+            suspendCancellableCoroutine { cont ->
+                cont.invokeOnCancellation {
+                    gone.set(true)
+                    socket.get()?.close(1001)
+                }
+                thread(name = "owl-ws", isDaemon = true) {
+                    try {
+                        val ws = WebSocket.connect(url, headers, pinned)
+                        socket.set(ws)
+                        if (gone.get()) return@thread ws.cancel()
+                        // Handlers send on the main thread; WebSocket writes on a thread of its own.
+                        opened(ws::send)
+                        val closed = ws.listen(onText) { onBinary() }
+                        // Going away (a server restarting) or no code is how a connection ends; anything else says why.
+                        if (closed.code !in setOf(1000, 1001, 1005)) {
+                            throw IOException("the server closed it with ${closed.code}" + closed.reason.ifEmpty { null }?.let { ": $it" }.orEmpty())
+                        }
+                        cont.resume(Unit)
+                    } catch (e: Exception) {
+                        cont.resumeWithException(e as? IOException ?: IOException(e.message ?: e.toString(), e))
+                    }
+                }
+            }
+        } finally {
+            webSockets.decrementAndGet()
+        }
+    }
+
+    private val webSockets = AtomicInteger()
+
+    /** Android's question, unless the contacts may be read already. */
+    private fun askContacts() {
+        if (dev.omalauncher.Contacts.granted(context)) contactsAccess.value++ else askContacts?.invoke()
+    }
+
+    override fun seal(plain: ByteArray) = SecretBox.seal(plain)
+
+    override fun unseal(sealed: ByteArray) = SecretBox.unseal(sealed)
 
     private fun copy(text: String) {
         context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("widget", text))
@@ -598,6 +738,9 @@ class WidgetServices(
     companion object {
         /** Bumped when calendar access is granted, so calendar widgets read the events right away. */
         val calendarAccess = MutableStateFlow(0)
+
+        /** Bumped when leave to read the contacts is given, so android.calls and android.sms read them right away. */
+        val contactsAccess = MutableStateFlow(0)
 
         /** The launcher action that asks to write to the calendar, then adds the event waiting for it. */
         const val CALENDAR_WRITE = "calendar:write"
@@ -664,12 +807,27 @@ class WidgetServices(
 /** A URL's scheme, host and port: a redirect that keeps them keeps the widget's headers. */
 internal fun origin(u: URL) = Triple(u.protocol, u.host.lowercase(), if (u.port == -1) u.defaultPort else u.port)
 
-/** Where a redirect from [from] to [to] goes. Throws when it isn't followed: to a URL that isn't http(s), or from https down to http. */
+internal class Redirect(
+    val url: URL,
+    val method: String,
+    val body: ByteArray?,
+)
+
+/**
+ * Where a [code] redirect from [from] to [to] goes, and what's sent there: as browsers do, 303 asks for a GET, as 301
+ * and 302 do for a POST; the others send the same again. Throws when it isn't followed: to a URL that isn't http(s),
+ * from https down to http, or a body (a secret in it, say) to another server than the one the widget wrote out.
+ */
 internal fun redirect(
+    code: Int,
     from: URL,
     to: URL,
-): URL {
+    method: String = "GET",
+    body: ByteArray? = null,
+): Redirect {
     if (to.protocol != "https" && to.protocol != "http") throw IOException("redirected to a URL that isn't http(s), not followed")
     if (from.protocol == "https" && to.protocol == "http") throw IOException("redirected from https to http (${to.host}), not followed")
-    return to
+    if (code == 303 || (code == 301 || code == 302) && method == "POST") return Redirect(to, "GET", null)
+    if (body != null && body.isNotEmpty() && origin(to) != origin(from)) throw IOException("redirected to another server (${to.host}), which would get the request's body: not followed")
+    return Redirect(to, method, body)
 }

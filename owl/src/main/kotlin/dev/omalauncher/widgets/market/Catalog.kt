@@ -44,8 +44,11 @@ data class CatalogEntry(
     val supported get() = owl <= Compiler.LEVEL
 
     /** Runs commands in the guest or installs packages, like [dev.omalauncher.widgets.lang.Program.needsLinux]; http requests don't count. */
-    val needsLinux get() = requires.isNotEmpty() || commands.any { !it.startsWith("http GET ") && !it.startsWith(Compiler.IF_LINUX) }
+    val needsLinux get() = requires.isNotEmpty() || commands.any { c -> NO_LINUX.none { c.startsWith(it) } && !c.startsWith(Compiler.IF_LINUX) }
 }
+
+/** What the compiler lists that Android does on its own, without Linux. */
+private val NO_LINUX = listOf("http ", "websocket ", "browser GET ", "read Android ", "read the phone's calls", "place phone calls", "read your text messages", "send text messages")
 
 object Catalog {
     /**

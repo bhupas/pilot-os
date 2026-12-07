@@ -40,7 +40,13 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import dev.omalauncher.ui.Palette
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.nativeCanvas
 import dev.omalauncher.widgets.lang.Builtins
+import dev.omalauncher.widgets.lang.Camera
+import dev.omalauncher.widgets.lang.Mesh
+import dev.omalauncher.widgets.lang.Meshes
+import dev.omalauncher.widgets.lang.Scene3d
 import dev.omalauncher.widgets.lang.Env
 import dev.omalauncher.widgets.lang.Gradient
 import dev.omalauncher.widgets.lang.Lst
@@ -63,6 +69,21 @@ private const val MAX_ARGS = 8
 /** Plain-color brushes a Canvas keeps between frames. */
 private const val MAX_SOLIDS = 256
 
+/** Where the light of a scene without `light:` comes from: above, to the right, in front. */
+private val DEFAULT_LIGHT = floatArrayOf(0.4f, 1f, 0.6f)
+
+/** What a Canvas keeps between frames for its 3D: the scene's buffers, and its models' images as textures. */
+private class Kept3d {
+    val scene by lazy { Scene3d() }
+    private val shaders = java.util.IdentityHashMap<android.graphics.Bitmap, android.graphics.BitmapShader>()
+    val vertexPaint by lazy { android.graphics.Paint().apply { isFilterBitmap = true } }
+
+    fun shader(bitmap: android.graphics.Bitmap): android.graphics.BitmapShader {
+        if (shaders.size >= MAX_SOLIDS) shaders.clear()
+        return shaders.getOrPut(bitmap) { android.graphics.BitmapShader(bitmap, android.graphics.Shader.TileMode.REPEAT, android.graphics.Shader.TileMode.REPEAT) }
+    }
+}
+
 /**
  * Runs a Canvas's drawing calls in the draw phase only: values they read
  * trigger a redraw, never a recomposition. Coordinates are in dp.
@@ -75,10 +96,11 @@ internal fun CanvasNode(
     val measurer = rememberTextMeasurer(32)
     val inst = p.inst
     val solids = remember { HashMap<Int, SolidColor>() }
+    val kept3d = remember { Kept3d() }
     Canvas(modifier) {
         val d = density
         val env = p.env.child(Num((size.width / d).toDouble()), Num((size.height / d).toDouble()))
-        val painter = Painter(inst, measurer, this, d, solids)
+        val painter = Painter(inst, measurer, this, d, solids, kept3d)
         val started = System.nanoTime()
         try {
             inst.budget.run { scale(d, d, pivot = Offset.Zero) { with(painter) { paint(p.el.children, env) } } }
@@ -98,8 +120,16 @@ private class Painter(
     val density: Float,
     /** Plain-color brushes by ARGB, kept across frames: most ops fill with one of a few colors. */
     val solids: HashMap<Int, SolidColor>,
+    val kept3d: Kept3d,
 ) {
     var ops = 0
+
+    /** The scene(...) whose models are being drawn. */
+    private var scene: Scene3d? = null
+
+    private val at = FloatArray(3)
+    private val turn = FloatArray(3)
+    private val scale3 = FloatArray(3)
 
     /** Each nesting level's op's number arguments; see draw(). */
     private val numbersByDepth = ArrayList<FloatArray>()
@@ -206,9 +236,11 @@ private class Painter(
     ) {
         // The first argument of these is a value (points, text, a src, art); every other one is a number,
         // read straight off the numeric fast path into [v].
-        val values = if (n.op == "path" || n.op == "text" || n.op == "image" || n.op == "sprite") 1 else 0
+        val values = if (n.op == "path" || n.op == "text" || n.op == "image" || n.op == "sprite" || n.op == "scene" || n.op == "model") 1 else 0
         val first = if (values > 0) eval(n.args[0], env) else Null
         for (i in values until n.args.size) v[i] = n.args[i].num(env, 0.0).toFloat()
+        if (n.op == "model") return model(n, env, first)
+        if (n.op == "scene") return scene(n, env, first)
         // Transforms take no paint: skip evaluating it (this runs per op, per frame).
         when (n.op) {
             "translate" -> return translate(v[0], v[1]) { paint(n.children!!, env) }
@@ -264,7 +296,7 @@ private class Painter(
                         TextStyle(
                             color = color,
                             fontFamily = AdwaitaMono,
-                            fontSize = (named["size"]?.num() ?: 13.0).sp,
+                            fontSize = textUnit(named["size"]) ?: 13.sp,
                             fontWeight = if (named["bold"]?.truthy == true) FontWeight.Bold else null,
                         ),
                     )
@@ -334,6 +366,93 @@ private class Painter(
     }
 
     /** An optional number argument: 0 when it's left out. */
+    /**
+     * scene(camera) { model(...) }: the models' triangles, lit, fogged and sorted far to near, drawn at once with
+     * drawVertices, which has no depth buffer. Coordinates are the Canvas's, in dp.
+     */
+    private fun DrawScope.scene(
+        n: WNode.Draw,
+        env: Env,
+        camera: Value,
+    ) {
+        val named = NamedArgs(n.named, env)
+        val s = kept3d.scene
+        val light = named["light"]?.let { Meshes.vec3(it, 0f, FloatArray(3)) } ?: DEFAULT_LIGHT
+        s.begin(Camera.of(camera), size.width / density, size.height / density, light, named["ambient"]?.num()?.toFloat() ?: 0.35f, named["fog"]?.let { Builtins.argb(it, inst) })
+        scene = s
+        try {
+            paint(n.children!!, env)
+        } finally {
+            scene = null
+        }
+        s.finish()
+        if (s.triangles == 0) return
+        drawIntoCanvas { c ->
+            val canvas = c.nativeCanvas
+            val paint = kept3d.vertexPaint
+            for (b in 0 until s.batches) {
+                val t = s.batchTexture[b]
+                paint.shader = if (t >= 0) s.textures[t] as android.graphics.Shader else null
+                val start = s.batchStart[b]
+                canvas.drawVertices(
+                    android.graphics.Canvas.VertexMode.TRIANGLES,
+                    s.batchCount[b] * 6,
+                    s.verts,
+                    start * 6,
+                    // Always given, even untextured (no shader, so they're unused): hwui takes the texture pointer as
+                    // the array's plus the *vertex* offset, so a null array past the first triangle is a native crash.
+                    s.texs,
+                    start * 6,
+                    s.colors,
+                    start * 3,
+                    null,
+                    0,
+                    0,
+                    paint,
+                )
+            }
+            paint.shader = null
+        }
+    }
+
+    /** model(mesh, at:, turn:, scale:, color:, image:, ...): one mesh's triangles, into the scene around it. */
+    private fun model(
+        n: WNode.Draw,
+        env: Env,
+        first: Value,
+    ) {
+        val s = scene ?: return
+        val mesh = first as? Mesh ?: if (first == Null) return else throw WidgetError("model(...) takes a mesh, like cube() or parseObj(text), not ${first.text().take(40)}")
+        val named = NamedArgs(n.named, env)
+        val color = named["color"]?.let { Builtins.argb(it, inst) } ?: Palette.foreground.toArgb()
+        // An OBJ file's materials, a terrain's colors: theme names follow the theme.
+        val palette = if (mesh.palette.isEmpty()) null else IntArray(mesh.palette.size) { Builtins.argb(mesh.palette[it], inst) ?: color }
+        var shader: android.graphics.Shader? = null
+        var tw = 0f
+        var th = 0f
+        named["image"]?.takeIf { it != Null }?.let { src ->
+            inst.image(src.toString())?.asAndroidBitmap()?.let { bitmap ->
+                shader = kept3d.shader(bitmap)
+                tw = bitmap.width.toFloat()
+                th = bitmap.height.toFloat()
+            }
+        }
+        s.add(
+            mesh,
+            Meshes.vec3(named["at"], 0f, at),
+            Meshes.vec3(named["turn"], 0f, turn),
+            Meshes.vec3(named["scale"], 1f, scale3),
+            color,
+            palette,
+            named["ambient"]?.num()?.toFloat() ?: Float.NaN,
+            named["smooth"]?.truthy ?: mesh.smooth,
+            named["twoSided"]?.truthy == true,
+            shader,
+            tw,
+            th,
+        )
+    }
+
     private fun FloatArray.opt(
         n: WNode.Draw,
         i: Int,

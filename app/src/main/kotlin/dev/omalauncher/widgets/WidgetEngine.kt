@@ -119,6 +119,9 @@ class WidgetEngine(
     /** Opens launcher screens ("style" or "themes", "agents", "drawer"); set by the UI. */
     var launcherAction by services::launcherAction
 
+    /** Asks for leave to read the contacts, for a widget's calls("request") or sms("request"); set by the UI. */
+    var askContacts by services::askContacts
+
     /** The home screen's view, for haptic(); set by the UI. */
     var view by services::view
 
@@ -190,7 +193,7 @@ class WidgetEngine(
     fun screenInstance(): Pair<WidgetSpec, WidgetInstance>? {
         val name = openScreen ?: return null
         val spec = specs.firstOrNull { it.file.name == name } ?: return null
-        return instance(spec)?.takeIf { !it.program.terminal }?.let { spec to it }
+        return instance(spec)?.takeIf { !it.program.terminal && !tileOnly(it.program) }?.let { spec to it }
     }
 
     /** The page on screen; widgets on it and its neighbours stay live, the rest pause. */
@@ -398,6 +401,7 @@ class WidgetEngine(
     private fun forget(fileName: String) {
         layout.remove(fileName)
         File(stateDir, "$fileName.json").delete()
+        File(stateDir, "$fileName.secret").delete()
         hashes.remove(fileName)
         File(checkDir, "$fileName.txt").delete()
         File(previewDir, "$fileName.png").delete()
@@ -424,8 +428,11 @@ class WidgetEngine(
         // Its own action when it has one; otherwise every widget opens full screen: its screen { }, or its tile grown
         // to the screen (WidgetScreen). A terminal tile takes its taps itself.
         val onTap = inst.program.onTap
-        if (onTap != null) onTap.run(inst.root, emptyList()) else if (!inst.program.terminal) openScreen = spec.file.name
+        if (onTap != null) onTap.run(inst.root, emptyList()) else if (!inst.program.terminal && !tileOnly(inst.program)) openScreen = spec.file.name
     }
+
+    /** A Browser's page is its tile's: grown to the screen as a widget without a screen { } is, it would show it twice. */
+    private fun tileOnly(program: Program) = program.browser && program.screen == null
 
     /** Signals a change in [dir]; conflated, so a burst of writes reloads once. */
     private val changes = Channel<Unit>(Channel.CONFLATED)
@@ -600,6 +607,7 @@ class WidgetEngine(
                     services,
                     { message -> writeError(spec.file, message, append = true) },
                     File(stateDir, "$name.json"),
+                    File(stateDir, "$name.secret"),
                     onScreen = { open -> if (open) openScreen = name else if (openScreen == name) openScreen = null },
                     linux = { linux },
                 )
@@ -687,7 +695,7 @@ class WidgetEngine(
         if (path in shippedPreviews) return shippedPreviews[path]
         val name = path.substringAfterLast('/')
         val program = runCatching { Compiler.compile(bundledText(path)) }.getOrNull()
-        if (program == null || program.terminal || (program.needsLinux && !linux)) return null.also { shippedPreviews[path] = null }
+        if (program == null || program.terminal || program.browser || (program.needsLinux && !linux)) return null.also { shippedPreviews[path] = null }
         val cells = tileCells(null, program.size)
         val (w, h) = layout.tilePx(cells, context.resources.displayMetrics)
         val dir = File(context.cacheDir, "shipped-previews").apply { mkdirs() }
@@ -731,6 +739,7 @@ class WidgetEngine(
         val skip =
             when {
                 program.terminal -> "Terminal tiles aren't previewed"
+                program.browser -> "Browser tiles aren't previewed"
                 waitsForLinux(spec) -> "it needs Linux, which isn't installed"
                 !missing[name].isNullOrEmpty() -> "it needs ${missing[name]!!.joinToString(" ")}; install with pacman -S --needed"
                 instance(spec) == null -> "it isn't running"
