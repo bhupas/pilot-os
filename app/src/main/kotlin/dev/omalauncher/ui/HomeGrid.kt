@@ -4,6 +4,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.animateIntOffsetAsState
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.snapshotFlow
 import dev.omalauncher.widgets.render.LocalHomeCovered
@@ -823,9 +824,11 @@ private fun DropPreview(
     val cell = arrange.preview ?: return
     val density = LocalDensity.current
     val r = grid.rect(cell)
+    // It slides from cell to cell after the finger rather than jumping.
+    val at by animateIntOffsetAsState(IntOffset(r.left, r.top), Motion.fastSpatial(), label = "drop preview")
     Box(
         Modifier
-            .offset { IntOffset(r.left, r.top) }
+            .offset { at }
             .size(with(density) { r.width.toDp() }, with(density) { r.height.toDp() })
             // Grouping fills more, so it reads as "into" rather than "in place of".
             .frame(2.dp, Palette.accent, Palette.accent.copy(alpha = if (arrange.grouping) 0.35f else 0.12f)),
