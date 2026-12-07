@@ -481,8 +481,7 @@ internal fun PromptBar(
                                 val oneLine = '\n' !in text
                                 when {
                                     e.key == Key.Enter && !e.isShiftPressed -> submit()
-                                    text.isBlank() && panelShown && (e.key == Key.Tab || e.key == Key.DirectionUp) ->
-                                        focusManager.moveFocus(if (e.key == Key.Tab) FocusDirection.Previous else FocusDirection.Up)
+                                    text.isBlank() && panelShown && (e.key == Key.Tab || e.key == Key.DirectionUp) -> focusManager.moveFocus(FocusDirection.Up)
                                     e.key == Key.Tab -> pick(if (e.isShiftPressed) -1 else 1)
                                     e.key == Key.DirectionUp && oneLine -> pick(1)
                                     e.key == Key.DirectionDown && oneLine -> pick(-1)

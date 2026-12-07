@@ -68,6 +68,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -317,7 +318,10 @@ private fun DesktopScreen(
                     // Sinks a little as the app list or a page comes over it, for depth, and rises back as it goes.
                     scaleX = (0.95f + back * 0.05f) * (1f - open * 0.06f) * (1f - pageDepth.value * PAGE_DEPTH)
                     scaleY = scaleX
-                }.safePadding(),
+                }.safePadding()
+                // Faded out under the app list, it's still there: keys stay in the list rather than reaching it.
+                .focusProperties { onEnter = { if (state.drawer.value > 0f) cancelFocusChange() } }
+                .focusGroup(),
         ) {
             // Linux setup while it runs, or why it stopped: above every home style and page, until it's done.
             SetupCard(runtime, onOpen = { state.linuxOpen = true }, Modifier.padding(horizontal = 12.dp).padding(top = 8.dp, bottom = 4.dp))
