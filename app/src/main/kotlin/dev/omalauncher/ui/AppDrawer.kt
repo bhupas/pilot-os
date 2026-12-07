@@ -779,7 +779,8 @@ internal fun AppPanel(
                             }
                         }.clip(RoundedCornerShape(BarCorner)),
                 ) {
-                    Glass()
+                    // The blur under where it comes to rest, sliding up with it: not blurred again every frame of the way.
+                    Glass(drift = { Offset(0f, ((1f - rise()) * state.panelHeight).roundToInt().toFloat()) })
                     // The sheets' handle, as they have it: the list is one of them, and a drag on it brings the list down.
                     Box(
                         Modifier
