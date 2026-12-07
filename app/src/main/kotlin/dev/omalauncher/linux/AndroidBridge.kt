@@ -8,6 +8,7 @@ import dev.omalauncher.widgets.runtime.Modes
 import dev.omalauncher.widgets.runtime.Volume
 import dev.omalauncher.widgets.runtime.Media
 import dev.omalauncher.widgets.runtime.Notifications
+import dev.omalauncher.widgets.runtime.extraText
 import dev.omalauncher.ui.ASSISTANT
 import android.os.SystemClock
 import dev.omalauncher.widgets.runtime.MediaListener
@@ -291,14 +292,13 @@ class AndroidBridge(
                 ""
             } else {
                 "\nalso ongoing, which can't be cleared: " +
-                    kept.joinToString("; ") { "${appLabel(it.packageName)}: ${it.notification.extras.getCharSequence(Notification.EXTRA_TITLE) ?: ""}".trimEnd(':', ' ') }
+                    kept.joinToString("; ") { "${appLabel(it.packageName)}: ${it.extraText(Notification.EXTRA_TITLE).orEmpty()}".trimEnd(':', ' ') }
             }
         if (shown.isEmpty()) return 0 to "no notifications$tail"
         return 0 to
             shown.take(40).withIndex().joinToString("\n", postfix = tail) { (i, n) ->
-                val extras = n.notification.extras
-                val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
-                val text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
+                val title = n.extraText(Notification.EXTRA_TITLE).orEmpty()
+                val text = (n.extraText(Notification.EXTRA_BIG_TEXT) ?: n.extraText(Notification.EXTRA_TEXT)).orEmpty()
                 // What can be done with it: answered (reply), and its own buttons.
                 val actions = n.notification.actions.orEmpty().map { a -> if (canReply(a)) "reply" else a.title?.toString().orEmpty() }.filter { it.isNotBlank() }
                 ("[${i + 1}] ${clockTime(n.postTime)}\t${appLabel(n.packageName)}\t$title\t$text" + if (actions.isEmpty()) "" else "\t(${actions.joinToString(" · ")})").replace("\n", " ")
@@ -352,7 +352,7 @@ class AndroidBridge(
         val app = appLabel(sbn.packageName)
         val action = sbn.notification.actions?.firstOrNull(::canReply)
             ?: return 1 to "android: the notification from $app can't be answered from the shade; open it (android notification ${args.first()} open)"
-        val who = sbn.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.takeIf { it.isNotBlank() } ?: app
+        val who = sbn.extraText(Notification.EXTRA_TITLE) ?: app
         // Notifications are written by others: what they say could ask the agent to send things. The user decides.
         confirm("Send \"$text\" to $who ($app)?")?.let { return 1 to it }
         val intent = Intent().addFlags(Intent.FLAG_RECEIVER_FOREGROUND)

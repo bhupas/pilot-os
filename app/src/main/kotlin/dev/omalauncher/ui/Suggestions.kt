@@ -8,6 +8,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.platform.LocalContext
 import dev.omalauncher.widgets.runtime.MediaListener
+import dev.omalauncher.widgets.runtime.extraText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -208,9 +209,7 @@ private fun suggestionContext(
             },
         alarmSoon = context.getSystemService(AlarmManager::class.java).nextAlarmClock?.triggerTime?.let { it - now < 12 * 3_600_000L } == true,
         missedCall =
-            shade.firstOrNull { it.notification.category == Notification.CATEGORY_MISSED_CALL }?.notification?.extras?.let { x ->
-                (x.getCharSequence(Notification.EXTRA_TEXT) ?: x.getCharSequence(Notification.EXTRA_TITLE))?.toString()?.takeIf { it.isNotBlank() }
-            },
+            shade.firstOrNull { it.notification.category == Notification.CATEGORY_MISSED_CALL }?.let { it.extraText(Notification.EXTRA_TEXT) ?: it.extraText(Notification.EXTRA_TITLE) },
         rain = rain,
     )
 }
@@ -232,9 +231,8 @@ private fun newestMessage(
             .filter { now - it.postTime < 2 * 3_600_000L }
             .filter { n -> n.notification.actions.orEmpty().any { a -> a.remoteInputs?.any { it.allowFreeFormInput } == true } }
             .maxByOrNull { it.postTime } ?: return null
-    val extras = sbn.notification.extras
-    val who = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.takeIf { it.isNotBlank() } ?: return null
+    val who = sbn.extraText(Notification.EXTRA_TITLE) ?: return null
     val pm = context.packageManager
     val app = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(sbn.packageName, 0)).toString() }.getOrDefault(sbn.packageName)
-    return Triple(who, app, extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty())
+    return Triple(who, app, sbn.extraText(Notification.EXTRA_TEXT).orEmpty())
 }

@@ -35,9 +35,9 @@ class Notifications(
         return all.filter { it.notification.flags and hidden == 0 && (title(it) != null || text(it) != null) }.sortedByDescending { it.postTime }
     }
 
-    private fun title(sbn: StatusBarNotification) = sbn.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.takeIf { it.isNotBlank() }
+    private fun title(sbn: StatusBarNotification) = sbn.extraText(Notification.EXTRA_TITLE)
 
-    private fun text(sbn: StatusBarNotification) = sbn.notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() }
+    private fun text(sbn: StatusBarNotification) = sbn.extraText(Notification.EXTRA_TEXT)
 
     fun value(): Value {
         val available = media.granted && MediaListener.connected != null
@@ -89,3 +89,11 @@ class Notifications(
         private const val MAX_ITEMS = 50
     }
 }
+
+/**
+ * Extra [name] of a notification as text, or null when it's blank or can't be
+ * read: another app's extras can fail to unparcel, which throws. Such a
+ * notification has no title or text, so widgets don't list it.
+ */
+internal fun StatusBarNotification.extraText(name: String): String? =
+    runCatching { notification.extras.getCharSequence(name) }.getOrNull()?.toString()?.takeIf { it.isNotBlank() }
