@@ -87,16 +87,7 @@ class WebAppActivity : ComponentActivity() {
             FrameLayout(this).apply {
                 setBackgroundColor(background)
                 addView(web)
-                setOnApplyWindowInsetsListener { v, insets ->
-                    if (Build.VERSION.SDK_INT >= 30) {
-                        val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
-                        v.setPadding(i.left, i.top, i.right, i.bottom)
-                    } else {
-                        @Suppress("DEPRECATION")
-                        v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
-                    }
-                    insets
-                }
+                padForBarsAndKeyboard()
             }
         setContentView(root)
         onBackPressedDispatcher.addCallback(
@@ -377,6 +368,19 @@ class WebAppActivity : ComponentActivity() {
         }
     }
 }
+
+/** Pads the view by the system bars and the keyboard, so a page sits between the bars and above the keyboard. */
+internal fun android.view.View.padForBarsAndKeyboard() =
+    setOnApplyWindowInsetsListener { v, insets ->
+        if (Build.VERSION.SDK_INT >= 30) {
+            val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
+            v.setPadding(i.left, i.top, i.right, i.bottom)
+        } else {
+            @Suppress("DEPRECATION")
+            v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+        }
+        insets
+    }
 
 /** `pilot.run(command)`, a promise of `{code, out}`, over the bridge's callbacks; `pilot.toast(text)`. */
 private const val APP_JS =

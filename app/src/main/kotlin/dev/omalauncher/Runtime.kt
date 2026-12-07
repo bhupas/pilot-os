@@ -146,6 +146,7 @@ class Runtime(
             LauncherData.GUEST_MANIFEST,
             listOf(
                 { defaultApps(proot.applications) },
+                { dev.omalauncher.linux.vsCodeWeb(proot) },
                 { rootFlags(proot.home) },
                 { bundledIcons(context, proot.home) },
                 proot::managed,

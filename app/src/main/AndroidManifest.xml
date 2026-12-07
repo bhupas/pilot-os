@@ -140,6 +140,15 @@
             </intent-filter>
         </activity-alias>
 
+        <!-- A server in Linux on the phone's loopback (VS Code's serve-web), drawn on the GPU (LocalWebActivity). -->
+        <activity
+            android:name=".LocalWebActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode"
+            android:documentLaunchMode="intoExisting"
+            android:exported="false"
+            android:resizeableActivity="true"
+            android:theme="@style/Theme.Omalauncher.Window"
+            android:windowSoftInputMode="adjustResize" />
         <!-- Web apps agents make, each as its own app in Recents (WebAppActivity). -->
         <activity
             android:name=".WebAppActivity"

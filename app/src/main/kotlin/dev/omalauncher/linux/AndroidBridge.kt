@@ -161,6 +161,7 @@ class AndroidBridge(
             "folder" -> onMain { folder(rest) }
             "open" -> open(rest.joinToString(" "))
             "webapp" -> webApp(cwd, rest.firstOrNull())
+            "web" -> web(rest.firstOrNull(), rest.drop(1).joinToString(" ").ifBlank { null })
             // The service writes the picture where the guest asked, through the host path.
             "screenshot" -> screen("screenshot", listOf(guestFile(cwd, rest.firstOrNull() ?: "/tmp/screen.png")?.path ?: return 1 to "android: that path is out of Linux"))
             // Straight to the phone, without reading or tapping the screen: quicker, and nothing to miss.
@@ -229,6 +230,16 @@ class AndroidBridge(
         if (proot.guestFile("$dir/index.html")?.isFile != true) return 1 to "android: no index.html in $dir"
         dev.omalauncher.WebAppActivity.open(context, dir.trimEnd('/'))
         return withScreen("opened $dir")
+    }
+
+    /** Opens a server on the phone itself (VS Code's, see VsCodeWeb.kt) in a window Android draws on the GPU. */
+    private fun web(
+        url: String?,
+        name: String?,
+    ): Pair<Int, String> {
+        val uri = url?.let(Uri::parse)?.takeIf(dev.omalauncher.LocalWebActivity::isLocal) ?: return 2 to "usage: android web <http://127.0.0.1:port/…> [name]"
+        dev.omalauncher.LocalWebActivity.open(context, uri, name)
+        return 0 to "opened ${uri.host}:${uri.port}"
     }
 
     /** Sets an alarm in the clock app, as its own "set an alarm" does: `alarm 7:30 [label]`. */
@@ -887,6 +898,7 @@ class AndroidBridge(
                                       folder out <app>..., folder sort
               open <name|package>     open an app
               webapp <dir>            open the web app in dir (index.html) as the app list does
+              web <url> [name]        open a server on this phone (http://127.0.0.1:port/…) in its own window
               screen                  what's on screen: numbered elements, their text, position and what they do
               tap <n>|<text>|<x> <y>  tap element n from the last screen, the first element showing text, or a point
               tap --text <text>       tap by text that is a number ("2" on a keypad)
