@@ -147,6 +147,7 @@ class Runtime(
             listOf(
                 { defaultApps(proot.applications) },
                 { dev.omalauncher.linux.vsCodeWeb(proot) },
+                { dev.omalauncher.linux.firefoxDefaults(proot) },
                 { rootFlags(proot.home) },
                 { bundledIcons(context, proot.home) },
                 proot::managed,

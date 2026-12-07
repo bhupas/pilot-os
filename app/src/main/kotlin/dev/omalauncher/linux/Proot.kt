@@ -262,6 +262,10 @@ class Proot(
                 "GDK_BACKEND=wayland",
                 "QT_QPA_PLATFORM=wayland",
                 "MOZ_ENABLE_WAYLAND=1",
+                // Firefox's parent process can't reopen a memfd read-only here (SELinux), so it shares memory through
+                // /dev/shm, which can't be sealed; since Firefox 155 its page processes refuse that ("Shared memory
+                // PlatformHandle is not safe to map") and pages stay blank. Firefox's own opt-out of the seal check.
+                "MOZ_SHM_NO_SEALS=1",
                 "SDL_VIDEODRIVER=wayland",
                 // libadwaita takes light or dark from the desktop's settings portal, which proot has none of: the
                 // launcher's theme says it here (gtk.css carries its colors). Apps opened after a change follow it.
