@@ -152,11 +152,10 @@ short:
 
 ## Syncing with upstream (Omalauncher)
 
-This repo is a private copy of Omalauncher, not a GitHub fork (GitHub can't
-make a private fork of a public repo), so GitHub won't offer to sync it. The
-remotes:
+This repo is a copy of Omalauncher, not a GitHub fork, so GitHub won't offer
+to sync it. The remotes:
 
-- `origin`: https://github.com/bhupas/pilot-os.git (private; `main` is Pilot OS)
+- `origin`: https://github.com/bhupas/pilot-os.git (`main` is Pilot OS)
 - `upstream`: https://github.com/SimonSchubert/omalauncher.git
 
 On a fresh clone, add the second with

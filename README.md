@@ -7,8 +7,9 @@
 Pilot OS is a search-first home screen with an AI agent built in. Ask it for a widget, a mini
 app or a web app, and it makes one and puts it on your home screen. A real Arch Linux runs
 inside the app, without root, and the launcher is its Wayland compositor, so Linux apps open as
-their own Android apps. Widgets are written in OWL, a small declarative language that agents and
-people can both edit on the phone.
+their own Android apps. Connected to a monitor (Samsung DeX), the phone works as a PC. Widgets
+are written in OWL, a small declarative language that agents and people can both edit on the
+phone.
 
 Pilot OS is based on [Omalauncher](https://github.com/SimonSchubert/omalauncher) by Simon
 Schubert, and keeps Omarchy's themes.
@@ -45,9 +46,21 @@ screenshots from the captures in `store/screenshots/raw/`.
 
 **A real Linux inside**
 
-- Arch Linux ARM under proot: pacman and the AUR, Linux apps in their own windows and Recents
-  cards, terminal tiles on home, a file manager, shared clipboard and audio.
-- Opt-in GPU acceleration on Mali GPUs.
+- Arch Linux ARM under proot: pacman and the AUR, Wayland and X11 apps in their own windows and
+  Recents cards, terminal tiles on home, a file manager, shared clipboard and audio.
+- Firefox, Chromium and VS Code run on the phone, and Linux apps' notifications show as Android
+  ones.
+- GPU acceleration for Linux apps on Adreno (Vulkan through Mesa Turnip, OpenGL through zink)
+  and Mali GPUs, on where there is a driver. The Adreno driver is built in CI and published in
+  [pilot-os-drivers](https://github.com/bhupas/pilot-os-drivers).
+
+**As a computer**
+
+- On Samsung DeX and tablets, Linux windows open on the monitor at 1080p, each with its own
+  icon in the taskbar, and can be pinned to the DeX app list.
+- Mouse and keyboard work as on a desktop: right-click opens menus, the mouse's back and
+  forward buttons reach Linux, Super+D opens the app list and Super+T a terminal.
+- The launcher can be used with keys or a gamepad alone.
 
 **Widgets and mini apps**
 
@@ -132,39 +145,32 @@ The Kotlin package is still `dev.omalauncher`, so activity names take the full f
 
 A widget is one `.owl` file in `~/.config/pilot-os/widgets`: its data sources, a declarative
 tile and optionally a full screen. Saved files show up within a second; `owl-check <file>`
-prints errors and renders the tile to a PNG. See [docs/WIDGETS.md](../docs/WIDGETS.md) and the
-language reference in
+prints errors and renders the tile to a PNG. The language reference is in
 [app/src/main/assets/widgets/README.md](app/src/main/assets/widgets/README.md).
 
 ## Mini apps
 
 A mini app is an OWL app that opens full screen: a tool in `widgets/tools/`, or a widget with a
 `screen { }`. Bigger apps are web apps (React + Tailwind + shadcn/ui) that open as their own
-Android tasks. See [docs/MINI_APPS.md](../docs/MINI_APPS.md).
+Android tasks.
 
 ## Search
 
 Results are ranked in tiers (exact, prefix, word starts, initials, substring, type keyword,
-letters in order, one typo) with a boost for apps you use. Typing `/` lists commands. See
-[docs/SEARCH.md](../docs/SEARCH.md).
+letters in order, one typo) with a boost for apps you use. Typing `/` lists commands.
 
 ## Documentation
 
-- [docs/AI_CONTEXT.md](../docs/AI_CONTEXT.md): the starting point for AI coding agents
-- [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md): components, storage, Linux, rendering, updates
-- [docs/FEATURES.md](../docs/FEATURES.md): what exists, with its status
-- [docs/DESIGN_SYSTEM.md](../docs/DESIGN_SYSTEM.md): color, type, motion, haptics, components
-- [docs/README.md](../docs/README.md): every doc
-
-## Roadmap
-
-See [docs/ROADMAP.md](../docs/ROADMAP.md) for the phases ahead and
-[docs/AGENDA.md](../docs/AGENDA.md) for what's being worked on now.
+- [AGENTS.md](AGENTS.md): building, the emulator, build types and syncing with upstream
+- [CHANGELOG.md](CHANGELOG.md): what changed in each release
+- [HANDOVER.md](HANDOVER.md): the state of the desktop, DeX and GPU work
+- [app/src/main/assets/widgets/README.md](app/src/main/assets/widgets/README.md): the OWL
+  widget language
 
 ## Contributing
 
-See [docs/CONTRIBUTING.md](../docs/CONTRIBUTING.md) for conventions and upgrade safety, and
-[AGENTS.md](AGENTS.md) for building and syncing with upstream.
+Issues and pull requests are welcome. [AGENTS.md](AGENTS.md) has what you need to build and
+test; run `./gradlew :owl:test :app:testDebugUnitTest` before you open a pull request.
 
 ## License and credits
 
